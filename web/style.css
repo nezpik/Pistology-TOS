@@ -75,6 +75,30 @@ td small{display:block;color:var(--soft)}
 .plot span{text-align:right;color:var(--soft)}
 .levels{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:10px 0}
 .levels .keys{flex:1 0 100%;flex-wrap:wrap;gap:2px 14px;margin:0}
+.badge{display:inline-block;padding:1px 8px;border:1px solid var(--c);border-radius:4px;font-size:13px;font-weight:600;white-space:nowrap;color:color-mix(in srgb,var(--c) 45%,var(--ink));background:color-mix(in srgb,var(--c) 16%,transparent)}
+.found{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:8px 0}
+.found h3{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:0!important;font-size:17px!important}
+.found .bar{margin:10px 0 0}
+#panel .found dl{grid-template-columns:auto 1fr;gap:3px 14px;margin:6px 0 0}
+#panel .found .parts{grid-template-columns:repeat(4,auto 1fr);padding-bottom:6px;border-bottom:1px solid var(--line)}
+#panel .held{display:flex;justify-content:space-between;gap:10px;align-items:center}
+#panel select{padding:0 6px}
+#log{width:min(1080px,calc(100vw - 32px));max-width:none;height:min(720px,calc(100vh - 32px));max-height:none;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+#log[open]{display:flex;flex-direction:column}
+#log::backdrop{background:#000a}
+#log .top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
+#log .top h2{font-size:19px;margin-right:auto}
+#log .top input{width:300px}
+#log .bar{flex-wrap:wrap}
+#log .bar h2{flex:1 0 auto;display:flex;gap:10px;align-items:center}
+#log .body{flex:1;overflow:auto;padding:12px 16px 16px}
+#log table{white-space:nowrap}
+#log td,#log th{text-align:left;padding:8px 10px}
+#log th{position:sticky;top:-12px;background:var(--panel)}
+#log tbody tr[tabindex]{cursor:pointer}
+#log tbody tr[tabindex]:hover{background:var(--raise)}
+#log h3{font-size:16px;margin:18px 0 4px}
+#log .body>dl{grid-template-columns:repeat(4,auto 1fr);gap:6px 14px;margin:0}
 .own td{font-weight:600}
 a{color:var(--info)}
 .note.warn{color:var(--warn)}
@@ -128,4 +152,5 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 #voyage .shift button{min-height:24px;width:26px;padding:0;border:0;background:none;color:var(--soft)}
 .drop #stage::after{content:attr(data-drop);position:absolute;inset:12px;border:2px dashed var(--mark);background:var(--veil);display:grid;place-items:center;font-size:24px;z-index:5}
 @media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) 330px}#figures div:nth-child(n+4){display:none}header{flex-wrap:wrap}}
-@media(max-width:800px){html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
+@media(max-width:800px){#log .body>dl{grid-template-columns:auto 1fr}#log .top input{flex:1 1 100%;order:3}#log .top select{flex:1;order:4}html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
+.keys .sw{box-shadow:0 0 0 1px var(--line)}

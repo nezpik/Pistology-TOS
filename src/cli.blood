@@ -5,8 +5,9 @@ const USAGE: str = """
     pistology check PLAN.edi [SHIP.json]   print the findings; exit 1 if any is an error
     pistology json PLAN.edi [SHIP.json]    print the whole document as JSON
     pistology port PLAN.edi [SHIP.json]    print how the ship fits the berths of Agadir
+    pistology yard STOCK.xlsx               print what is wrong in a yard stock; exit 1 if any is an error
     pistology diff BEFORE.edi AFTER.edi    print what was loaded, discharged and shifted
-    pistology sample DIR                   write the sample plans and ship plan
+    pistology sample DIR                   write the sample plans, ship plan and yard
     pistology bundle CORE.wasm WEB OUT     build the single-file viewer
 
     A MACS3 load report in PDF can stand for PLAN.edi or SHIP.json.
@@ -51,6 +52,21 @@ priv fn diff(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { s
     for m in d.shifted { say("shifted\t${m.id}\t${m.from}\t${m.to}\n")? }
     say("${d.discharged.len()} discharged, ${d.loaded.len()} loaded, ${d.shifted.len()} shifted, ${d.stayed} stayed\n")?
     0
+}
+
+priv fn yard(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let y = pistology.stock.open(std.sys.Fs.read(args[1])?)
+    if !y.ok {
+        say("${y.error}\n")?
+        return 2
+    }
+    let errors: u64 = 0
+    for f in y.findings {
+        if f.level == "error" { errors += 1 }
+        say("${f.level}\t${f.code}\t${f.text}\n")?
+    }
+    say("${y.containers.len()} containers, ${y.operations.len()} operations, ${y.findings.len()} findings, $errors errors\n")?
+    if errors > 0 { 1 } else { 0 }
 }
 
 /// The draught is the estimate the drawing uses: a BAPLIE does not carry it.
@@ -101,6 +117,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             return 0
         }
         if n >= 2 && args[0] == "port" { return port(args)? }
+        if n == 2 && args[0] == "yard" { return yard(args)? }
         if n == 3 && args[0] == "diff" { return diff(args)? }
         if n == 2 && args[0] == "sample" {
             std.sys.Fs.make_dir_all(args[1])?
@@ -109,6 +126,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             std.sys.write_text("${args[1]}/arrival-algeciras.edi", pistology.sample.visitor(0))?
             std.sys.write_text("${args[1]}/arrival-lisbon.edi", pistology.sample.visitor(1))?
             std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
+            let y = pistology.sample.yard()
+            std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook(y.containers, y.operations))?
+            std.sys.Fs.write_atomic("${args[1]}/yard-model.xlsx", pistology.stock.workbook([], []))?
             return 0
         }
         if n == 4 && args[0] == "bundle" {

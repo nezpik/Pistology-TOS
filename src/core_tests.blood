@@ -445,28 +445,79 @@ test "addresses in the yard follow the report's pattern and match what is drawn"
     // Base B holds 20 ft containers, base C 40 ft ones, which go by the even pile.
     assert pistology.yard.address(zones[1], 11, 0, 6) == "B012A07"
     assert pistology.yard.address(zones[2], 0, 2, 0) == "C001C02"
+    let y = pistology.sample.yard()
     let s = pistology.port.scene(9)
-    for i in 0..s.yard.len() {
-        let p = s.yard[i].clone()
-        if p.places == 0 {
-            assert p.addresses.is_empty()
-            continue
-        }
-        let level = p.rows * p.places
-        assert p.addresses.len() == level * 3 && p.stock.len() == level * 3
-        for k in 0..p.stock.len() {
-            if p.feet == 40 { assert p.addresses[k].ends_with("2") || p.addresses[k].ends_with("4") || p.addresses[k].ends_with("6") || p.addresses[k].ends_with("8") || p.addresses[k].ends_with("0") }
-            if p.stock[k] < 0 { continue }
-            // Nothing floats, and the box stands where its address says.
-            if k >= level { assert p.stock[k - level] >= 0 }
-            let at = p.stock[k].to_u64() * 10
-            let row = (k % level / p.places).to_f64() + 0.5
-            let place = (k % p.places).to_f64() + 0.5
-            assert std.f64.abs(s.boxes[at] - (p.x + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
-            assert std.f64.abs(s.boxes[at + 2] - (p.z + p.wide / 2.0 - place * p.wide / p.places.to_f64())) < 0.03
-            assert std.f64.abs(s.boxes[at + 1] - (6.35 + (k / level).to_f64() * p.tall + s.boxes[at + 4] / 2.0)) < 0.03
-        }
+    assert y.findings.is_empty() && y.bases.len() == s.yard.len()
+    let inside: u64 = 0
+    for c in y.containers {
+        assert pistology.check.valid_id(c.id) && c.drawn >= 0
+        if c.place < 0 { continue }
+        inside += 1
+        let zi = c.zone.to_u64()
+        let p = s.yard[zi].clone()
+        let k = c.place.to_u64()
+        let (places, tall) = (y.bases[zi].places, y.bases[zi].tall)
+        assert y.bases[zi].addresses[k] == c.address
+        // The box stands where its address says.
+        let at = c.drawn.to_u64() * 10
+        let row = (k % (p.rows * places) / places).to_f64() + 0.5
+        let place = (k % places).to_f64() + 0.5
+        assert std.f64.abs(y.boxes[at] - (p.x + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at + 2] - (p.z + p.wide / 2.0 - place * p.wide / places.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at + 1] - (6.35 + (k / (p.rows * places)).to_f64() * tall + y.boxes[at + 4] / 2.0)) < 0.03
     }
+    assert inside > 400
+}
+
+test "a yard written to Excel reads back the same" {
+    let y = pistology.sample.yard()
+    let back = pistology.stock.open(pistology.stock.workbook(y.containers, y.operations))
+    assert back.ok && back.findings.is_empty()
+    back.sample = true
+    for i in 0..back.containers.len() { back.containers[i].row = 0 }
+    assert std.json.encode(back) == std.json.encode(y)
+    let blank = pistology.stock.open(pistology.stock.workbook([], []))
+    assert !blank.ok && blank.error == "This workbook lists no containers."
+}
+
+priv fn yard_codes(y: pistology.stock.Yard) -> str {
+    let out: str = ""
+    for f in y.findings { out = "$out${f.code} " }
+    out
+}
+
+test "a yard stock with mistakes says what they are" {
+    let list: Vec<pistology.stock.Container> = []
+    for c in [("PXLU1000017", "A001A02", "45R1"), ("PXLU1000022", "A001A02", "45R1"), ("PXLU1000038", "B003B01", "22R1"), ("PXLU1000043", "C002A03", "45G1"), ("PXLU1000059", "D001A02", "22G1"), ("PXLU1000064", "A002A02", "45G1"), ("PXLU1000070", "Z9", "45G1"), ("PXLU1000085", "B099A01", "22R1"), ("PXLU1000090", "", "45G1")] {
+        let id: str = c.0[0..10].clone()
+        for d in 0..10 { if pistology.check.valid_id("$id$d") { id = "$id$d" } }
+        list.push(pistology.stock.Container { id, address: c.1.clone(), iso: c.2.clone(), status: "done" })
+    }
+    list.push(list[8].clone())
+    list.push(pistology.stock.Container { id: "PXLU1234560", address: "F001A09", iso: "22G1", status: "done" })
+    let y = pistology.stock.open(pistology.stock.workbook(list, []))
+    assert y.ok
+    assert yard_codes(y) == "YARD_TWICE CHECK_DIGIT YARD_SHARED YARD_ADDRESS YARD_ADDRESS YARD_ADDRESS YARD_NOWHERE YARD_NOWHERE YARD_FLOATING YARD_SIZE YARD_KIND "
+    // A pile past the drawn end of the row makes room for itself.
+    assert y.bases[5].places == 9 && y.bases[5].squeezed && y.containers[10].drawn >= 0
+}
+
+test "dates are read as Excel keeps them and as they are typed" {
+    for c in [("45481.515277777777", "2024-07-08 12:22"), ("08/07/2024 12:22", "2024-07-08 12:22"), ("8/7/24 9:05", "2024-07-08 09:05"), ("2024-07-08T12:22:31", "2024-07-08 12:22"), ("07/25/2024", "2024-07-25 00:00"), ("29/02/2024", "2024-02-29 00:00")] {
+        assert (pistology.stock.when(c.0, false) ?? "") == c.1
+    }
+    for bad in ["", "soon", "31/04/2024", "12/2024", "08/07/2024 25:00", "99/99/9999"] { assert pistology.stock.when(bad, false).is_none() }
+    assert (pistology.stock.when("44019.5", true) ?? "") == "2024-07-08 12:00"
+}
+
+test "a damaged workbook is refused or read, never a trap" (_seed: u64, mut random: std.Tape) {
+    let raw = pistology.stock.workbook([pistology.stock.Container { id: "PXLU1234560", address: "F001A03" }], [])
+    // Damage near the end hits the directory, elsewhere the packed parts.
+    let from = if random.pick(2) == 0 { raw.len() - 400 } else { 0 }
+    for _ in 0..random.pick(4) + 1 { raw[from + random.pick(400)] = random.pick(256).to_u8() }
+    while random.pick(3) == 0 && raw.len() > 40 { let _ = raw.pop() ?? 0 }
+    let y = pistology.stock.open(raw)
+    assert y.ok || !y.error.is_empty()
 }
 
 test "ships sail one at a time through the entrance and never touch each other or the land" {

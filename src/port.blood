@@ -132,14 +132,6 @@ pub struct Plot {
     /// Along the quay and inland, in metres.
     pub wide: f64
     pub deep: f64
-    /// For a base: container places in a row, their length in feet, and how high a level is.
-    pub places: u64 = 0
-    pub feet: u64 = 0
-    pub tall: f64 = 0.0
-    /// Every address, level by level from the bottom, row by row from the inland side, place by place
-    /// from the east, and for each the number of its box in `boxes`, or -1 where it is empty.
-    pub addresses: Vec<str> = []
-    pub stock: Vec<i64> = []
 }
 
 @derive(std.Json)
@@ -485,12 +477,20 @@ priv fn Scene.straddle(mut s: Scene, q: Pose, c: f64, t: f64, lifts: f64) {
     if lifts > 0.0 { s.stow(q, c, t, y + lifts, [pistology.yard.FEU, 2.59, pistology.yard.WIDE], TINTS[0]) }
 }
 
-/// The container yard, laid out like Marsa Maroc's plan. What stands in it, the building heights, the
+/// A container standing in the yard, as the ten numbers of a box in `Scene.boxes`. `along` and `inland`
+/// give its middle, `low` its foot above the ground.
+pub fn standing(at: pistology.yard.Spot, long: f64, tall: f64, cold: bool, tint: u64) -> Vec<f64> {
+    let s = Scene {}
+    let size = if at.turned { [pistology.yard.WIDE, tall, long] } else { [long, tall, pistology.yard.WIDE] }
+    s.stow(frame(), at.along, at.inland, QUAY_TOP + at.up, size, if cold { REEFER } else { TINTS[tint % 5] })
+    s.boxes.clone()
+}
+
+/// The container yard, laid out like Marsa Maroc's plan. What stands in it comes from `pistology.stock`. The building heights, the
 /// fence and the machines are made up; no stack is higher than the yard allows.
 priv fn Scene.yard(mut s: Scene, q: Pose) {
     let on = quay(1)
     let y = QUAY_TOP
-    let d = Dice { s: 30422596 }
     for z in pistology.yard.zones() {
         let r = pistology.yard.rect(z)
         let mid = (r.from + r.to) / 2.0
@@ -503,72 +503,22 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
             .Base => {
                 s.paint(q, r, 0.2, if z.code == "E" || z.code == "F" { PLAN_GREEN } else { PLAN_BLUE })
                 let pitch = deep / z.rows.to_f64()
-                let n = pistology.yard.places(z)
-                let step = wide / n.to_f64()
-                let cold = z.code == "A" || z.code == "B"
-                let tall: f64 = if cold { 2.9 } else { 2.59 }
-                plot.places = n
-                plot.feet = if z.box > pistology.yard.TEU + 1.0 { 40 } else { 20 }
-                plot.tall = tall
-                for level in 0..pistology.yard.FULL_HIGH {
-                    for row in 0..z.rows {
-                        for i in 0..n {
-                            plot.addresses.push(pistology.yard.address(z, row, level, i))
-                            plot.stock.push(-1)
-                        }
-                    }
+                for row in 1..z.rows {
+                    let t = r.near + row.to_f64() * pitch
+                    s.paint(q, pistology.yard.Rect { from: r.from, to: r.to, near: t - 0.35, far: t + 0.35 }, 0.35, ROAD)
                 }
-                for row in 0..z.rows {
-                    let t = r.near + (row.to_f64() + 0.5) * pitch
-                    if row > 0 { s.paint(q, pistology.yard.Rect { from: r.from, to: r.to, near: t - pitch / 2.0 - 0.35, far: t - pitch / 2.0 + 0.35 }, 0.35, ROAD) }
-                    let busy = d.roll(5)
-                    for i in 0..n {
-                        let stack = if busy == 0 { 0 } else { d.roll(pistology.yard.FULL_HIGH + 1) }
-                        for k in 0..stack {
-                            plot.stock[(k * z.rows + z.rows - 1 - row) * n + i] = (s.boxes.len() / 10).to_i64()
-                            s.stow(q, r.from + (i.to_f64() + 0.5) * step, t, y + 0.2 + k.to_f64() * tall, [z.box, tall - 0.04, pistology.yard.WIDE], if cold { REEFER } else { TINTS[d.roll(5)] })
-                        }
-                    }
-                }
-                high = 3.0 * tall
+                high = 3.0 * pistology.yard.level_height(z)
             }
             .Packing => {
                 s.paint(q, r, 0.2, PLAN_BLUE)
-                let n = (deep / (z.box + 1.0)).to_u64()
-                for row in 0..z.rows {
-                    let c = r.from + (row.to_f64() + 0.5) * wide / z.rows.to_f64()
-                    for i in 0..n {
-                        if d.roll(3) == 0 { continue }
-                        s.stow(q, c, r.near + (i.to_f64() + 0.5) * deep / n.to_f64(), y + 0.2, [pistology.yard.WIDE, 2.55, z.box], TINTS[d.roll(5)])
-                    }
-                }
                 high = 3.0
             }
             .Depot => {
                 s.paint(q, r, 0.2, PLAN_SLATE)
-                // Empties stand block to block, six rows to a lane.
-                let n = pistology.yard.places(z)
-                let step = wide / n.to_f64()
-                let row: u64 = 0
-                let t = r.near + 1.6
-                while t + 1.3 < r.far {
-                    for i in 0..n {
-                        for k in 0..d.roll(pistology.yard.EMPTY_HIGH) + 1 {
-                            s.stow(q, r.from + (i.to_f64() + 0.5) * step, t, y + 0.2 + k.to_f64() * 2.59, [z.box, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)])
-                        }
-                    }
-                    row += 1
-                    t += if row % 6 == 0 { 10.0 } else { 2.6 }
-                }
                 high = 4.0 * 2.59
             }
             .Repair => {
                 s.paint(q, r, 0.2, PLAN_GREY)
-                let c = r.from + 9.0
-                while c + 7.0 < r.to {
-                    if d.roll(3) != 0 { s.stow(q, c, r.near + 4.0 + d.roll(3).to_f64() * (deep - 8.0) / 2.0, y + 0.2, [pistology.yard.FEU, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)]) }
-                    c += 15.5
-                }
                 high = 3.0
             }
             .Building => {
@@ -586,7 +536,6 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
                     let c = r.from + (i.to_f64() + 0.5) * wide / 2.0
                     s.block(q, on, c, inland + 1.5, y + 0.9, [2.4, 0.4, 13.0], DARK)
                     s.block(q, on, c, inland - 7.0, y + 0.5, [2.5, 2.9, 2.4], if i == 0 { STEEL } else { BLUE })
-                    if i == 0 { s.stow(q, c, inland + 1.8, y + 1.3, [pistology.yard.WIDE, 2.55, pistology.yard.FEU], TINTS[d.roll(5)]) }
                 }
                 high = 4.0
             }
@@ -597,7 +546,6 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
                     s.paint(q, pistology.yard.Rect { from: m, to: m + 1.2, near: r.near, far: r.far }, 0.35, ROAD)
                     m += 2.4
                 }
-                for i in 0..2 { s.stow(q, r.from + 7.0 + i.to_f64() * 20.0, inland, y + 0.35, [pistology.yard.FEU, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)]) }
                 high = 3.0
             }
         }

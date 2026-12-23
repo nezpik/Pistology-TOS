@@ -11,6 +11,7 @@ A 3D viewer for container ship bayplans. Open a BAPLIE file or a MACS3 load repo
 | Bayplan | BAPLIE 2.x (D.95B) and 3.x (D.13B) |
 | Load report | PDF saved from the MACS3 loading computer |
 | Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON, or a load report of the same ship |
+| Yard stock | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
 
@@ -61,7 +62,7 @@ Where the figures come from:
 - **Outline:** shores, breakwaters, buildings and roads from OpenStreetMap, simplified to about 2 m. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), through [OpenMapTiles](https://openmaptiles.org/) and [OpenFreeMap](https://openfreemap.org/). Its quays agree with the berth list: 667 m against 660 on the east side, 655 m against 656 on the west, 498 m against 462 on the north.
 - **Quay height:** 6.15 m above datum, from [a history of the port](http://mfd.agadir.free.fr/portdagadir/Construction%20du%20port/partie3/troisiemepartie.html) for one quay, and assumed for the rest.
 - **Inferred:** which berth is where, from the order of the list and those lengths.
-- **Made up:** building heights, crane positions, the containers ashore and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+- **Made up:** building heights, crane positions, and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
 
 ### The container yard
 
@@ -80,10 +81,27 @@ Where the figures come from:
 
 The cold store, Magasin C, the workshop (Atelier) and the operations office (EXP) are there too. Full containers stand up to three high and empty ones up to four; straddle carriers move them.
 
-Click a zone's label, or its line in the Port tab, to go to it. Bases A to F then show every address, one level at a time, with full and empty places counted. Click a place in the grid or a container in 3D to read its address, or type an address in the search box. An address such as `B012A07` is base B, row 012, level A (the lowest of three) and pile 07. A 40 ft container takes two piles and goes by the even one.
+Click a zone's label, or its line in the Port tab, to go to it. Bases A to F then show every address, one level at a time, with full and empty places counted. Click a place in the grid or a container in 3D to see what stands there, or type a container number or an address in the search box. An address such as `B012A07` is base B, row 012, level A (the lowest of three) and pile 07. A 40 ft container takes two piles and goes by the even one.
 
 - **Fitted:** the plan has no scale. Its widths are drawn at 0.3 m a unit and its depths adjusted to the ground between the crane tracks, the main road and the back road. Service roads on OpenStreetMap that cross a zone are left out.
-- **Made up:** what stands in each row, the number of places in a row, which end of a base rows and piles are counted from, the fence and where the machines are.
+- **Made up:** the example stock, the number of places in a row, which end of a base rows and piles are counted from, the fence and where the machines are.
+
+### The yard's containers
+
+The yard starts with a made-up stock. **Open Excel stock** in the Port tab, or a workbook dropped on the page, replaces it. **Excel model** saves an empty workbook to fill in, with drop-down lists and a guide sheet:
+
+| Sheet | One row per | Columns |
+| --- | --- | --- |
+| Parc | container in the yard | **Numéro Conteneur**, **Adresse**, Code ISO, P/V, Armateur, Agent Maritime, Sens, Poids brut (kg), Température (°C), Numéro Scellé, Séquencé, Accord Douane, Date/Heure, Statut |
+| Historique | operation | **Numéro Conteneur**, **Type Opération**, P/V, Armateur, Agent Maritime, Type Ordre, Reference Ordre, Voie, **Date/Heure**, Terminal, **Statut** |
+
+Columns in bold are needed. Their order, accents and case do not matter, titles above them are skipped, and the usual French and English names are understood. A history alone is enough: the containers whose last completed operation is an entry are taken to be in the yard. A container outside bases A to F has its zone's code as its address, such as `DV1`.
+
+The file is checked for containers listed twice, shared or impossible addresses, containers with nothing underneath, the wrong length or type for the base, wrong check digits, unknown statuses and containers that have left according to their history.
+
+A status is one of five. The first four follow each other: **Enregistré** (entered in the system), **Activé** (ready to be handled), **En cours** (the straddle carrier has started) and **Exécuté** (it has confirmed the end). **Suspendu** is a container held by an identification fault or by customs or the client. The yard can be coloured by status.
+
+**Containers** in the 3D view searches by number, address, zone and status. A container opens on its details and its history, latest operation first.
 
 ### Several ships
 
@@ -128,6 +146,7 @@ The same core runs from the command line:
 dist/pistology check plan.edi ship.json   # lists faults
 dist/pistology port plan.edi ship.json    # berths of Agadir it fits
 dist/pistology diff before.edi after.edi
+dist/pistology yard examples/yard-stock.xlsx
 dist/pistology json plan.edi
 dist/pistology check report.pdf
 ```

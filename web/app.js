@@ -36,6 +36,15 @@ const core = {
       cap = got;
     }
   },
+  // Bytes, as an Excel workbook.
+  bytes(name) {
+    for (let cap = 1 << 16;;) {
+      const got = this.call([new Uint8Array(cap)], (a, e) => { const n = e[name](...a) >>> 0; return n <= cap ? new Uint8Array(e.memory.buffer, a[0], n).slice() : n; });
+      if (typeof got !== 'number') return got;
+      cap = got;
+    }
+  },
+  yard: book => JSON.parse(core.text([book], 'bv_yard')),
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   compare: (a, b) => JSON.parse(core.text([a, b], 'bv_compare')),
   port: alone => JSON.parse(core.text([], 'bv_port', alone)),
@@ -59,6 +68,12 @@ const CHECKS = {
   SLOT_SIZE: 'Slot does not take this size', NO_PLUG: 'Reefer without a plug', STACK_WEIGHT: 'Stack over its weight limit', TOP_HEAVY: 'Over 5 t heavier than the unit below', RESTOW: 'Blocks an earlier port', DG_SEGREGATION: 'Dangerous goods too close',
   READ_OK: 'Report read in full', UNCHECKED: 'Report without totals', MISREAD: 'Report does not add up', ABOARD: 'On board before this port', NO_NUMBER: 'Container numbers left out', EMPTIES: 'Empties worked out by weight', RAISED: 'Stow on raised supports', OUTLINE: 'Above the stack outline',
 };
+const YARD_CHECKS = {
+  YARD_TWICE: 'Container listed twice', YARD_SHARED: 'Two containers at one address', YARD_ADDRESS: 'Address not in this yard', YARD_NOWHERE: 'No address', YARD_FLOATING: 'Nothing underneath', YARD_SIZE: 'Length does not match base', YARD_KIND: 'Type does not match base',
+  YARD_STATUS: 'Status not known', YARD_DATE: 'Date not readable', YARD_GONE: 'Left according to its history', YARD_NO_ID: 'No container number', YARD_FULL: 'Listed but not drawn', CHECK_DIGIT: 'Wrong check digit',
+};
+// The five statuses of the terminal's system, in order, with the colours of its screens.
+const STATUS = { registered: ['Registered', '#9aa7aa'], active: ['Active', '#338ced'], running: ['In progress', '#f0a21a'], done: ['Completed', '#3fae49'], held: ['Suspended', '#e5484d'] };
 const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
 let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
@@ -182,12 +197,12 @@ function keepInView(at, me, t) {
 }
 function moveCam(a, b) { const [x, z] = turnBy(cam.x, cam.z, a[2]), [u, w] = turnBy(x + a[0] - b[0], z + a[1] - b[1], -b[2]); cam.x = u; cam.z = w; cam.yaw += a[2] - b[2]; }
 function setHarbour() {
-  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = $('park').hidden = $('sail').hidden = !harbour.on; renderer.ships = fleet.map(f => f.gpu);
+  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = $('park').hidden = $('sail').hidden = $('boxes').hidden = !harbour.on; renderer.ships = fleet.map(f => f.gpu);
   if (!harbour.on) { play(false); return place(); }
   harbour.plan = core.sail(harbour.tide, fleet.map(f => { const L = f.doc.layout; return [L.loa, L.beam, L.draft, (L.bow + L.stern) / 2, L.depth - L.draft, f.does, f.berth, f.turned ? 1 : 0]; }));
   harbour.plan.ships.forEach((s, i) => renderer.setMesh(fleet[i].gpu.lines, s.vertices, s.indexes));
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
-  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); paintYard(); }
+  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); standYard(); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
   $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
@@ -262,63 +277,148 @@ function overYard(x, z, wide, deep, pitch) {
 }
 
 // ---- The yard ----
-// The zone looked at, the level shown and the place picked, as a number in the zone's `addresses`.
-const park = { zone: -1, level: 0, at: -1 };
-const FULL = [.78, .16, .16];
-// Shows the picked zone up to its level, that level in red as in its grid, and rings the picked place.
+// What stands there: an Excel workbook's containers, or a made-up day. `yardFile` is the workbook's name.
+let yard, yardFile = '';
+// The zone looked at, the level shown, the place picked as a number in the zone's `addresses`, the container picked, and what the colours tell.
+const park = { zone: -1, level: 0, at: -1, one: -1, by: 'full' };
+const FULL = [.78, .16, .16], FREE = '#ffb300';
+const freeColour = () => park.by === 'status' ? 'var(--raise)' : FREE; // amber is a status
+const isBase = i => yard.bases[i]?.places > 0, levelSize = i => harbour.scene.yard[i].rows * yard.bases[i].places;
+const above = c => c.zone === park.zone && c.place >= 0 && c.place >= (park.level + 1) * levelSize(c.zone);
+function standYard() { paintYard(); }
+// Shows the picked base up to its level, that level in its grid's colours, and rings what is picked.
 function paintYard() {
-  const s = harbour.scene, z = s.yard[park.zone]; let boxes = s.boxes;
-  if (z?.places) {
-    boxes = Float32Array.from(s.boxes); const n = z.rows * z.places;
-    z.stock.forEach((b, k) => { const l = Math.floor(k / n); if (b < 0 || l < park.level) return; if (l > park.level) boxes.fill(0, b * 10 + 3, b * 10 + 6); else boxes.set([...FULL, k === park.at ? 2 : 1], b * 10 + 6); });
-    if (park.at >= 0 && z.stock[park.at] < 0) {
-      const k = park.at % n, h = z.tall - .04, row = Math.floor(k / z.places), i = k % z.places;
-      boxes = Float32Array.from([...boxes, z.x + z.deep / 2 - (row + .5) * z.deep / z.rows, 6.35 + park.level * z.tall + h / 2, z.z + z.wide / 2 - (i + .5) * z.wide / z.places, 2.44, h, z.feet === 40 ? 12.19 : 6.06, 1, .69, .07, .9]);
-    }
+  const s = harbour.scene, first = s.boxes.length, boxes = Float32Array.from([...s.boxes, ...yard.boxes]), pi = park.zone; let extra = null;
+  yard.containers.forEach((c, i) => {
+    if (c.drawn < 0) return;
+    const o = first + c.drawn * 10, on = i === park.one;
+    if (above(c)) return boxes.fill(0, o + 3, o + 6);
+    if (park.by === 'status') boxes.set(rgb(STATUS[c.status]?.[1] ?? REST), o + 6);
+    else if (c.zone === pi && c.place >= park.level * levelSize(pi)) boxes.set(FULL, o + 6);
+    if (on) boxes[o + 9] = 2;
+  });
+  if (park.at >= 0 && park.one < 0) {
+    const z = s.yard[pi], b = yard.bases[pi], k = park.at % levelSize(pi), h = b.tall - .04, row = Math.floor(k / b.places), i = k % b.places;
+    extra = [z.x + z.deep / 2 - (row + .5) * z.deep / z.rows, 6.35 + park.level * b.tall + h / 2, z.z + z.wide / 2 - (i + .5) * z.wide / b.places, 2.44, h, Math.min(b.feet === 40 ? 12.19 : 6.06, z.wide / b.places - .3), 1, .69, .07, .9];
   }
-  renderer.setInstances(renderer.gear, boxes);
-  [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === park.zone));
+  renderer.setInstances(renderer.gear, extra ? Float32Array.from([...boxes, ...extra]) : boxes);
+  [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === pi));
 }
 function zoneAt(i, at = -1) {
-  const far = i !== park.zone, z = harbour.scene.yard[i], n = z.rows * z.places;
-  park.zone = i; park.at = at; if (at >= 0) park.level = Math.floor(at / n); else if (far) park.level = 0;
+  const far = i !== park.zone, z = harbour.scene.yard[i];
+  park.zone = i; park.at = at; park.one = at >= 0 ? yard.bases[i].stock[at] : -1; if (at >= 0) park.level = Math.floor(at / levelSize(i)); else if (far) park.level = 0;
   tab = 'port'; paintYard(); drawPanel(); if (far) { $('panel').scrollTop = 0; overYard(z.x, z.z, z.wide / 2 + 12, z.deep / 2 + 12, 1.1); } else redraw();
 }
-function leaveZone() { if (park.zone < 0) return; park.zone = park.at = -1; paintYard(); redraw(); }
+function leaveZone() { if (park.zone < 0) return; park.zone = park.at = park.one = -1; paintYard(); redraw(); }
+// Goes to a container in the yard. One without a place is shown in the search instead.
+function goTo(i) {
+  const c = yard.containers[i]; if (c.zone < 0) return openLog(c.id, true);
+  if (!harbour.on) showHarbour(true);
+  if (selected >= 0) select(-1);
+  zoneAt(c.zone, c.place); if (c.place < 0) { park.one = i; paintYard(); drawPanel(); redraw(); }
+}
 // `B012A07`, also typed with the letter O as in the terminal's own screens. Null when `q` is no address.
 function findPlace(q) {
-  const m = /^([A-F])([0O]\d\d)([A-C])(\d\d)$/.exec(q); if (!m) return null;
+  const m = /^([A-F])([0O][0-9O]{2})([A-C])([0-9O]{2})$/.exec(q); if (!m) return null;
   if (!harbour.on) showHarbour(true);
-  const code = m[1] + m[2].replace('O', '0') + m[3] + m[4], i = harbour.scene.yard.findIndex(z => z.code === m[1]); return [i, harbour.scene.yard[i].addresses.indexOf(code)];
+  const code = m[1] + m[2].replaceAll('O', '0') + m[3] + m[4].replaceAll('O', '0'), i = harbour.scene.yard.findIndex(z => z.code === m[1]); return [i, yard.bases[i].addresses.indexOf(code)];
+}
+const badge = s => { if (!s) return null; const b = el('span', { className: 'badge' }, t(STATUS[s][0])); b.style.setProperty('--c', STATUS[s][1]); return b; };
+const dateText = s => { if (!s) return ''; const [y, m, d, h] = [s.slice(0, 4), s.slice(5, 7), s.slice(8, 10), s.slice(11)]; return `${d}/${m}/${y} ${h}`; };
+const fullText = f => f ? t(f === 'P' ? 'Full' : 'Empty') : '', boxType = c => [c.iso, c.feet && t`${c.feet} ft`, c.kind && t(KIND[c.kind] ?? 'Other')].filter(Boolean).join(', '), yesText = s => s && t(s === 'yes' ? 'Yes' : 'No');
+const boxTip = c => [c.id, [c.address, fullText(c.full)].filter(Boolean).join(' · '), c.status && t(STATUS[c.status][0])].filter(Boolean).join('\n');
+const facts = rows => el('dl', {}, ...rows.filter(r => r[1]).flatMap(([a, b]) => [el('dt', {}, t(a)), el('dd', {}, b)]));
+function boxFacts(c) {
+  const u = doc.units.find(u => u.id === c.id), zone = c.zone >= 0 && c.place < 0 ? harbour.scene?.yard[c.zone] : null;
+  return facts([['Address', zone ? `${zone.code}, ${say(zone.use)}` : c.address || t('None')], ['Load', fullText(c.full)], ['Type', boxType(c)], ['Direction', c.sense && t(c.sense)], ['Carrier', c.line], ['Agent', c.agent], ['Weight', c.kg ? tonnes(c.kg) : ''], ['Set at', c.temp != null ? num(c.temp, 1) + ' °C' : ''],
+    ['Seal', c.seal], ['In sequence', yesText(c.sequenced)], ['Customs clearance', yesText(c.cleared)], ['In yard since', dateText(c.since)], ['On the ship plan', u ? [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ') : '']]);
+}
+const boxCard = i => { const c = yard.containers[i]; return el('div', { className: 'found', id: 'found' }, el('h3', {}, c.id, badge(c.status)), boxFacts(c), el('div', { className: 'bar' }, el('button', { onclick: () => openLog(c.id, true) }, t('Container history')))); };
+// The yard's part of the Port tab.
+function yardSection() {
+  const n = yard.containers.length, off = yard.containers.filter(c => c.zone < 0);
+  return [el('div', { className: 'bar', id: 'yard' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard')), el('button', { onclick: () => openLog('') }, t('Find a container'))),
+    el('p', { className: 'note' }, yard.sample ? t`Example stock, made up: ${num(n)} containers. Open an Excel file to see your own.` : t`${yardFile}: ${num(n)} containers, ${num(yard.operations.length)} operations.`),
+    el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('yard') }, t('Open Excel stock')), el('button', { onclick: saveModel }, t('Excel model')), yard.sample ? null : el('button', { onclick: () => { yard = core.yard(new Uint8Array(0)); yardFile = ''; banner(); standYard(); board(); redraw(); } }, t('Example'))),
+    ...(yard.findings.length ? [el('h3', {}, t('To check in the file')), ...findingGroups(byCode(yard.findings), YARD_CHECKS, () => false, f => goTo(f.units.at(-1)))] : []),
+    ...harbour.scene.yard.map((z, i) => el('button', { className: 'row plot', onclick: () => zoneAt(i) }, el('b', {}, z.code), el('span', {}, say(z.use)), el('small', {}, num(yard.containers.filter(c => c.zone === i).length)))),
+    off.length ? el('p', { className: 'note' }, t`${num(off.length)} without a place in the yard.`) : null,
+    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four.'))];
+}
+function saveModel() { const a = el('a', { href: URL.createObjectURL(new Blob([core.bytes('bv_model')], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), download: 'modele-parc.xlsx' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+const swatch = (c, text) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, text); };
+const statusKeys = list => Object.entries(STATUS).map(([k, [name, c]]) => [k, name, c, list.filter(b => b.status === k).length]).filter(k => k[3]).map(([, name, c, n]) => swatch(c, lang === 'fr' ? `${t(name)}\u00a0: ${num(n)}` : `${t(name)}: ${num(n)}`));
+function colourBy() {
+  const e = el('select', { ariaLabel: t('Yard colours'), onchange: () => { park.by = e.value; paintYard(); drawPanel(); redraw(); } }, el('option', { value: 'full' }, t('Colours: full and empty')), el('option', { value: 'status' }, t('Colours: status'))); e.value = park.by; return e;
 }
 function zonePanel() {
-  const z = harbour.scene.yard[park.zone], back = el('button', { onclick: () => { leaveZone(); drawPanel(); } }, t('Back to the port'));
-  const head = el('div', { className: 'bar' }, el('h2', {}, z.places ? t`Base ${z.code}` : z.code), back);
-  if (!z.places) return [head, el('p', {}, say(z.use)), z.rows ? el('p', { className: 'note' }, t`${z.rows} rows`) : null, el('p', { className: 'note' }, t('Only full containers in bases A to F have an address. This zone has none.'))].filter(Boolean);
-  const n = z.rows * z.places, from = park.level * n, stock = z.stock.slice(from, from + n), full = stock.filter(b => b >= 0).length, sw = (c, text) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, text); };
-  const levels = el('div', { className: 'set', role: 'group' }, ...['A', 'B', 'C'].map((l, i) => { const b = el('button', { onclick: () => { park.level = i; if (park.at >= 0) park.at = park.at % n + i * n; paintYard(); drawPanel(); redraw(); } }, t`Level ${l}`); b.setAttribute('aria-pressed', i === park.level); return b; }));
-  const code = z.addresses[park.at], picked = code ? el('dl', { id: 'address' }, ...[['Address', code], ['State', t(z.stock[park.at] < 0 ? 'Empty' : 'Full')], ['Base', code[0]], ['Row', code.slice(1, 4)], ['Level', code[4]], ['Pile', code.slice(5)]].flatMap(([a, b]) => [el('dt', {}, t(a)), el('dd', {}, b)])) : el('p', { className: 'note' }, t('Click a place to read its address, or type an address in the search box.'));
-  return [head, el('p', {}, say(z.use) + ' · ' + t`${z.rows} rows`), picked, el('div', { className: 'levels' }, levels, el('div', { className: 'keys' }, sw('#c62828', t`Full: ${num(full)}`), sw('#ffb300', t`Empty spaces: ${num(n - full)}`))), placesDrawing(z, from),
-    el('p', { className: 'note' }, t('An address is the base, the row on three digits, the level (A at the bottom, C on top) and the pile on two.') + (z.feet === 40 ? ' ' + t('A 40 ft container takes two piles and goes by the even one.') : '')),
-    el('p', { className: 'note' }, t('In 3D the levels above are hidden. The containers are made up, and so is the number of piles in a row, which the report does not give. Row 1 is taken to be inland and pile 1 at the right.'))];
+  const pi = park.zone, z = harbour.scene.yard[pi], b = yard.bases[pi], back = el('button', { onclick: () => { leaveZone(); drawPanel(); } }, t('Back to the port'));
+  const head = el('div', { className: 'bar' }, el('h2', {}, isBase(pi) ? t`Base ${z.code}` : z.code), back), made = yard.sample ? t('The containers are made up.') + ' ' : '';
+  if (!isBase(pi)) {
+    const list = yard.containers.map((c, i) => [c, i]).filter(([c]) => c.zone === pi);
+    return [head, el('p', {}, [say(z.use), z.rows && t`${z.rows} rows`, t`${num(list.length)} containers`].filter(Boolean).join(' · ')), park.one >= 0 ? boxCard(park.one) : null, list.length ? el('div', { className: 'levels' }, colourBy(), el('div', { className: 'keys' }, ...(park.by === 'status' ? statusKeys(list.map(x => x[0])) : []))) : null,
+      ...list.slice(0, 300).map(([c, i]) => el('button', { className: 'row held' + (i === park.one ? ' on' : ''), onclick: () => goTo(i) }, c.id, badge(c.status))), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null,
+      el('p', { className: 'note' }, made + t('Only full containers in bases A to F have an address. Here the file gives the zone, not the exact spot.'))].filter(Boolean);
+  }
+  const n = levelSize(pi), from = park.level * n, stock = b.stock.slice(from, from + n), held = stock.filter(i => i >= 0).map(i => yard.containers[i]);
+  const levels = el('div', { className: 'set', role: 'group' }, ...['A', 'B', 'C'].map((l, i) => { const e = el('button', { onclick: () => { if (park.at >= 0) zoneAt(pi, park.at % n + i * n); else { park.level = i; paintYard(); drawPanel(); redraw(); } } }, t`Level ${l}`); e.setAttribute('aria-pressed', i === park.level); return e; }));
+  const code = b.addresses[park.at], picked = park.one >= 0 ? boxCard(park.one) : code ? el('div', { className: 'found' }, el('h3', {}, code, el('span', {}, t('Empty space')))) : el('p', { className: 'note' }, t('Click a place to see its container, or type a container number or an address in the search box.'));
+  if (code) { const d = facts([['Base', code[0]], ['Row', code.slice(1, 4)], ['Level', code[4]], ['Pile', code.slice(5)]]); d.className = 'parts'; picked.querySelector('h3').after(d); }
+  const keys = [...(park.by === 'status' ? statusKeys(held) : [swatch('#c62828', t`Full: ${num(held.length)}`)]), swatch(freeColour(), t`Empty spaces: ${num(n - held.length)}`)];
+  return [head, el('p', {}, say(z.use) + ' · ' + t`${z.rows} rows`), picked, el('div', { className: 'levels' }, levels, colourBy(), el('div', { className: 'keys' }, ...keys)), placesDrawing(z, b, from),
+    el('p', { className: 'note' }, t('An address is the base, the row on three digits, the level (A at the bottom, C on top) and the pile on two.') + (b.feet === 40 ? ' ' + t('A 40 ft container takes two piles and goes by the even one.') : '')),
+    el('p', { className: 'note' }, made + (b.squeezed ? t('This file has more piles in a row than fit, so the boxes are drawn shorter.') + ' ' : '') + t('In 3D the levels above are hidden. The report does not give the number of piles in a row: it is what fits here, or more if the file goes further. Row 1 is taken to be inland and pile 1 at the right.'))];
 }
 // One level from above, as on the terminal's screen: piles across from the right, rows down.
-function placesDrawing(z, from) {
-  const step = z.feet / 20, piles = z.places * step, L = 28, T = 16, W = 360, cw = (W - L - 2) / z.places, ch = z.feet === 40 ? 22 : 28, H = T + z.rows * ch + 2;
+function placesDrawing(z, b, from) {
+  const step = b.feet / 20, piles = b.places * step, L = 28, T = 16, W = 360, cw = (W - L - 2) / b.places, long = b.feet === 40 && cw > 50, ch = long ? 22 : 28, H = T + z.rows * ch + 2;
   const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': t`Base ${z.code}` });
-  for (let p = 0; p < piles; p++) s.append(svg('text', { x: W - 2 - (p + .5) * cw / step, y: 11 }, p + 1));
+  for (let p = 0; p < piles; p++) if (cw / step > 14 || p % 2) s.append(svg('text', { x: W - 2 - (p + .5) * cw / step, y: 11 }, p + 1));
   for (let r = 0; r < z.rows; r++) {
     const y = T + r * ch; s.append(svg('text', { x: 12, y: y + ch / 2 + 4 }, r + 1));
-    for (let i = 0; i < z.places; i++) {
-      const k = from + r * z.places + i, code = z.addresses[k], full = z.stock[k] >= 0, x = W - 2 - (i + 1) * cw, on = k === park.at;
-      const g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': `${code}, ${t(full ? 'Full' : 'Empty').toLowerCase()}` }), ink = { style: `fill:${full ? '#fff' : '#171300'};font-size:11px;font-weight:600` };
-      g.append(svg('rect', { x: x + 1, y: y + 1, width: cw - 2, height: ch - 2, rx: 1.5, fill: full ? '#c62828' : '#ffb300', ...(on ? { stroke: 'var(--ink)', 'stroke-width': 2.5 } : {}) }));
-      if (full || on) for (const [j, part] of (z.feet === 40 ? [code] : [code.slice(0, 4), code.slice(4)]).entries()) g.append(svg('text', { x: x + cw / 2, y: z.feet === 40 ? y + 15 : y + 12 + j * 11, ...ink }, part));
-      const pick = () => { zoneAt(park.zone, k); $('panel').querySelectorAll('.cell')[r * z.places + i].focus({ preventScroll: true }); };
-      g.addEventListener('click', pick); g.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); }); g.append(svg('title', {}, code)); s.append(g);
+    for (let i = 0; i < b.places; i++) {
+      const k = from + r * b.places + i, code = b.addresses[k], c = yard.containers[b.stock[k]], x = W - 2 - (i + 1) * cw, on = k === park.at, paint = !c ? freeColour() : park.by === 'status' ? STATUS[c.status]?.[1] ?? REST : '#c62828';
+      const g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': [code, ...(c ? [c.id, c.status && t(STATUS[c.status][0])] : [t('Empty space')])].filter(Boolean).join(', ') }), ink = { style: `fill:${paint[0] !== '#' ? 'var(--ink)' : lum(paint) > .2 ? '#171300' : '#fff'};font-size:11px;font-weight:600` };
+      g.append(svg('rect', { x: x + 1, y: y + 1, width: cw - 2, height: ch - 2, rx: 1.5, fill: paint, ...(on ? { stroke: 'var(--ink)', 'stroke-width': 2.5 } : {}) }));
+      if ((c || on) && cw > 30) for (const [j, part] of (long ? [code] : [code.slice(0, 4), code.slice(4)]).entries()) g.append(svg('text', { x: x + cw / 2, y: long ? y + 15 : y + 12 + j * 11, ...ink }, part));
+      const pick = () => { zoneAt(park.zone, k); $('panel').querySelectorAll('.cell')[r * b.places + i].focus({ preventScroll: true }); };
+      g.addEventListener('click', pick); g.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); }); g.append(svg('title', {}, c ? boxTip(c) : code)); s.append(g);
     }
   }
   return s;
+}
+
+// ---- Container search and history ----
+// `one` is the container on show, else the list matching `q`, `zone` and `status`.
+const log = { q: '', one: '', zone: '', status: '', most: 100 };
+function openLog(q, one = false) { Object.assign(log, { q, one: one ? q : '', zone: '', status: '', most: 100 }); drawLog(); if (!$('log').open) $('log').showModal(); if (!one) $('log').querySelector('input').focus(); }
+const table = (heads, rows) => el('table', {}, el('thead', {}, el('tr', {}, ...heads.map(h => el('th', {}, t(h))))), el('tbody', {}, ...rows));
+function drawLog() {
+  const list = () => { log.one = ''; log.most = 100; drawLogBody(); }, choose = (label, options, key) => { const e = el('select', { ariaLabel: t(label), onchange: () => { log[key] = e.value; list(); } }, ...options.map(([v, name]) => el('option', { value: v }, name))); e.value = log[key]; return e; };
+  const q = el('input', { type: 'search', value: log.q, placeholder: t('Container number or address'), ariaLabel: t('Container number or address'), autocomplete: 'off', spellcheck: false, oninput: () => { log.q = q.value; list(); }, onkeydown: e => { if (e.key !== 'Enter') return; const f = matches(); if (f.length === 1) { log.one = f[0].id; drawLogBody(); } } });
+  $('log').replaceChildren(el('div', { className: 'top' }, el('h2', {}, t('Find a container')), q, choose('Zone', [['', t('All zones')], ...(harbour.scene?.yard ?? []).map((z, i) => [String(i), z.code])], 'zone'), choose('Status', [['', t('All statuses')], ...Object.entries(STATUS).map(([k, v]) => [k, t(v[0])])], 'status'), el('button', { onclick: () => $('log').close() }, t('Close'))), el('div', { className: 'body' }));
+  drawLogBody();
+}
+// Containers in the yard, and those only the history knows.
+function matches() {
+  const q = norm(log.q), here = new Set(yard.containers.map(c => c.id)), gone = new Map(); for (const o of yard.operations) if (!here.has(o.id) && (!gone.has(o.id) || o.at >= gone.get(o.id).at)) gone.set(o.id, o);
+  const plain = q.replace(/^([A-F])([0O][0-9O]{2})([A-C])([0-9O]{0,2})$/, m => m[0] + m.slice(1).replaceAll('O', '0'));
+  return [...yard.containers, ...[...gone.values()].map(o => ({ id: o.id, full: o.full, line: o.line, agent: o.agent, status: o.status, address: '', since: '', zone: -1, gone: true }))].filter(c => (!q || c.id.includes(q) || c.address.startsWith(plain)) && (!log.zone || String(c.zone) === log.zone) && (!log.status || c.status === log.status));
+}
+function drawLogBody() {
+  const body = $('log').querySelector('.body'), rowOf = (cells, pick) => { const r = el('tr', pick ? { tabIndex: 0, onclick: pick, onkeydown: e => { if (e.key === 'Enter') pick(); } } : {}, ...cells.map(c => el('td', {}, c ?? ''))); return r; };
+  body.scrollTop = body.scrollLeft = 0;
+  if (!log.one) {
+    const found = matches();
+    return body.replaceChildren(el('p', { className: 'note' }, t(found.length === 1 ? '{} container' : '{} containers', num(found.length))), found.length ? table(['Container number', 'Address', 'Load', 'Type', 'Carrier', 'Direction', 'In yard since', 'Status'],
+      found.slice(0, log.most).map(c => rowOf([c.id, c.gone ? t('Not in the yard') : c.address, fullText(c.full), c.iso ?? '', c.line, c.sense ? t(c.sense) : '', dateText(c.since), badge(c.status)], () => { log.one = c.id; drawLogBody(); }))) : '',
+      found.length > log.most ? el('p', {}, el('button', { onclick: () => { const at = body.scrollTop; log.most += 200; drawLogBody(); body.scrollTop = at; } }, t('Show more'))) : '');
+  }
+  const id = log.one, i = yard.containers.findIndex(c => c.id === id), c = yard.containers[i], past = yard.operations.filter(o => o.id === id).reverse().sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  const see = i >= 0 && c.zone >= 0 ? el('button', { className: 'main', onclick: () => { $('log').close(); goTo(i); } }, t('See in the yard')) : null;
+  body.replaceChildren(el('div', { className: 'bar' }, el('h2', {}, id + ' ', badge(c?.status ?? past[0]?.status) ?? ''), el('button', { onclick: () => { log.one = ''; drawLogBody(); } }, t('Back to the list')), see ?? ''),
+    c ? boxFacts(c) : el('p', { className: 'note' }, t('This container is not in the yard: only its history is in the file.')), el('h3', {}, t('Container history')),
+    past.length ? table(['Operation', 'Load', 'Carrier', 'Agent', 'Order', 'Reference', 'By', 'Date and time', 'Terminal', 'Status'], past.map(o => rowOf([t(o.kind), fullText(o.full), o.line, o.agent, t(o.order), o.reference, t(o.via), dateText(o.at), o.terminal, badge(o.status)]))) : el('p', { className: 'note' }, t('The file has no history for this container.')));
 }
 
 function flyTo(list) {
@@ -356,16 +456,18 @@ function drawPanel() {
 }
 const openGroups = new Set();
 function checksPanel() {
-  const n = l => doc.findings.filter(f => f.level === l).length, groups = Map.groupBy ? Map.groupBy(doc.findings, f => f.code) : doc.findings.reduce((m, f) => m.set(f.code, [...(m.get(f.code) || []), f]), new Map());
+  const n = l => doc.findings.filter(f => f.level === l).length, groups = byCode(doc.findings);
   const head = el('div', { className: 'bar' }, el('h2', {}, doc.findings.length ? [['error', 'error'], ['warn', 'warning'], ['info', 'note']].map(([l, word]) => t(`{} ${word}${n(l) === 1 ? '' : 's'}`, n(l))).join(', ') : t('No findings')), el('button', { onclick: saveChecks, disabled: !doc.findings.length }, t('Save CSV')));
   const about = el('p', { className: 'note' }, t(doc.report ? 'Checked against the slots drawn in the report, which gives no plugs or stack weights.' : doc.ship_plan ? 'Checked against the ship plan.' : 'Import a ship plan to also check slots, reefer plugs and stack weights.') + ' ' + t('These are screening checks and do not replace the loading computer or the DG manifest.'));
-  return [head, about, ...[...groups].map(([code, list]) => {
-    const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, t(CHECKS[code] || code)), el('span', { className: 'tag ' + list[0].level }, `${t(LEVEL[list[0].level])} ${list.length}`)),
-      ...list.slice(0, 200).map(f => el('button', { className: 'row' + (f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)) ? ' on' : ''), disabled: !f.units.length, onclick: () => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); } }, say(f.text))));
-    if (list.length > 200) d.append(el('p', { className: 'note' }, t`The first 200 of ${num(list.length)} are listed. Save the CSV for all.`));
-    return d;
-  })];
+  return [head, about, ...findingGroups(groups, CHECKS, f => f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)), f => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); })];
 }
+const byCode = list => list.reduce((m, f) => m.set(f.code, [...(m.get(f.code) || []), f]), new Map());
+const findingGroups = (groups, names, isOn, pick) => [...groups].map(([code, list]) => {
+  const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, t(names[code] || code)), el('span', { className: 'tag ' + list[0].level }, `${t(LEVEL[list[0].level])} ${list.length}`)),
+    ...list.slice(0, 200).map(f => el('button', { className: 'row' + (isOn(f) ? ' on' : ''), disabled: !f.units.length, onclick: () => pick(f) }, say(f.text))));
+  if (list.length > 200) d.append(el('p', { className: 'note' }, t(names === CHECKS ? 'The first 200 of {} are listed. Save the CSV for all.' : 'The first 200 of {} are listed.', num(list.length))));
+  return d;
+});
 function saveChecks() {
   // A leading =, +, - or @ would run as a formula in a spreadsheet.
   const q = s => `"${String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
@@ -444,9 +546,7 @@ function portPanel() {
     el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, t('Tide')), tide, out, el('label', { htmlFor: 'draught' }, t('Draught')), draught, el('span', {}, 'm')),
     el('p', { className: 'note' }, t('A bayplan does not carry the draught. It starts as an estimate, so enter the real one.')),
     el('h3', {}, t('Berths')), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, say(b.name)), el('span', { className: b.level }, say(b.verdict)), el('small', {}, t`${num(b.length)} m long, ${m(b.depth)} deep`))),
-    el('div', { className: 'bar' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard'))),
-    ...harbour.scene.yard.map((z, i) => el('button', { className: 'row plot', onclick: () => zoneAt(i) }, el('b', {}, z.code), el('span', {}, say(z.use)), el('small', {}, z.rows ? t`${z.rows} rows` : ''))),
-    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.')),
+    ...yardSection(),
     el('h3', {}, t('Ships that called in 2026')), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || t('This ship'), 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, t(r[1]))), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, t(c))))))),
     L.loa > 243.5 ? el('p', { className: 'note warn' }, t('Longer than the longest container ship found in the 2026 calls. Ask the harbour master.')) : null,
     el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
@@ -551,7 +651,7 @@ function show(d) { doc = d; ready(); board(); }
 // Draws everything there is about the ship on screen.
 function board() {
   const d = doc;
-  $('ids').replaceChildren(...d.units.filter(u => u.id).slice(0, 5000).map(u => el('option', { value: u.id })));
+  $('ids').replaceChildren(...[...d.units, ...yard.containers].filter(u => u.id).slice(0, 5000).map(u => el('option', { value: u.id })));
   if (selected >= d.units.length) selected = -1;
   $('slots').disabled = !d.layout.empty.length;
   stash(); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
@@ -573,10 +673,14 @@ function load(next, ports = next.edi ? [] : order) {
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 function loadSample() { isSample = true; load({ edi: core.sample(0), ship: core.sample(2) }, ['NLRTM', 'DEHAM', 'BEANR', 'GBLGP', 'FRLEH']); }
 let want = 'any';
-function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add'; $('file').value = ''; $('file').click(); }
+function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add'; $('file').accept = kind === 'yard' ? '.xlsx,.xlsm,.xls' : ''; $('file').value = ''; $('file').click(); }
 // Several files at once: every BAPLIE is a ship, and a ship plan goes to the ship it names.
 async function takeAll(files, kind) {
   files = [...files]; const add = kind === 'add';
+  if (kind === 'yard') return takeYard(files[0]);
+  // A workbook is the yard, whatever else comes with it.
+  const books = []; for (const f of files) if (await isBook(f)) books.push(f);
+  if (books.length) { files = files.filter(f => !books.includes(f)); if (files.length) await takeAll(files, kind); return takeYard(books.at(-1), files.length > 0); }
   if (files.length < 2 && !add) return take(files[0], kind);
   const plans = [], list = [], bad = [];
   for (const f of files) {
@@ -600,6 +704,20 @@ async function takeAll(files, kind) {
     }
     banner(bad, !list.length && !plans.length);
   } catch (err) { console.error(err); banner([() => t`These files could not be read: ${say(err.message)}`], true); }
+}
+// Excel files start like any ZIP archive, and old or locked ones like any OLE file.
+const isBook = async f => { const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x50 && h[1] === 0x4B || h[0] === 0xD0 && h[1] === 0xCF; };
+// Puts the containers of a workbook in the yard. Nothing changes unless it can be read.
+async function takeYard(file, quiet) {
+  if (!file) return;
+  if (file.size > 64e6) return banner([() => t`${file.name} is too big for a yard stock.`], true);
+  try {
+    const y = core.yard(new Uint8Array(await file.arrayBuffer())); if (!y.ok) return banner([() => `${file.name}: ${say(y.error)}`], true);
+    if (harbour.scene) leaveZone(); yard = y; yardFile = file.name; const n = y.findings.length, kept = quiet ? onShow : [];
+    if (harbour.on) standYard(); else showHarbour(true);
+    tab = 'port'; board(); look('yard'); $('panel').querySelector('#yard')?.scrollIntoView();
+    banner([...kept, () => t`${file.name}: ${num(y.containers.length)} containers in the yard.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : [])]);
+  } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 const isPdf = raw => new TextDecoder('latin1').decode(raw.subarray(0, 24)).includes('%PDF-');
 async function take(file, kind) {
@@ -645,6 +763,7 @@ function setLang(to) {
   $('theme').textContent = t(light ? 'Dark mode' : 'Light mode'); $('play').textContent = t(harbour.playing ? 'Pause' : 'Sail');
   if (!$('banner').hidden) banner(onShow, $('banner').className === 'bad');
   if (doc) { repaint(); board(); }
+  if ($('log').open) drawLog();
 }
 $('lang').onclick = () => { setLang(lang === 'fr' ? 'en' : 'fr'); keep('lang', lang); };
 
@@ -658,12 +777,23 @@ addEventListener('drop', e => { e.preventDefault(); document.body.classList.remo
 $('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
 $('tabs').onclick = e => { const to = e.target.dataset.tab; if (to) { tab = to; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
-$('agadir').onclick = () => showHarbour(!harbour.on);
+$('boxes').onclick = () => openLog(''); $('agadir').onclick = () => showHarbour(!harbour.on);
 $('play').onclick = () => { if (!harbour.playing && ride && fleet.length > 1) look('port'); play(!harbour.playing); };
 $('when').oninput = () => { play(false); setTime(+$('when').value); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
-$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const place = findPlace(q); if (place) { if (place[1] >= 0) { banner(); return zoneAt(...place); } const asked = $('q').value; return banner([() => t`${asked} is not an address in this yard.`]); } const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else { const asked = $('q').value; banner([() => t`${asked} is not in this plan.`]); }; };
+$('find').onsubmit = e => {
+  e.preventDefault(); const asked = $('q').value, q = norm(asked); if (!q) return;
+  const place = findPlace(q); if (place) { if (place[1] < 0) return banner([() => t`${asked} is not an address in this yard.`]); banner(); return zoneAt(...place); }
+  const go = u => { banner(); isolate = false; leaveZone(); flyTo([u.i]); select(u.i, [u.i]); };
+  const own = doc.units.find(u => norm(u.id) === q); if (own) return go(own);
+  // A whole number may stand in the yard or only in its history; part of one is looked for aboard first.
+  const box = yard.containers.findIndex(c => c.id === q); if (box >= 0) { banner(); return goTo(box); }
+  if (yard.operations.some(o => o.id === q)) { banner(); return openLog(q, true); }
+  const part = doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (part) return go(part);
+  const some = yard.containers.filter(c => c.id.includes(q)); if (some.length) { banner(); return some.length === 1 ? goTo(yard.containers.indexOf(some[0])) : openLog(q); }
+  banner([() => t`${asked} is neither in this plan nor in the yard.`]);
+};
 const tipText = u => `${u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · ' + t('no weight') : ''}${u.pod ? ' · ' + u.pod : ''}\n${t`Bay ${u.bay} row ${u.row} tier ${u.tier}`}`;
 const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
@@ -680,15 +810,15 @@ function shipAt(e) {
   });
   return best;
 }
-// The yard container under the pointer as [zone, address number], or null. `i` is the unit found aboard, which wins when it is nearer.
-function placeUnder(e, i = -1) {
-  if (!harbour.on || isolate) return null;
-  const r = canvas.getBoundingClientRect(), P = renderer.port.pose, c = camArray(), S = harbour.scene, seen = [], who = []; let n = 0;
+// The yard container under the pointer, or -1. `i` is the unit found aboard, which wins when it is nearer.
+function boxUnder(e, i = -1) {
+  if (!harbour.on || isolate) return -1;
+  const r = canvas.getBoundingClientRect(), P = renderer.port.pose, c = camArray(), B = yard.boxes, seen = [], who = [];
   const [u, w] = turnBy(cam.x - P[0], cam.z - P[2], -P[3]); c[0] -= P[3]; c[3] = u; c[4] -= P[1]; c[5] = w;
-  S.yard.forEach((z, a) => z.stock.forEach((b, k) => { if (b < 0 || a === park.zone && k >= (park.level + 1) * z.rows * z.places) return; const B = S.boxes; seen.push(...B.slice(b * 10, b * 10 + 6), 1); who.push([a, k]); }));
-  const hit = core.pick(c, new Float32Array(seen), (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); if (hit < 0) return null;
+  yard.containers.forEach((b, k) => { if (b.drawn < 0 || above(b)) return; seen.push(...B.slice(b.drawn * 10, b.drawn * 10 + 6), 1); who.push(k); });
+  const hit = core.pick(c, new Float32Array(seen), (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); if (hit < 0) return -1;
   const eye = q => [q[3] + Math.cos(q[1]) * Math.cos(q[0]) * q[2], q[4] + Math.sin(q[1]) * q[2], q[5] + Math.cos(q[1]) * Math.sin(q[0]) * q[2]], away = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-  if (i >= 0) { const b = doc.units[i]; if (away([b.x, b.y, b.z], eye(camArray())) < away(seen.slice(hit * 7, hit * 7 + 3), eye(c))) return null; }
+  if (i >= 0) { const b = doc.units[i]; if (away([b.x, b.y, b.z], eye(camArray())) < away(seen.slice(hit * 7, hit * 7 + 3), eye(c))) return -1; }
   return who[hit];
 }
 const zoom = f => { follow = null; cam.dist = Math.min(harbour.on ? 6000 : 1200, Math.max(12, cam.dist * f)); };
@@ -702,14 +832,14 @@ canvas.onpointermove = e => {
   else { cam.yaw += dx * .006; cam.pitch = Math.min(1.5, Math.max(-.35, cam.pitch + dy * .006)); }
   redraw();
 };
-const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), place = placeUnder(e, i), other = i < 0 ? shipAt(e) : -1; if (place) zoneAt(...place); else if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
+const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), box = boxUnder(e, i), other = i < 0 ? shipAt(e) : -1; if (box >= 0) goTo(box); else if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
 canvas.onpointerup = lift; canvas.onpointercancel = lift; canvas.onpointerleave = () => { hover = null; $('tip').hidden = true; };
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * (e.deltaMode ? .04 : .0012))); redraw(); }, { passive: false });
 canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
-function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(), place = placeUnder(e, i), any = i >= 0 || place; t.hidden = !any; canvas.style.cursor = any ? 'pointer' : ''; if (!any) return; t.textContent = place ? harbour.scene.yard[place[0]].addresses[place[1]] : tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
+function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(), box = boxUnder(e, i), any = i >= 0 || box >= 0; t.hidden = !any; canvas.style.cursor = any ? 'pointer' : ''; if (!any) return; t.textContent = box >= 0 ? boxTip(yard.containers[box]) : tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner([() => t('The graphics card dropped the 3D view. Reload the page to get it back.')], true); });
 
 setLang(saved('lang') ?? (navigator.language.startsWith('fr') ? 'fr' : 'en'));
-try { core.start(); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }
+try { core.start(); yard = core.yard(new Uint8Array(0)); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }

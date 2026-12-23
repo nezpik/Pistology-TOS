@@ -56,6 +56,21 @@ pub fn sail(tide: f64, ships: [f64], mut out: [u8]) -> u32 {
     put(std.json.encode(pistology.traffic.plan(all, tide)), mut out)
 }
 
+priv fn put_bytes(bytes: [u8], mut out: [u8]) -> u32 {
+    if bytes.len() <= out.len() { for i in 0..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_u32()
+}
+
+/// What stands in the container yard: an Excel workbook, or the made-up day when it is empty.
+@export("bv_yard")
+pub fn yard(book: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(if book.is_empty() { pistology.sample.yard() } else { pistology.stock.open(book) }), mut out)
+}
+
+/// The Excel model to fill in, as bytes.
+@export("bv_model")
+pub fn model(mut out: [u8]) -> u32 { put_bytes(pistology.stock.workbook([], []), mut out) }
+
 /// How the ship fits each berth.
 @export("bv_fit")
 pub fn fit(loa: f64, draft: f64, tide: f64, mut out: [u8]) -> u32 {

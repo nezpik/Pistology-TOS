@@ -22,17 +22,17 @@ priv fn visitor_trip(which: u64) -> Trip {
     if which == 0 { Trip { seed: 41, first: 310233, bays: 9, rows: 10, deck_top: 86, hold_top: 10, port: "ESALG", next: "MAAGA", ports: ["MAAGA", "MACAS", "SNDKR", "ESLPA", "ESSCT"], vessel: "TAGHAZOUT BAY", imo: "9990013", voyage: "2652S" } }
     else { Trip { seed: 97, first: 520871, bays: 8, rows: 8, deck_top: 86, hold_top: 8, port: "PTLIS", next: "MAAGA", ports: ["MAAGA", "MACAS", "MAPTM", "ESLPA", "MRNKC"], vessel: "TAFRAOUT STAR", imo: "9990025", voyage: "0147S" } }
 }
-const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
-const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
+pub const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
+pub const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
 const CLASSES: [str; 7] = ["3", "8", "9", "2.1", "5.1", "6.1", "4.1"]
 const NUMBERS: [str; 7] = ["1263", "1760", "3082", "1950", "1942", "2810", "1325"]
 
 @derive(Copy)
-priv struct Dice { s: u64 }
+pub struct Dice { pub s: u64 }
 
 /// 0 to n - 1 from a linear congruential generator.
 @overflow(wrap)
-priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+pub fn Dice.roll(mut d: Dice, n: u64) -> u64 {
     d.s = d.s * 6364136223846793005 + 1442695040888963407
     (d.s >> 33) % n
 }
@@ -44,7 +44,7 @@ priv fn check_digit(body: str) -> u64 {
     0
 }
 
-priv fn unit_id(owner: str, serial: u64) -> str {
+pub fn unit_id(owner: str, serial: u64) -> str {
     let digits: str = "$serial"
     while digits.len() < 6 { digits = "0$digits" }
     let body: str = "$owner$digits"
@@ -260,4 +260,83 @@ pub fn ship_plan() -> str {
     }
     b.push_str("],\n\"vesselPartsData\":[{\"type\":\"BRG\",\"label\":\"Bridge\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":14000},{\"type\":\"SMK\",\"label\":\"Funnel\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":8000}]}\n")
     b.to_str() ?? ""
+}
+
+priv fn add_operation(mut y: pistology.stock.Yard, c: pistology.stock.Container, order: str, via: str, at: i64, status: str, mut dice: Dice) {
+    let number: str = "${10000 + dice.roll(89999)}"
+    y.operations.push(pistology.stock.Operation { id: c.id.clone(), kind: if order.ends_with("in") { "In" } else { "Out" }, full: if order.starts_with("Full") { "P" } else { "V" }, line: c.line.clone(), agent: c.agent.clone(), order: order.clone(), reference: if via == "Truck" { "LO$number" } else { "2026$number" }, via: via.clone(), at: pistology.stock.stamp(at), terminal: "TCM", status: status.clone() })
+}
+
+/// One container and how it came there. `top` has nothing on it, so it may be on the move.
+priv fn settle(mut y: pistology.stock.Yard, mut dice: Dice, address: str, iso: str, full: bool, top: bool) {
+    let who = dice.roll(4)
+    let day = 1440i64
+    let c = pistology.stock.Container { id: unit_id(OWNERS[who], 610_000 + y.containers.len() * 131 + dice.roll(120)), line: LINES[who].clone(), agent: "${LINES[who]}MAR", full: if full { "P" } else { "V" }, address: address.clone() }
+    pistology.stock.set_type(mut c, iso, "")
+    let cold = iso.ends_with("R1")
+    let small = iso.starts_with("2")
+    let now = pistology.stock.day_number(2026, 12, 22) * day + 1080
+    let came = now - 600 - dice.roll(11 * 1440).to_i64()
+    if !full {
+        c.kg = if cold { 4600.0 } else if small { 2250.0 } else { 3850.0 }
+        let state = if dice.roll(12) == 0 { "active" } else { "done" }
+        add_operation(mut y, c, "Empty in", if dice.roll(3) == 0 { "Ship" } else { "Truck" }, came, "done", mut dice)
+        if state == "active" { add_operation(mut y, c, "Empty out", "Truck", now + dice.roll(1440).to_i64(), state, mut dice) }
+        c.status = state
+        c.since = pistology.stock.stamp(came)
+        y.containers.push(move c)
+        return
+    }
+    // Agadir ships out citrus and fish, so most reefers are exports.
+    let leaves = dice.roll(100) < (if cold { 88 } else { 45 })
+    c.sense = if leaves { "Export" } else { "Import" }
+    c.kg = ((if small { 17000u64 } else { 21500u64 }) + dice.roll(7000)).to_f64()
+    if cold { c.temp = .Some(if dice.roll(3) == 0 { -18.0 } else { 4.0 }) }
+    c.seal = "S${200000 + dice.roll(700000)}"
+    c.sequenced = if dice.roll(10) < 8 { "yes" } else { "no" }
+    c.cleared = if dice.roll(10) < 8 { "yes" } else { "no" }
+    let state = dice.roll(100)
+    if leaves {
+        let out = came - day - dice.roll(5 * 1440).to_i64()
+        add_operation(mut y, c, "Empty in", "Ship", out - 9 * day - dice.roll(20 * 1440).to_i64(), "done", mut dice)
+        add_operation(mut y, c, "Empty out", "Truck", out, "done", mut dice)
+    }
+    let arriving = top && state < 5
+    add_operation(mut y, c, "Full in", if leaves { "Truck" } else { "Ship" }, if arriving { now } else { came }, if arriving { "running" } else { "done" }, mut dice)
+    c.status = if arriving { "running" } else if top && state < 9 { "running" } else if state < 18 { "active" } else if state < 26 { "registered" } else if state < 29 { "held" } else { "done" }
+    if !arriving {
+        c.since = pistology.stock.stamp(came)
+        if c.status != "done" { add_operation(mut y, c, "Full out", if leaves { "Ship" } else { "Truck" }, now + dice.roll(3 * 1440).to_i64(), c.status, mut dice) }
+    }
+    if c.status == "held" { c.cleared = "no" }
+    y.containers.push(move c)
+}
+
+/// A made-up day in the container yard.
+pub fn yard() -> pistology.stock.Yard {
+    let y = pistology.stock.Yard { sample: true }
+    let dice = Dice { s: 20240708 }
+    let zones = pistology.yard.zones()
+    for zi in 0..6 {
+        let z = zones[zi].clone()
+        let n = pistology.yard.places(z)
+        for row in 0..z.rows {
+            if dice.roll(5) == 0 { continue }
+            for i in 0..n {
+                let stack = dice.roll(pistology.yard.FULL_HIGH + 1)
+                for k in 0..stack {
+                    let iso: str = if zi == 0 { "45R1" } else if zi == 1 { "22R1" } else if zi == 5 { "22G1" } else if dice.roll(3) == 0 { "42G1" } else { "45G1" }
+                    settle(mut y, mut dice, pistology.yard.address(z, row, k, i), iso, true, k + 1 == stack)
+                }
+            }
+        }
+    }
+    for w in [("DV1", 118u64, false), ("DV2", 44, false), ("RV1", 7, false), ("RV2", 6, false), ("RV3", 2, false), ("ZE", 5, true), ("ZI1", 1, true), ("ZI2", 1, true), ("VD", 2, true)] {
+        for _ in 0..w.1 {
+            let iso: str = if dice.roll(4) == 0 && w.0 != "ZE" { "22G1" } else { "45G1" }
+            settle(mut y, mut dice, w.0, iso, w.2, false)
+        }
+    }
+    pistology.stock.finish(mut y)
+    y
 }

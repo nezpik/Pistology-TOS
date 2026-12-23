@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Pistology stowage viewer</title>
-<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan or a MACS3 load report in PDF and draws the container ship in 3D, with bay plans, stowage checks, several ships sailing in and out of the port of Agadir, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan or a MACS3 load report in PDF and draws the container ship in 3D, with bay plans, stowage checks, several ships sailing in and out of the port of Agadir, a port-by-port voyage view, plan comparison and a container yard read from Excel with search by container number and address. Light and dark modes. Also called a bayplan or stowage plan viewer.">
 <style>
 /*STYLE*/
 </style>
@@ -24,7 +24,7 @@
 </header>
 <p id="banner" role="status" hidden></p>
 <main>
-  <section id="stage" data-drop="Drop BAPLIE files or ship plans" aria-label="Ship in 3D">
+  <section id="stage" data-drop="Drop BAPLIE files, ship plans or an Excel yard stock" aria-label="Ship in 3D">
     <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
     <div id="berths"></div>
     <div id="plots"></div>
@@ -52,6 +52,7 @@
         </div>
         <button id="hull" aria-pressed="false">Solid hull</button>
         <button id="slots" aria-pressed="false">Free slots</button>
+        <button id="boxes" hidden>Containers</button>
         <button id="agadir" aria-pressed="false">Agadir</button>
       </div>
     </div>
@@ -69,6 +70,7 @@
   <div id="figures"></div>
   <ol id="voyage"></ol>
 </footer>
+<dialog id="log" aria-label="Container search"></dialog>
 <input id="file" type="file" hidden>
 <script id="wasm" type="application/octet-stream">/*WASM*/</script>
 <script>
