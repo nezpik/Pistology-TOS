@@ -1,5 +1,6 @@
 /// BAPLIE, the bayplan message: SMDG 2.x (D.95B) and 3.x (D.13B). Also reads the layout where `EQD`
-/// comes before its `LOC+147`, which some exporters write.
+/// comes before its `LOC+147`, which some exporters write. MOVINS is built on the same groups, so its
+/// orders are read here too; `pistology.movins` carries them out.
 namespace pistology.baplie
 
 pub struct NotBaplie { pub why: str }
@@ -104,10 +105,12 @@ priv fn read_header(mut p: pistology.Plan, s: pistology.edifact.Segment) {
             let name = s.at(i, 3)
             if !name.is_empty() {
                 p.vessel = name
+                p.coded = false
                 // Senders may give a call sign or their own code here.
                 p.imo = if s.at(i, 0).len() == 7 && number(s.at(i, 0)).is_some() { s.at(i, 0) } else { "" }
             } else if p.vessel.is_empty() && !s.at(i, 0).is_empty() {
                 p.vessel = s.at(i, 0)
+                p.coded = true
             }
         }
     }
@@ -132,12 +135,37 @@ priv struct Draft {
     /// The cell holding the cargo that also fills this one.
     leader: str = ""
     blocked: str = ""
+    /// The MOVINS instruction it stands under, and where a moved unit goes.
+    does: str = ""
+    to: str = ""
+}
+
+/// An order needs only its cell: what to load there may still be open.
+priv fn finish_order(mut p: pistology.Plan, move d: Draft) {
+    let u = d.unit.clone()
+    if !d.has_cell {
+        if d.has_unit || !d.bad_cell.is_empty() { note(mut p, "NO_CELL", "error", "${u.id}: unreadable stowage cell ${d.bad_cell}, not drawn", []) }
+        return
+    }
+    if d.real_h > 0.0 { u.h = d.real_h }
+    if !d.has_unit || u.feet == 0 { u.feet = if u.bay % 2 == 0 { 40 } else { 20 } }
+    u.teu = if u.kind == "bulk" { 0.0 } else if u.feet <= 20 { 1.0 } else if u.feet >= 45 { 2.25 } else { 2.0 }
+    if u.kind == "bulk" { u.rows.push(u.row) }
+    if !d.next_pod.is_empty() {
+        if u.dest.is_empty() { u.dest = u.pod.clone() }
+        u.pod = d.next_pod.clone()
+    }
+    p.orders.push(pistology.Order { does: d.does.clone(), unit: u, to: d.to.clone() })
 }
 
 priv fn finish(mut p: pistology.Plan, move d: Draft) {
     let u = d.unit.clone()
     if d.has_cell && !d.leader.is_empty() && d.leader != u.cell() {
         p.blocked.push(pistology.Blocked { bay: u.bay, row: u.row, tier: u.tier, why: "taken by cargo in ${d.leader}" })
+        return
+    }
+    if !d.does.is_empty() {
+        finish_order(mut p, move d)
         return
     }
     if !d.has_unit {
@@ -188,7 +216,16 @@ priv fn blocked_why(code: str) -> str {
     else { "closed for cargo" }
 }
 
-pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
+pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } { read(raw, "BAPLIE")? }
+
+/// The orders of a MOVINS.
+pub fn parse_orders(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
+    let p = read(raw, "MOVINS")?
+    if p.orders.is_empty() { fail NotBaplie { why: "This MOVINS holds no orders." } }
+    move p
+}
+
+priv fn read(raw: [u8], wanted: str) -> pistology.Plan fails { NotBaplie } {
     let scan = pistology.edifact.scan(raw)
     let p = pistology.Plan {}
     let start: u64 = 0
@@ -196,15 +233,15 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
     for i in 0..scan.segments.len() {
         if scan.segments[i].tag == "UNH" {
             let kind = scan.segments[i].at(1, 0)
-            if kind == "BAPLIE" {
+            if kind == wanted {
                 start = i
                 found = true
                 break
             }
-            fail NotBaplie { why: "This is a $kind message, not BAPLIE." }
+            fail NotBaplie { why: "This is a $kind message, not $wanted." }
         }
     }
-    if !found { fail NotBaplie { why: "No BAPLIE message header (UNH) in this file." } }
+    if !found { fail NotBaplie { why: "No $wanted message header (UNH) in this file." } }
     let head = scan.segments[start].elements.clone()
     let release: str = if head.len() > 1 && head[1].len() > 2 { "${head[1][1]}.${head[1][2]}" } else { "" }
     p.version = if head.len() > 1 && head[1].len() > 4 { "$release ${head[1][4]}" } else { release }
@@ -214,7 +251,7 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
     for i in start..scan.segments.len() {
         let s = scan.segments[i].at(0, 0)
         if scan.segments[i].tag == "EQD" {
-            eqd_first = true
+            eqd_first = wanted == "BAPLIE"
             break
         }
         if scan.segments[i].tag == "LOC" && s == "147" { break }
@@ -224,6 +261,7 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
     // What the cell says before its first EQD holds for every unit in it.
     let shared = d.clone()
     let in_group = false
+    let does: str = ""
     let end: u64 = 0
     for i in start + 1..scan.segments.len() {
         let s = scan.segments[i].clone()
@@ -237,10 +275,25 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
             }
             break
         }
+        if s.tag == "HAN" && wanted == "MOVINS" {
+            finish(mut p, std.mem.replace(mut d, Draft { unit: pistology.Unit {} }))
+            in_group = false
+            does = q.clone()
+            if q.len() != 3 || !" DIS SHI RES LOA COD EXC BAL VOI ".contains(" $q ") {
+                note(mut p, "ORDER_KIND", "warn", "The instruction $q is not one the MOVINS guide has, so its cells are left out", [])
+                does = "?"
+            }
+            continue
+        }
         let is_cell = s.tag == "LOC" && q == "147"
+        if wanted == "MOVINS" && (does.is_empty() || does == "?") {
+            if does.is_empty() { read_header(mut p, s) }
+            continue
+        }
         if (is_cell && !eqd_first) || (s.tag == "EQD" && eqd_first) {
             finish(mut p, std.mem.replace(mut d, Draft { unit: pistology.Unit {} }))
             in_group = true
+            d.does = does.clone()
         }
         if !in_group {
             read_header(mut p, s)
@@ -295,11 +348,15 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
         } else if s.tag == "RFF" {
             let to = if s.at(0, 1).is_empty() { s.at(1, 0) } else { s.at(0, 1) }
             if q == "ET" { d.leader = to.clone() }
+            // The guide's own examples write this with one, two or no colons.
+            if q == "DSI" { d.to = if to.is_empty() { s.last(0) } else { to.clone() } }
             if q == "SQ" { d.unit.seq = (number(to) ?? 0.0).to_u64() }
             if q == "AWN" && d.unit.kind == "bulk" {
                 if cell(to) is .Some(c) { if !d.unit.rows.contains(c.1) { d.unit.rows.push(c.1) } }
             }
         } else if s.tag == "FTX" {
+            let n = d.unit.dg.len()
+            if n > 0 && q == "AAD" && s.at(2, 0) == "TLQ" { d.unit.dg[n - 1].limited = true }
             if q == "AGW" { d.blocked = blocked_why(s.at(2, 0)) }
             else if q != "AAY" && q != "AAC" && q != "AAD" && d.unit.remark.is_empty() { d.unit.remark = s.last(3) }
         }

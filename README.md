@@ -11,6 +11,7 @@ A 3D viewer for container ship bayplans. Open a BAPLIE file or a MACS3 load repo
 | Bayplan | BAPLIE 2.x (D.95B) and 3.x (D.13B) |
 | Load report | PDF saved from the MACS3 loading computer |
 | Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON, or a load report of the same ship |
+| Stowage instructions | MOVINS 2.x (D.95B), see below |
 | Yard stock | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
@@ -103,6 +104,18 @@ A status is one of five. The first four follow each other: **Enregistré** (ente
 
 **Containers** in the 3D view searches by number, address, zone and status. A container opens on its details and its history, latest operation first.
 
+### Stowage instructions (MOVINS)
+
+A MOVINS tells the terminal what to do with a ship: discharge (`DIS`), shift (`SHI`), restow (`RES`), load (`LOA`) and change the port of discharge (`COD`). It has no plan of its own and applies to the BAPLIE already received. Open the BAPLIE, then the MOVINS, or drop both together. The Changes tab lists the orders and shows the ship before and after the work, coloured by order, and the Checks tab judges the plan that results. To try it, open `arrival-algeciras.edi` and `orders-algeciras.edi` in `examples/`.
+
+- **Orders are checked too:** cargo that is not on board or stands in another cell, cargo for this port left on board, two orders for one unit, and loads into cells to avoid.
+- **Loads are looked up in the yard,** with their address, status and customs clearance.
+- **Left open:** a load may give a cell without a container number. A unit restowed to a bay rather than a cell (`041****`) is listed but not drawn after the work.
+- **Listed only:** cells given up (`EXC`), spare cells (`BAL`) and cells to avoid (`VOI`). The first two change an earlier MOVINS.
+- **Writing one:** compare two plans, then **Save as MOVINS**. Containers are matched by number, so those without one are left out. Sender and recipient codes are placeholders to agree with your partner.
+
+It follows the SMDG guide [MOVINS 2.1.2](https://smdg.org/wp-content/uploads/MIGs/MOVINS/SMDG_MIG_MOVINS_D95B_2.1.2.pdf).
+
 ### Several ships
 
 Select or drop several BAPLIE files together, up to 12 ships. Ship plans in the same selection are matched by ship name or IMO number. **Add ships** in the Ships tab adds more. To try it, open the three Agadir plans in `examples/`: `departure-agadir.edi`, `arrival-algeciras.edi` and `arrival-lisbon.edi`.
@@ -146,6 +159,8 @@ The same core runs from the command line:
 dist/pistology check plan.edi ship.json   # lists faults
 dist/pistology port plan.edi ship.json    # berths of Agadir it fits
 dist/pistology diff before.edi after.edi
+dist/pistology movins before.edi after.edi > orders.edi
+dist/pistology orders plan.edi orders.edi ship.json
 dist/pistology yard examples/yard-stock.xlsx
 dist/pistology json plan.edi
 dist/pistology check report.pdf

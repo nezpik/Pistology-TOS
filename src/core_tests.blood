@@ -771,3 +771,83 @@ test "a wide ship crossing the basin keeps clear of one at the next quay" {
         t += 20.0
     }
 }
+
+priv fn job(orders: str) -> Vec<u8> {
+    std.bytes.of_str("UNB+UNOA:1+A+B+261223:0800+1'UNH+1+MOVINS:D:95B:UN:SMDG20'BGM++1+9'DTM+137:2612230800:201'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+MAAGA:139:6'LOC+61+MACAS:139:6'$orders")
+}
+
+/// Four units: three stacked in row 01 of bay 001, one in row 02.
+priv fn on_board() -> Vec<u8> {
+    let t: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+ESALG'LOC+61+MAAGA'"
+    for c in [("0010182", "MGBU2433591", "MACAS"), ("0010184", "PXLU6101062", "MAAGA"), ("0010186", "NORU6103302", "MAAGA"), ("0010282", "PXLU6103933", "MACAS")] {
+        t.push("LOC+147+${c.0}::5'MEA+WT++KGM:9000'LOC+9+ESALG'LOC+11+${c.2}'RFF+BM:1'EQD+CN+${c.1}+22G1+++5'")
+    }
+    std.bytes.of_str(t)
+}
+
+priv fn work_codes(d: pistology.document.Document) -> str {
+    let out: str = ""
+    for f in d.findings { if f.code.starts_with("ORDER") { out = "$out${f.code} " } }
+    out
+}
+
+test "a MOVINS is carried out on the plan it belongs to" {
+    // As in the guide: the new cell of a moved unit comes again as a load, and is not a second box.
+    let m = job("HAN+DIS'LOC+147+0010186::5'LOC+11+MAAGA'RFF+BM:1'LOC+147+0010184::5'LOC+11+MAAGA'RFF+BM:1'HAN+SHI'LOC+147+0010282::5'LOC+11+MACAS'RFF+BM:1'RFF+DSI:0010184'EQD+CN+PXLU6103933'HAN+LOA'LOC+147+0010184::5'LOC+11+MACAS'RFF+BM:1'LOC+147+0010282::5'MEA+WT++KGM:21000'LOC+11+ESLPA'RFF+BM:1'EQD+CN+ATLU6105931+22G1+++5'LOC+147+0010284::5'LOC+11+ESLPA'RFF+BM:1'EQD+CN++2200+++5'HAN+COD'LOC+147+0010182::5'LOC+11+SNDKR'RFF+BM:1'EQD+CN+MGBU2433591++++5'UNT+36+1'")
+    let before = pistology.document.instruct(on_board(), [], [], m, false)
+    assert before.ok && before.units.len() == 4 && before.port == "ESALG"
+    let .Some(w) = before.work else { assert false; return }
+    assert w.marks.len() == 4 && w.marks[0] == "COD" && w.marks[1] == "DIS" && w.marks[2] == "DIS" && w.marks[3] == "SHI"
+    let after = pistology.document.instruct(on_board(), [], [], m, true)
+    let on: str = ""
+    for u in after.units { on = "$on${u.id}@${u.cell()}>${u.pod} " }
+    assert on == "MGBU2433591@0010182>SNDKR PXLU6103933@0010184>MACAS ATLU6105931@0010282>ESLPA @0010284>ESLPA "
+    assert after.port == "MAAGA" && after.next_port == "MACAS" && after.units[2].kg == 21000.0 && after.units[2].pol == "MAAGA"
+    let .Some(x) = after.work else { assert false; return }
+    // Two off, one shift, two loads, one new port. The repeated load is not counted.
+    assert x.tasks.len() == 6 && x.marks[3] == "LOA" && work_codes(after) == "ORDER_OPEN "
+}
+
+test "orders that do not fit the plan are named" {
+    let m = job("HAN+DIS'LOC+147+0010190::5'LOC+11+MAAGA'RFF+BM:1'LOC+147+0010182::5'LOC+11+MACAS'RFF+BM:1'LOC+147+0010182::5'RFF+BM:1'EQD+CN+PXLU6101062'HAN+RES'LOC+147+0010282::5'LOC+11+MACAS'RFF+BM:1'RFF+DSI+005****'HAN+LOA'LOC+147+0030182::5'LOC+11+MACAS'RFF+BM:1'HAN+VOI'LOC+147+0030182::5'RFF+BM:1'HAN+XYZ'LOC+147+0030182::5'RFF+BM:1'UNT+31+1'")
+    let d = pistology.document.instruct(on_board(), [], [], m, false)
+    assert d.ok
+    assert work_codes(d) == "ORDER_MISSING ORDER_AVOID ORDER_KIND ORDER_PORT ORDER_CELL ORDER_LEFT ORDER_OPEN ORDER_LOOSE "
+    let after = pistology.document.instruct(on_board(), [], [], m, true)
+    // The restowed unit has no cell of its own yet.
+    assert after.units.len() == 2 && after.units[0].id == "NORU6103302"
+    // A load onto a cell that stays taken.
+    let clash = pistology.document.instruct(on_board(), [], [], job("HAN+LOA'LOC+147+0010186::5'LOC+11+MACAS'RFF+BM:1'UNT+10+1'"), true)
+    let hit = false
+    for f in clash.findings { if f.code == "CELL_TWICE" { hit = true } }
+    assert hit
+    let wrong = pistology.document.instruct(std.bytes.of_str(pistology.sample.visitor(1)), [], [], m, true)
+    assert !wrong.ok && wrong.error == "This MOVINS is for TEST SHIP, and the open plan is for TAFRAOUT STAR."
+    assert pistology.document.open(m, [], []).error == "This is a MOVINS message, not BAPLIE."
+    assert pistology.document.instruct(on_board(), [], [], job("UNT+7+1'"), true).error == "This MOVINS holds no orders."
+}
+
+test "a MOVINS written from two plans turns the first into the second" {
+    for pair in [(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.baplie(1)))] {
+        let m = pistology.movins.between(pair.0, pair.1, 29_000_000)
+        assert m.ok
+        let made = pistology.document.instruct(pair.0, [], [], std.bytes.of_str(m.text), true)
+        let want = pistology.document.open(pair.1, [], [])
+        assert made.ok && made.units.len() == want.units.len()
+        let cells: Map<str, str> = Map.new()
+        for u in made.units { cells.insert(u.id.clone(), "${u.cell()} ${u.pod} ${u.dest} ${u.pol} ${u.iso} ${u.carrier} ${u.full} ${u.dg.len()} ${u.oog.height} ${u.temp ?? 99.0}") }
+        for u in want.units { assert (cells.get_cloned(u.id) ?? "") == "${u.cell()} ${u.pod} ${u.dest} ${u.pol} ${u.iso} ${u.carrier} ${u.full} ${u.dg.len()} ${u.oog.height} ${u.temp ?? 99.0}" }
+        for f in made.findings { assert !f.code.starts_with("ORDER") && f.code != "COUNT" }
+    }
+    let ship = std.bytes.of_str(pistology.sample.visitor(0))
+    let d = pistology.document.instruct(ship, [], [], std.bytes.of_str(pistology.sample.movins()), true)
+    assert d.ok && d.work.is_some()
+    for f in d.findings { assert !f.code.starts_with("ORDER") && f.level != "error" }
+}
+
+test "a damaged MOVINS never traps" (_seed: u64, mut random: std.Tape) {
+    let m = job("HAN+DIS'LOC+147+0010186::5'RFF+BM:1'HAN+SHI'LOC+147+0010282::5'RFF+DSI:0010184'HAN+LOA'LOC+147+0010184::5'EQD+BB+X'RFF+ET+0010184'HAN+RES'LOC+147+0010182::5'RFF+DSI+001****'UNT+20+1'")
+    for _ in 0..random.pick(5) + 1 { m[60 + random.pick(m.len() - 60)] = random.pick(256).to_u8() }
+    let d = pistology.document.instruct(on_board(), [], [], m, random.pick(2) == 0)
+    assert d.ok || !d.error.is_empty()
+}

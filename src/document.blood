@@ -57,6 +57,8 @@ pub struct Document {
     pub totals: Option<Totals> = .None
     pub findings: Vec<pistology.Finding> = []
     pub layout: Option<pistology.layout.Layout> = .None
+    /// What a MOVINS orders, when one was given.
+    pub work: Option<pistology.movins.Work> = .None
 }
 
 priv fn totals(p: pistology.Plan) -> Totals {
@@ -77,7 +79,16 @@ priv fn totals(p: pistology.Plan) -> Totals {
     t
 }
 
-pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
+pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document { build(edi, ship_json, wanted, .None, false) }
+
+/// The plan with the orders of a MOVINS marked on it, or `after` them.
+pub fn instruct(edi: [u8], ship_json: [u8], wanted: Vec<str>, orders: [u8], after: bool) -> Document {
+    try { build(edi, ship_json, wanted, .Some(pistology.baplie.parse_orders(orders)?), after) } catch {
+        pistology.baplie.NotBaplie { why } => Document { ok: false, error: why.clone() }
+    }
+}
+
+priv fn build(edi: [u8], ship_json: [u8], wanted: Vec<str>, orders: Option<pistology.Plan>, after: bool) -> Document {
     let p = pistology.Plan {}
     let ship = pistology.ship.Ship {}
     let ship_error: str = ""
@@ -110,9 +121,17 @@ pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
             pistology.ship.BadShip { why } => { ship_error = why.clone() }
         }
     }
+    let work: Option<pistology.movins.Work> = .None
+    if orders is .Some(job) {
+        if pistology.movins.other_ship(p, job) { return Document { ok: false, error: "This MOVINS is for ${job.vessel}, and the open plan is for ${p.vessel}." } }
+        work = .Some(pistology.movins.apply(mut p, job, after))
+        if p.units.is_empty() { return Document { ok: false, error: "Nothing is left on board after these orders." } }
+    }
     let l = pistology.layout.build(mut p, ship)
     let order = pistology.check.rotation(p, wanted)
-    let findings = pistology.check.run(p, ship, order)
+    let findings: Vec<pistology.Finding> = []
+    // A load order may leave the container open. The orders' own notes say how many do.
+    for f in pistology.check.run(p, ship, order) { if f.code != "NO_ID" || work.is_none() { findings.push(f.clone()) } }
 
     let at: Map<str, u64> = Map.new()
     let ports: Vec<Port> = []
@@ -155,6 +174,7 @@ pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
         totals: .Some(sums)
         findings: move findings
         layout: .Some(move l)
+        work
     }
 }
 

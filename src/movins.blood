@@ -1,0 +1,326 @@
+/// MOVINS, the stowage instruction message (SMDG 2.x, D.95B): the orders to discharge, shift, restow and
+/// load a ship. They apply to the plan the terminal already has, so they are carried out on a BAPLIE.
+namespace pistology.movins
+
+@derive(std.Json)
+pub struct Task {
+    pub does: str = ""
+    pub cell: str = ""
+    pub id: str = ""
+    /// The cell a moved unit goes to, or part of one: `041****` is anywhere in bay 41.
+    pub to: str = ""
+    pub pod: str = ""
+    /// The port before a change of destination.
+    pub was: str = ""
+    /// The number of its unit in the plan on show, or -1 when it is not on board there.
+    pub unit: i64 = -1
+}
+
+@derive(std.Json)
+pub struct Work {
+    pub after: bool = false
+    pub voyage: str = ""
+    pub version: str = ""
+    pub tasks: Vec<Task> = []
+    /// For each unit of the plan on show, what is ordered for it, or "".
+    pub marks: Vec<str> = []
+}
+
+/// True when both files name their ship and the names differ.
+pub fn other_ship(plan: pistology.Plan, job: pistology.Plan) -> bool {
+    if !plan.imo.is_empty() && !job.imo.is_empty() { return plan.imo != job.imo }
+    let a = letters(plan.vessel)
+    let b = letters(job.vessel)
+    !a.is_empty() && !b.is_empty() && !plan.coded && !job.coded && a != b
+}
+
+priv fn letters(s: str) -> str { std.text.ascii_upper_str(s).replace(" ", "").replace("-", "").replace(".", "") }
+
+priv fn note(mut p: pistology.Plan, code: str, level: str, text: str, units: Vec<u64>) {
+    p.notes.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
+}
+
+priv fn verb(does: str) -> str {
+    if does == "DIS" { "discharge" } else if does == "SHI" { "shift" } else if does == "RES" { "restow" } else { "change the port of" }
+}
+
+priv fn moves(does: str) -> bool { does == "SHI" || does == "RES" }
+
+/// Marks the orders on the plan. With `after`, also carries them out.
+pub fn apply(mut p: pistology.Plan, job: pistology.Plan, after: bool) -> Work {
+    let port = job.port.clone()
+    for n in job.notes { p.notes.push(n.clone()) }
+    let by_id: Map<str, u64> = Map.new()
+    let by_cell: Map<str, Vec<u64>> = Map.new()
+    for i in 0..p.units.len() {
+        let u = p.units[i].clone()
+        if pistology.check.numbered(u.id) { by_id.insert(u.id.clone(), i) }
+        let here = by_cell.get_cloned(u.cell()) ?? []
+        here.push(i)
+        by_cell.insert(u.cell(), move here)
+    }
+    let marks: Vec<str> = []
+    // Where each unit goes: a cell, part of one, or "".
+    let goes: Vec<str> = []
+    for _ in p.units {
+        marks.push("")
+        goes.push("")
+    }
+    let tasks: Vec<Task> = []
+    // The cells that units on board move to, and what the loads and moves say of cells to avoid.
+    let claimed: Set<str> = Set.new()
+    let avoid: Set<str> = Set.new()
+    for o in job.orders { if o.does == "VOI" { avoid.insert(o.unit.cell()) } }
+    let discharges = false
+
+    for o in job.orders {
+        let cell = o.unit.cell()
+        let t = Task { does: o.does.clone(), cell: cell.clone(), id: o.unit.id.clone(), to: o.to.clone(), pod: o.unit.pod.clone() }
+        if o.does != "DIS" && o.does != "COD" && !moves(o.does) {
+            tasks.push(move t)
+            continue
+        }
+        if o.does == "DIS" { discharges = true }
+        let found: Option<u64> = .None
+        if pistology.check.numbered(o.unit.id) {
+            found = by_id.get_cloned(o.unit.id)
+            if found is .Some(i) {
+                let at = p.units[i].cell()
+                if at != cell { note(mut p, "ORDER_CELL", "warn", "The order to ${verb(o.does)} ${o.unit.id} gives cell $cell, but it is in $at", [i]) }
+            } else { note(mut p, "ORDER_MISSING", "error", "${o.unit.id} is to ${verb(o.does)} from cell $cell but is not on board", by_cell.get_cloned(cell) ?? []) }
+        } else {
+            // Flats share a cell, so take the first that has no order yet.
+            for i in by_cell.get_cloned(cell) ?? [] { if found.is_none() && marks[i].is_empty() { found = .Some(i) } }
+            if found.is_none() { note(mut p, "ORDER_MISSING", "error", "There is nothing in cell $cell to ${verb(o.does)}", by_cell.get_cloned(cell) ?? []) }
+        }
+        if found is .Some(i) {
+            t.unit = i.to_i64()
+            t.id = p.units[i].id.clone()
+            if marks[i].is_empty() || (marks[i] == "COD" && moves(o.does)) { marks[i] = o.does.clone() }
+            else if !(o.does == "COD" && moves(marks[i])) { note(mut p, "ORDER_TWICE", "error", "${p.units[i].name()} has more than one order", [i]) }
+            if o.does == "COD" {
+                t.was = p.units[i].pod.clone()
+                if o.unit.pod.is_empty() { note(mut p, "ORDER_MISSING", "error", "The new port of ${p.units[i].name()} is missing", [i]) }
+                else if after {
+                    p.units[i].pod = o.unit.pod.clone()
+                    p.units[i].dest = o.unit.dest.clone()
+                }
+            }
+            if moves(o.does) {
+                goes[i] = o.to.clone()
+                if after && !o.unit.pod.is_empty() && p.units[i].pod != o.unit.pod {
+                    p.units[i].pod = o.unit.pod.clone()
+                    p.units[i].dest = o.unit.dest.clone()
+                }
+                if pistology.baplie.cell(o.to).is_some() { claimed.insert(o.to.clone()) }
+            }
+            if o.does == "DIS" && !port.is_empty() && !p.units[i].pod.is_empty() && p.units[i].pod != port {
+                note(mut p, "ORDER_PORT", "warn", "${p.units[i].name()} is to come off at $port but is bound for ${p.units[i].pod}", [i])
+            }
+        }
+        tasks.push(move t)
+    }
+    if discharges && !port.is_empty() {
+        let left: Vec<u64> = []
+        for i in 0..p.units.len() { if p.units[i].pod == port && marks[i] != "DIS" && !p.units[i].fixed { left.push(i) } }
+        if !left.is_empty() { note(mut p, "ORDER_LEFT", "warn", "${left.len()} units for $port have no order to come off", left) }
+    }
+
+    // Loads come second: the guide has the new cell of a moved unit given again as a plain load.
+    let loads: Vec<(u64, pistology.Unit)> = []
+    let open: u64 = 0
+    for k in 0..tasks.len() {
+        if tasks[k].does != "LOA" { continue }
+        let o = job.orders[k].clone()
+        let cell = tasks[k].cell.clone()
+        if o.unit.id.is_empty() && claimed.contains(cell) { continue }
+        if by_id.get_cloned(o.unit.id) is .Some(i) {
+            if moves(marks[i]) {
+                goes[i] = cell.clone()
+                claimed.insert(cell)
+                continue
+            }
+        }
+        let u = o.unit.clone()
+        if u.pol.is_empty() { u.pol = port.clone() }
+        if u.id.is_empty() { open += 1 }
+        loads.push((k, move u))
+    }
+    if open > 0 { note(mut p, "ORDER_OPEN", "info", "$open cells to load have no container number yet", []) }
+
+    for i in 0..p.units.len() {
+        if !moves(marks[i]) { continue }
+        if pistology.baplie.cell(goes[i]).is_none() { note(mut p, "ORDER_LOOSE", "info", "${p.units[i].name()} is to ${verb(marks[i])} ${if goes[i].is_empty() { "with no cell given" } else { "to ${goes[i]}, not one cell" }}, so it is not drawn after the work", [i]) }
+        else if avoid.contains(goes[i]) { note(mut p, "ORDER_AVOID", "error", "${p.units[i].name()} goes to cell ${goes[i]}, which is to be avoided", [i]) }
+    }
+    if !after {
+        for l in loads { if avoid.contains(l.1.cell()) { note(mut p, "ORDER_AVOID", "error", "A load goes to cell ${l.1.cell()}, which is to be avoided", []) } }
+        return Work { voyage: job.voyage.clone(), version: job.version.clone(), tasks: settled(tasks, claimed), marks }
+    }
+
+    let units: Vec<pistology.Unit> = []
+    let now: Vec<str> = []
+    // The number each unit has after the work, or -1.
+    let index: Vec<i64> = []
+    for i in 0..p.units.len() {
+        let at = pistology.baplie.cell(goes[i])
+        if marks[i] == "DIS" || (moves(marks[i]) && at.is_none()) {
+            index.push(-1)
+            continue
+        }
+        index.push(units.len().to_i64())
+        let u = p.units[i].clone()
+        if at is .Some(c) {
+            u.bay = c.0
+            u.row = c.1
+            u.tier = c.2
+        }
+        units.push(move u)
+        now.push(marks[i].clone())
+    }
+    for k in 0..tasks.len() { if tasks[k].unit >= 0 { tasks[k].unit = index[tasks[k].unit.to_u64()] } }
+    for n in mut p.notes {
+        let kept: Vec<u64> = []
+        for i in n.units { if index[i] >= 0 { kept.push(index[i].to_u64()) } }
+        n.units = move kept
+    }
+    for l in loads {
+        let i = units.len()
+        tasks[l.0].unit = i.to_i64()
+        if avoid.contains(l.1.cell()) { note(mut p, "ORDER_AVOID", "error", "A load goes to cell ${l.1.cell()}, which is to be avoided", [i]) }
+        units.push(l.1.clone())
+        now.push("LOA")
+    }
+    p.units = move units
+    if !port.is_empty() { p.port = port.clone() }
+    p.next_port = job.next_port.clone()
+    if !job.voyage.is_empty() { p.voyage = job.voyage.clone() }
+    Work { after, voyage: job.voyage.clone(), version: job.version.clone(), tasks: settled(tasks, claimed), marks: move now }
+}
+
+/// Leaves out the loads that only repeat the new cell of a moved unit.
+priv fn settled(tasks: Vec<Task>, claimed: Set<str>) -> Vec<Task> {
+    let out: Vec<Task> = []
+    for t in tasks { if t.does != "LOA" || !claimed.contains(t.cell) || t.unit >= 0 { out.push(t.clone()) } }
+    move out
+}
+
+// ---- Writing ----
+
+@derive(std.Json)
+pub struct Message {
+    pub ok: bool = true
+    pub error: str = ""
+    pub text: str = ""
+    pub orders: u64 = 0
+    /// Units without a number, which cannot be followed from one plan to the other.
+    pub skipped: u64 = 0
+}
+
+pub fn between(before: [u8], after: [u8], minutes: i64) -> Message {
+    if pistology.pdf.is_pdf(before) || pistology.pdf.is_pdf(after) {
+        return Message { ok: false, error: "A load report gives few container numbers, so it cannot be compared. Use two BAPLIE files." }
+    }
+    try {
+        let a = pistology.baplie.parse(before)?
+        let b = pistology.baplie.parse(after)?
+        if other_ship(a, b) { return Message { ok: false, error: "The two plans are for different ships: ${a.vessel} and ${b.vessel}." } }
+        let m = Message { text: write(a, b, minutes) }
+        for u in a.units { if !pistology.check.numbered(u.id) { m.skipped += 1 } }
+        for u in b.units { if !pistology.check.numbered(u.id) { m.skipped += 1 } }
+        m.orders = m.text.split("LOC+147+").len() - 1
+        if m.orders == 0 { return Message { ok: false, error: "The two plans have the same containers in the same cells, so there is nothing to order." } }
+        m
+    } catch { pistology.baplie.NotBaplie { why } => Message { ok: false, error: why.clone() } }
+}
+
+/// The characters EDIFACT uses as signs are released with a question mark.
+priv fn safe(s: str) -> str { s.replace("?", "??").replace("'", "?'").replace("+", "?+").replace(":", "?:") }
+
+priv struct Pen { out: std.bytes.Bytes, n: u64 = 0 }
+
+priv fn Pen.put(mut p: Pen, segment: str) {
+    p.out.push_str(segment)
+    p.out.push_str("'\n")
+    p.n += 1
+}
+
+priv fn Pen.order(mut p: Pen, cell: str, u: pistology.Unit, pod: str, to: str, whole: bool) {
+    p.put("LOC+147+$cell::5")
+    if whole {
+        if u.kg > 0.0 { p.put("MEA+WT++KGM:${u.kg.to_u64()}") }
+        if u.oog.fore > 0.0 { p.put("DIM+5+CMT:${u.oog.fore.to_u64()}") }
+        if u.oog.aft > 0.0 { p.put("DIM+6+CMT:${u.oog.aft.to_u64()}") }
+        if u.oog.right > 0.0 { p.put("DIM+7+CMT::${u.oog.right.to_u64()}") }
+        if u.oog.left > 0.0 { p.put("DIM+8+CMT::${u.oog.left.to_u64()}") }
+        if u.oog.height > 0.0 { p.put("DIM+9+CMT:::${u.oog.height.to_u64()}") }
+        if u.temp is .Some(t) { p.put("TMP+2+$t:CEL") }
+        if !u.pol.is_empty() { p.put("LOC+9+${safe(u.pol)}:139:6") }
+    }
+    p.put("LOC+11+${safe(pod)}:139:6")
+    if whole && !u.dest.is_empty() && u.dest != u.pod { p.put("LOC+83+${safe(u.dest)}:139:6") }
+    p.put("RFF+BM:1")
+    if !to.is_empty() { p.put("RFF+DSI:$to") }
+    if u.id.is_empty() { return }
+    let what: str = if u.kind == "bulk" { "BB" } else { "CN" }
+    p.put("EQD+$what+${safe(u.id)}+${safe(u.iso)}+++${if u.full { "5" } else { "4" }}")
+    if whole {
+        for a in u.attached { p.put("EQA+CN+${safe(a)}") }
+    }
+    if !u.carrier.is_empty() { p.put("NAD+CF+${safe(u.carrier)}:172:20") }
+    if whole { for d in u.dg { p.put("DGS+IMD+${safe(d.class)}+${safe(d.un)}") } }
+}
+
+/// The orders that turn `a` into `b`, matched on container number, in the guide's sequence.
+pub fn write(a: pistology.Plan, b: pistology.Plan, minutes: i64) -> str {
+    let later: Map<str, pistology.Unit> = Map.new()
+    for u in b.units { if pistology.check.numbered(u.id) { later.insert(u.id.clone(), u.clone()) } }
+    let earlier: Set<str> = Set.new()
+    let off: Vec<pistology.Unit> = []
+    let shifts: Vec<(pistology.Unit, pistology.Unit)> = []
+    let restows: Vec<(pistology.Unit, pistology.Unit)> = []
+    let changes: Vec<pistology.Unit> = []
+    for u in a.units {
+        if !pistology.check.numbered(u.id) { continue }
+        earlier.insert(u.id.clone())
+        if later.get_cloned(u.id) is .Some(v) {
+            if u.cell() != v.cell() { if u.bays() == v.bays() { shifts.push((u.clone(), v.clone())) } else { restows.push((u.clone(), v.clone())) } }
+            // Without a move the new port is an order of its own; with one it goes with the move.
+            if u.cell() == v.cell() && u.pod != v.pod { changes.push(pistology.Unit { bay: u.bay, row: u.row, tier: u.tier, ..v.clone() }) }
+        } else { off.push(u.clone()) }
+    }
+    let date = pistology.stock.stamp(minutes)
+    let day = "${date[2..4]}${date[5..7]}${date[8..10]}"
+    let time = "${date[11..13]}${date[14..16]}"
+    let from: str = if a.carrier.is_empty() { "SENDER" } else { safe(a.carrier) }
+    let p = Pen { out: std.bytes.Bytes.new() }
+    p.out.push_str("UNB+UNOA:1+$from+TERMINAL+$day:$time+MV$day$time'\n")
+    p.put("UNH+1+MOVINS:D:95B:UN:SMDG20")
+    p.put("BGM++MV$day$time+9")
+    p.put("DTM+137:$day$time:201")
+    // 146 marks an IMO number, 103 anything else, such as a call sign.
+    p.put("TDT+20+${safe(b.voyage)}+++$from:172:20+++${if a.imo.is_empty() { ":103:ZZZ" } else { "${safe(a.imo)}:146:11" }}:${safe(a.vessel)}")
+    if !b.port.is_empty() { p.put("LOC+5+${safe(b.port)}:139:6") }
+    if !b.next_port.is_empty() { p.put("LOC+61+${safe(b.next_port)}:139:6") }
+    if !off.is_empty() { p.put("HAN+DIS") }
+    for u in off { p.order(u.cell(), u, u.pod, "", false) }
+    if !shifts.is_empty() { p.put("HAN+SHI") }
+    for s in shifts { p.order(s.0.cell(), s.0, s.1.pod, s.1.cell(), false) }
+    if !restows.is_empty() { p.put("HAN+RES") }
+    for s in restows { p.order(s.0.cell(), s.0, s.1.pod, s.1.cell(), false) }
+    let started = false
+    for u in b.units {
+        if !pistology.check.numbered(u.id) || earlier.contains(u.id) { continue }
+        if !started { p.put("HAN+LOA") }
+        started = true
+        p.order(u.cell(), u, u.pod, "", true)
+    }
+    if !started && shifts.len() + restows.len() > 0 { p.put("HAN+LOA") }
+    for s in shifts { p.order(s.1.cell(), pistology.Unit {}, s.1.pod, "", false) }
+    for s in restows { p.order(s.1.cell(), pistology.Unit {}, s.1.pod, "", false) }
+    if !changes.is_empty() { p.put("HAN+COD") }
+    for u in changes { p.order(u.cell(), u, u.pod, "", false) }
+    p.put("UNT+${p.n + 1}+1")
+    p.out.push_str("UNZ+1+MV$day$time'\n")
+    p.out.to_str() ?? ""
+}

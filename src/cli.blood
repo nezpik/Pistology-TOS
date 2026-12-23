@@ -5,6 +5,9 @@ const USAGE: str = """
     pistology check PLAN.edi [SHIP.json]   print the findings; exit 1 if any is an error
     pistology json PLAN.edi [SHIP.json]    print the whole document as JSON
     pistology port PLAN.edi [SHIP.json]    print how the ship fits the berths of Agadir
+    pistology movins BEFORE.edi AFTER.edi  write the MOVINS that turns one plan into the other
+    pistology orders PLAN.edi MOVINS.edi [SHIP.json]
+                                           carry out a MOVINS and check the plan it gives; exit 1 if any is an error
     pistology yard STOCK.xlsx               print what is wrong in a yard stock; exit 1 if any is an error
     pistology diff BEFORE.edi AFTER.edi    print what was loaded, discharged and shifted
     pistology sample DIR                   write the sample plans, ship plan and yard
@@ -52,6 +55,32 @@ priv fn diff(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { s
     for m in d.shifted { say("shifted\t${m.id}\t${m.from}\t${m.to}\n")? }
     say("${d.discharged.len()} discharged, ${d.loaded.len()} loaded, ${d.shifted.len()} shifted, ${d.stayed} stayed\n")?
     0
+}
+
+priv fn movins(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let m = pistology.movins.between(std.sys.Fs.read(args[1])?, std.sys.Fs.read(args[2])?, std.time.wall_ns() / 60_000_000_000)
+    if !m.ok {
+        std.sys.Stdio.eprintln(m.error)
+        return 2
+    }
+    say(m.text)?
+    0
+}
+
+priv fn orders(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let ship: Vec<u8> = if args.len() > 3 { std.sys.Fs.read(args[3])? } else { [] }
+    let d = pistology.document.instruct(std.sys.Fs.read(args[1])?, ship, [], std.sys.Fs.read(args[2])?, true)
+    if !d.ok {
+        say("${d.error}\n")?
+        return 2
+    }
+    let errors: u64 = 0
+    for f in d.findings {
+        if f.level == "error" { errors += 1 }
+        say("${f.level}\t${f.code}\t${f.text}\n")?
+    }
+    if d.work is .Some(w) { say("${w.tasks.len()} orders, ${d.units.len()} units on board after them, $errors errors\n")? }
+    if errors > 0 { 1 } else { 0 }
 }
 
 priv fn yard(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -106,7 +135,7 @@ priv fn bundle(args: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text(args[3], page)?
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     let n = args.len()
     try {
@@ -117,6 +146,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             return 0
         }
         if n >= 2 && args[0] == "port" { return port(args)? }
+        if n == 3 && args[0] == "movins" { return movins(args)? }
+        if n >= 3 && args[0] == "orders" { return orders(args)? }
         if n == 2 && args[0] == "yard" { return yard(args)? }
         if n == 3 && args[0] == "diff" { return diff(args)? }
         if n == 2 && args[0] == "sample" {
@@ -126,6 +157,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             std.sys.write_text("${args[1]}/arrival-algeciras.edi", pistology.sample.visitor(0))?
             std.sys.write_text("${args[1]}/arrival-lisbon.edi", pistology.sample.visitor(1))?
             std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
+            std.sys.write_text("${args[1]}/orders-algeciras.edi", pistology.sample.movins())?
             let y = pistology.sample.yard()
             std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook(y.containers, y.operations))?
             std.sys.Fs.write_atomic("${args[1]}/yard-model.xlsx", pistology.stock.workbook([], []))?

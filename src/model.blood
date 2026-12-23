@@ -105,9 +105,21 @@ pub struct Finding {
     pub units: Vec<u64>
 }
 
+/// One line of a MOVINS: what to do with the cargo of a cell.
+pub struct Order {
+    /// DIS, SHI, RES, LOA, COD, EXC, BAL or VOI
+    pub does: str
+    /// The cell, and what the message says of the cargo. `unit.id` is often empty.
+    pub unit: Unit
+    /// Where a shifted or restowed unit goes: `0330712`, or `041****` for anywhere in bay 41.
+    pub to: str = ""
+}
+
 pub struct Plan {
     pub version: str = ""
     pub vessel: str = ""
+    /// The file names the ship by a call sign or a private code only.
+    pub coded: bool = false
     pub imo: str = ""
     pub voyage: str = ""
     pub carrier: str = ""
@@ -118,6 +130,8 @@ pub struct Plan {
     /// Read from a load report, which leaves out most numbers and says nothing of the cargo on board before.
     pub report: bool = false
     pub notes: Vec<Finding> = []
+    /// Filled from a MOVINS, which has these in place of units.
+    pub orders: Vec<Order> = []
 }
 
 /// A stowage cell as one map key.

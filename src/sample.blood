@@ -197,6 +197,102 @@ pub fn visitor(which: u64) -> str {
     write(trip, cargo(trip), 0)
 }
 
+priv fn plan_of(trip: Trip, units: Vec<pistology.Unit>) -> pistology.Plan {
+    pistology.Plan { vessel: trip.vessel.clone(), imo: trip.imo.clone(), voyage: trip.voyage.clone(), carrier: "PXL", port: trip.port.clone(), next_port: trip.next.clone(), units: units.clone() }
+}
+
+/// Orders for the first feeder at Agadir: its cargo for the port comes off, exports from the made-up
+/// yard go on, a few units move and two change port.
+pub fn movins() -> str {
+    let trip = visitor_trip(0)
+    let before = cargo(trip)
+    let after: Vec<pistology.Unit> = []
+    let free: Vec<pistology.Unit> = []
+    for u in before { if u.pod == "MAAGA" { free.push(u.clone()) } else { after.push(u.clone()) } }
+    let kept = after.len()
+
+    // The heaviest go lowest, and nothing goes where the level below stayed empty.
+    let small: Vec<pistology.stock.Container> = []
+    let large: Vec<pistology.stock.Container> = []
+    for c in yard().containers {
+        if c.sense != "Export" || c.kind != "dry" || c.status == "held" || c.status == "running" || c.sequenced != "yes" || c.address.len() != 7 { continue }
+        if c.feet == 20 { small.push(c.clone()) } else { large.push(c.clone()) }
+    }
+    let dead: Set<u64> = Set.new()
+    // Two of the stacks set free on deck take units already on board: one a pair from the same bay, one a
+    // pair from another.
+    for same in [true, false] {
+        for f in free {
+            let column = pistology.cell_key((f.bay - 1) / 4, f.row, 1)
+            if f.feet != 40 || f.tier != 82 || dead.contains(column) { continue }
+            let first = kept
+            let second = kept
+            for i in 0..kept {
+                let u = after[i].clone()
+                if u.feet != 40 || u.live || u.temp.is_some() || !pistology.on_deck(u.tier) || u.cell() != before_cell(before, u.id) || (u.bay == f.bay) != same || covered(after, u) { continue }
+                for j in 0..kept { if after[j].bay == u.bay && after[j].row == u.row && after[j].tier + 2 == u.tier && after[j].feet == 40 && first == kept { second = j } }
+                if second < kept { first = i }
+                if first < kept { break }
+            }
+            if first == kept { continue }
+            for m in [(first, 82u64), (second, 84)] {
+                after[m.0].bay = f.bay
+                after[m.0].row = f.row
+                after[m.0].tier = m.1
+            }
+            dead.insert(column)
+            break
+        }
+    }
+    for level in 0..8 {
+        for u in free {
+            let base: u64 = if pistology.on_deck(u.tier) { 82 } else { hold_from((u.bay - 1) / 4, u.row) }
+            let column = pistology.cell_key((u.bay - 1) / 4, u.row, base / 82)
+            if (u.tier - base) / 2 != level || dead.contains(column) { continue }
+            let list = if u.feet == 20 { small.clone() } else { large.clone() }
+            let best = list.len()
+            for i in 0..list.len() { if best == list.len() || list[i].kg > list[best].kg { best = i } }
+            if best == list.len() {
+                dead.insert(column)
+                continue
+            }
+            let c = list[best].clone()
+            let rest: Vec<pistology.stock.Container> = []
+            for i in 0..list.len() { if i != best { rest.push(list[i].clone()) } }
+            if u.feet == 20 { small = move rest } else { large = move rest }
+            let pod = trip.ports[1 + ((u.bay - 1) / 4 + u.row) % 4].clone()
+            let n = pistology.Unit { id: c.id.clone(), carrier: c.line.clone(), bay: u.bay, row: u.row, tier: u.tier, pol: "MAAGA", pod: pod.clone(), dest: pod.clone(), vgm: true, kg: c.kg }
+            pistology.baplie.apply_iso(mut n, c.iso)
+            after.push(move n)
+        }
+    }
+
+    let changed: u64 = 0
+    for i in 0..kept {
+        if changed < 2 && after[i].pod == "MACAS" && after[i].tier == 82 && after[i].cell() == before_cell(before, after[i].id) {
+            after[i].pod = "ESLPA"
+            after[i].dest = "ESLPA"
+            changed += 1
+        }
+    }
+    let from = plan_of(trip, before)
+    let to = Trip { port: "MAAGA", next: trip.ports[1].clone(), ..trip }
+    pistology.movins.write(from, plan_of(to, after), pistology.stock.day_number(2026, 12, 23) * 1440 + 480)
+}
+
+priv fn covered(units: Vec<pistology.Unit>, u: pistology.Unit) -> bool {
+    for v in units {
+        if v.row != u.row || v.tier <= u.tier { continue }
+        for b in v.bays() { if u.bays().contains(b) { return true } }
+    }
+    false
+}
+
+priv fn before_cell(units: Vec<pistology.Unit>, id: str) -> str {
+    for u in units { if u.id == id { return u.cell() } }
+    ""
+}
+
 priv fn write(trip: Trip, units: Vec<pistology.Unit>, leg: u64) -> str {
     let b = std.bytes.Bytes.new()
     let n: u64 = 7

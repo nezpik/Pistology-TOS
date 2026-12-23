@@ -46,6 +46,8 @@ const core = {
   },
   yard: book => JSON.parse(core.text([book], 'bv_yard')),
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
+  orders: (edi, ship, ports, movins, after) => JSON.parse(core.text([edi, ship, enc(ports.join(',')), movins], 'bv_orders', after ? 1 : 0)),
+  movins: (a, b) => JSON.parse(core.text([a, b], 'bv_movins', Date.now() / 6e4 - new Date().getTimezoneOffset())),
   compare: (a, b) => JSON.parse(core.text([a, b], 'bv_compare')),
   port: alone => JSON.parse(core.text([], 'bv_port', alone)),
   sail: (tide, ships) => JSON.parse(core.text([new Float64Array(ships.flat())], 'bv_sail', tide)),
@@ -66,6 +68,7 @@ const CHECKS = {
   CELL_TWICE: 'Two units in one cell', CHECK_DIGIT: 'Wrong check digit', NO_WEIGHT: 'Weight missing', NO_POD: 'Discharge port missing', BAY_PARITY: 'Length does not match bay',
   FLOATING: 'Nothing underneath', HALF_SUPPORT: 'Supported at one end', TWENTY_ON_FORTY: '20 ft on top of 40 ft', OVERHEIGHT: 'Stowed on an overheight unit', NO_SLOT: 'Slot not on this ship',
   SLOT_SIZE: 'Slot does not take this size', NO_PLUG: 'Reefer without a plug', STACK_WEIGHT: 'Stack over its weight limit', TOP_HEAVY: 'Over 5 t heavier than the unit below', RESTOW: 'Blocks an earlier port', DG_SEGREGATION: 'Dangerous goods too close',
+  ORDER_MISSING: 'Order for nothing on board', ORDER_CELL: 'Ordered from another cell', ORDER_TWICE: 'Two orders for one unit', ORDER_PORT: 'Comes off before its port', ORDER_LEFT: 'No order to come off', ORDER_AVOID: 'Goes to a cell to avoid', ORDER_KIND: 'Instruction not known', ORDER_LOOSE: 'New cell left open', ORDER_OPEN: 'Load without a number',
   READ_OK: 'Report read in full', UNCHECKED: 'Report without totals', MISREAD: 'Report does not add up', ABOARD: 'On board before this port', NO_NUMBER: 'Container numbers left out', EMPTIES: 'Empties worked out by weight', RAISED: 'Stow on raised supports', OUTLINE: 'Above the stack outline',
 };
 const YARD_CHECKS = {
@@ -74,15 +77,17 @@ const YARD_CHECKS = {
 };
 // The five statuses of the terminal's system, in order, with the colours of its screens.
 const STATUS = { registered: ['Registered', '#9aa7aa'], active: ['Active', '#338ced'], running: ['In progress', '#f0a21a'], done: ['Completed', '#3fae49'], held: ['Suspended', '#e5484d'] };
+// The instructions of a MOVINS, in the guide's order, with their colour on the ship.
+const ORDERS = { DIS: ['Discharge', '#e24d8b'], SHI: ['Shift', '#e76624'], RES: ['Restow', '#338ced'], LOA: ['Loading', '#00a888'], COD: ['Change of port', '#9887ef'], EXC: ['Cells given up'], BAL: ['Spare cells'], VOI: ['Cells to avoid'] };
 const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
-let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
+let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, prior = null, job = null, done = true, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
 let renderer;
 const harbour = { on: false, tide: 2.2, scene: null, alone: -1, plan: null, time: 0, playing: false };
 // Every open ship. The variables above belong to the one on screen, `fleet[active]`; the others keep theirs here.
 let fleet = [], active = 0, ride = true, follow = null;
 const MAX_SHIPS = 12, OWN = {
-  edi: [() => edi, v => edi = v], ship: [() => ship, v => ship = v], isSample: [() => isSample, v => isSample = v], doc: [() => doc, v => doc = v], diff: [() => diff, v => diff = v],
+  edi: [() => edi, v => edi = v], ship: [() => ship, v => ship = v], isSample: [() => isSample, v => isSample = v], doc: [() => doc, v => doc = v], diff: [() => diff, v => diff = v], prior: [() => prior, v => prior = v], job: [() => job, v => job = v], done: [() => done, v => done = v],
   order: [() => order, v => order = v], stop: [() => stop, v => stop = v], hidden: [() => hidden, v => hidden = v], status: [() => status, v => status = v],
 };
 const stash = () => { if (fleet[active]) for (const k in OWN) fleet[active][k] = OWN[k][0](); };
@@ -106,7 +111,8 @@ function setMode() {
   if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label: t(label), c: BLUES[i] })), { k: 'x', label: t('Not given'), c: REST }]);
   if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => t`Class ${k}`); legend.push({ k: '-', label: t('Not dangerous'), c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
   if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: t('Error'), c: '#dc3c3d' }, { k: 'warn', label: t('Warning'), c: '#fbb315' }, { k: 'info', label: t('Note'), c: '#84b9f3' }, { k: 'ok', label: t('No finding'), c: QUIET[light ? 1 : 0] }]);
-  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: t('Loaded'), c: SERIES[2] }, { k: 'moved', label: t('Shifted'), c: SERIES[1] }, { k: 'same', label: t(diff ? 'Unchanged' : 'No earlier plan yet'), c: QUIET[light ? 1 : 0] }]); }
+  if (mode === 'change' && doc.work) set(u => doc.work.marks[u.i], [...Object.entries(ORDERS).filter(o => o[1][1]).map(([k, [name, c]]) => ({ k, label: t(name), c })), { k: '', label: t('No order'), c: QUIET[light ? 1 : 0] }]);
+  else if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: t('Loaded'), c: SERIES[2] }, { k: 'moved', label: t('Shifted'), c: SERIES[1] }, { k: 'same', label: t(diff ? 'Unchanged' : 'No earlier plan yet'), c: QUIET[light ? 1 : 0] }]); }
   // A load report shows where the earlier cargo stands and nothing else about it.
   const blank = given.length < doc.units.length && mode !== 'check';
   if (blank) legend.push({ k: '\1', label: t('On board before'), c: QUIET[light ? 1 : 0] });
@@ -440,6 +446,7 @@ function drawUnit() {
   const box = $('unit'), u = doc.units[selected]; box.hidden = !u; if (!u) return;
   const cell = [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ');
   const rows = [['Cell', cell], ['Type', typeText(u)], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : t('Not given')], ['Carrier', u.carrier], ['Load', !u.known ? '' : t(u.full ? 'Full' : 'Empty')], ['Onward', u.dest !== u.pod ? u.dest : '']];
+  if (doc.work?.marks[selected]) rows.push(['Order', t(ORDERS[doc.work.marks[selected]][0])]);
   if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : say(u.range) || t('Not given')]);
   if (u.attached.length) rows.push(['With', u.attached.join(', ')]);
   if (u.dg.length) rows.push(['IMDG', u.dg.map(d => `${d.class} UN${d.un}`).join(', ')]);
@@ -522,11 +529,34 @@ function weightsPanel() {
     ...[...at].map(([b, l]) => { const mk = (v, c) => { const i = el('i'); i.style.cssText = `width:${v / max * 100}%;background:${c}`; return v ? i : null; }; return el('div', { className: 'load', title: t`Bay ${b}: deck ${tonnes(l.deck)}, hold ${tonnes(l.hold)}` }, el('span', {}, String(b).padStart(2, '0')), el('div', {}, mk(l.deck, SERIES[0]), mk(l.hold, SERIES[1])), el('span', {}, num((l.deck + l.hold) / 1000))); })];
 }
 function changesPanel() {
-  if (!diff) return [el('h2', {}, t('Compare with an earlier plan')), el('p', { className: 'note' }, t('Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.')), el('button', { className: 'main', onclick: () => ask('compare') }, t('Choose the earlier plan'))];
+  if (doc.work) return ordersPanel();
+  if (!diff) return [el('h2', {}, t('Compare with an earlier plan')), el('p', { className: 'note' }, t('Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.')), el('button', { className: 'main', onclick: () => ask('compare') }, t('Choose the earlier plan')),
+    el('h3', {}, t('Stowage instructions (MOVINS)')), el('p', { className: 'note' }, t('Open a MOVINS to see what to discharge, shift, restow and load, and the ship before and after the work. It belongs to the open plan.')), el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('orders') }, t('Open MOVINS')), el('button', { onclick: sampleOrders }, t('Example')))];
   const byId = new Map(doc.units.map(u => [u.id, u.i])), item = (id, text) => el('button', { className: 'row' + (byId.get(id) === selected ? ' on' : ''), disabled: !byId.has(id), onclick: () => { flyTo([byId.get(id)]); select(byId.get(id), [byId.get(id)]); } }, text);
   const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null);
+  const save = () => { const m = core.movins(prior, edi); if (!m.ok) return banner([() => say(m.error)], true); download(m.text, `movins-${doc.voyage || 'plan'}.edi`); };
   return [el('h2', {}, t`${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, t`${num(diff.stayed)} containers kept their cell.` + (diff.unnumbered ? ' ' + t`${num(diff.unnumbered)} without a number are left out.` : '')),
+    el('div', { className: 'bar' }, el('button', { onclick: save }, t('Save as MOVINS'))), el('p', { className: 'note' }, t('The MOVINS holds the orders that turn the earlier plan into this one.')),
     group(t('Shifted'), diff.shifted.map(m => item(m.id, `${m.id}  ${t`${m.from} to ${m.to}`}`))), group(t('Loaded'), diff.loaded.map(i => item(i, i))), group(t('Discharged'), diff.discharged.map(i => item(i, i)))];
+}
+
+function download(text, name) { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name.replace(/[^\w.-]/g, '_') }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+// Shows the ship before the orders of its MOVINS or `after` them.
+function showWork(after) { done = after; selected = -1; marked.clear(); stop = 0; reload(); }
+function ordersPanel() {
+  const w = doc.work, count = (...k) => w.tasks.filter(o => k.includes(o.does)).length, here = new Map(yard.containers.map(c => [c.id, c])), loads = w.tasks.filter(o => o.does === 'LOA' && o.id), there = loads.filter(o => here.has(o.id));
+  const side = (after, name) => { const b = el('button', { onclick: () => showWork(after) }, t(name)); b.setAttribute('aria-pressed', done === after); return b; };
+  const go = i => { flyTo([i]); select(i, [i]); };
+  const row = o => {
+    // Cargo to come off is only there before the work, and cargo to load only after it.
+    const other = o.unit < 0 && (o.does === 'DIS' || o.does === 'LOA' || o.does === 'SHI' || o.does === 'RES'), c = o.does === 'LOA' ? here.get(o.id) : null, to = o.does === 'COD' ? (o.was ? t`${o.was} to ${o.pod}` : o.pod) : o.to ? t`to ${o.to}` : ['DIS', 'VOI'].includes(o.does) ? '' : o.pod;
+    return el('button', { className: 'row order' + (o.unit >= 0 && o.unit === selected ? ' on' : ''), disabled: o.unit < 0 && !other, onclick: () => { if (o.unit >= 0) return go(o.unit); showWork(o.does === 'LOA'); const x = doc.work.tasks.find(x => x.does === o.does && x.cell === o.cell && x.id === o.id); if (x?.unit >= 0) go(x.unit); } }, el('span', {}, o.cell), el('span', {}, o.id || (['EXC', 'BAL', 'VOI'].includes(o.does) ? '' : t('No number'))), el('span', {}, to), c ? el('small', {}, c.address ? t`Yard ${c.address}` : t('In the yard'), c.status ? ' · ' + t(STATUS[c.status][0]) : '') : null);
+  };
+  const waiting = there.filter(o => here.get(o.id).cleared === 'no').length;
+  return [el('div', { className: 'bar' }, el('h2', {}, t`${num(count('DIS'))} to discharge, ${num(count('SHI', 'RES'))} to move, ${num(count('LOA'))} to load`), el('button', { onclick: () => { job = null; if ($('mode').value === 'change') $('mode').value = 'pod'; banner(); showWork(true); } }, t('Close'))),
+    el('div', { className: 'set', role: 'group' }, side(false, 'Before the work'), side(true, 'After the work')), el('p', { className: 'note' }, t('The Checks tab judges the plan on show, orders included.')),
+    there.length || loads.length && !yard.sample ? el('p', { className: 'note' }, [t`${num(there.length)} of the ${num(loads.length)} containers to load are in the yard.`, waiting && t`${num(waiting)} still wait for customs clearance.`, yard.sample && t('The yard is the made-up example.')].filter(Boolean).join(' ')) : null,
+    ...Object.entries(ORDERS).map(([k, [name]]) => [k, name, w.tasks.filter(o => o.does === k)]).filter(g => g[2].length).map(([k, name, list]) => { const id = 'MOVINS_' + k, d = el('details', { open: openGroups.has(id), ontoggle: () => d.open ? openGroups.add(id) : openGroups.delete(id) }, el('summary', {}, el('b', {}, t(name)), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300).map(row), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null); return d; })].filter(Boolean);
 }
 
 function portPanel() {
@@ -592,7 +622,7 @@ function remove(i) {
   calm(); stash(); const me = here(), [gone] = fleet.splice(i, 1);
   wake(Math.max(0, fleet.indexOf(me))); last = null; renderer.dropShip(gone.gpu); harbour.time = 0; board(); if (fleet.length === 1) { settle(); setHarbour(); } look(harbour.on ? 'port' : 'iso');
 }
-const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: d, diff: null, order: [], stop: 0, hidden: new Set(), status: [], gpu: renderer.addShip(), draught: 0, does: d.port === 'MAAGA' ? 0 : d.next_port === 'MAAGA' ? 1 : 2, berth: -1, turned: false });
+const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: d, diff: null, prior: null, job: null, done: true, order: [], stop: 0, hidden: new Set(), status: [], gpu: renderer.addShip(), draught: 0, does: d.port === 'MAAGA' ? 0 : d.next_port === 'MAAGA' ? 1 : 2, berth: -1, turned: false });
 // Opens plans beside the ones there, or in their place. `list` holds [file name, BAPLIE, ship plan, rotation, sample].
 function openMany(list, add) {
   const good = [], bad = [];
@@ -656,15 +686,16 @@ function board() {
   $('slots').disabled = !d.layout.empty.length;
   stash(); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
-const reload = () => show(core.open(edi, ship, order));
+const openPlan = (e, s, ports, m, after) => m ? core.orders(e, s, ports, m, after) : core.open(e, s, ports);
+const reload = () => show(openPlan(edi, ship, order, job, done));
 // `next` replaces the plan, the ship or both. Nothing changes on screen unless it opens.
 function load(next, ports = next.edi ? [] : order) {
-  const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
+  const e = next.edi ?? edi, s = next.ship ?? ship, d = openPlan(e, s, ports, next.edi ? null : job, done);
   if (!d.ok) return banner([() => say(d.error)], true);
   if (d.ship_error && next.ship) return banner([() => say(d.ship_error)], true);
   if (harbour.scene) leaveZone();
   if (next.edi) { const f = newShip(e, s, isSample, d); for (const x of fleet) renderer.dropShip(x.gpu); fleet = [f]; active = 0; renderer.ship = f.gpu; harbour.on = [d.port, d.next_port].includes('MAAGA'); harbour.time = 0; last = null; play(false); }
-  edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
+  if (next.edi) job = null; edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
   if ($('mode').value === 'change') $('mode').value = 'pod';
   const other = d.ship_plan && d.vessel && !isSample && norm(d.ship_plan) !== norm(d.vessel);
   banner(other ? [() => t`The ship plan is for ${d.ship_plan}, the bayplan for ${d.vessel}. Check that they are the same ship.`] : d.findings.some(f => f.code === 'TRUNCATED') ? [() => t('This file ends early, so units may be missing.')] : []);
@@ -678,6 +709,10 @@ function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind ==
 async function takeAll(files, kind) {
   files = [...files]; const add = kind === 'add';
   if (kind === 'yard') return takeYard(files[0]);
+  // A MOVINS is carried out on its ship, once the plans that came with it are open.
+  const jobs = []; for (const f of files) if (await isOrders(f)) jobs.push(f);
+  if (jobs.length) { files = files.filter(f => !jobs.includes(f)); if (files.length) await takeAll(files, kind === 'orders' ? 'any' : kind); for (const f of jobs) await takeOrders(f, files.length > 0 || f !== jobs[0]); return; }
+  if (kind === 'orders') return files.length ? banner([() => t`${files[0].name} is not a MOVINS.`], true) : undefined;
   // A workbook is the yard, whatever else comes with it.
   const books = []; for (const f of files) if (await isBook(f)) books.push(f);
   if (books.length) { files = files.filter(f => !books.includes(f)); if (files.length) await takeAll(files, kind); return takeYard(books.at(-1), files.length > 0); }
@@ -699,7 +734,7 @@ async function takeAll(files, kind) {
     stash();
     for (const p of left) {
       const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(() => t`${p.file} names none of these ships.`); continue; }
-      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(() => say(d.ship_error)); continue; }
+      const f = fleet[i], d = openPlan(f.edi, p.raw, f.order, f.job, f.done); if (d.ship_error) { bad.push(() => say(d.ship_error)); continue; }
       calm(); stash(); const me = active; wake(i); ship = p.raw; doc = d; ready(); setMode(); refresh(); stash(); wake(me); last = null; board();
     }
     banner(bad, !list.length && !plans.length);
@@ -719,6 +754,22 @@ async function takeYard(file, quiet) {
     banner([...kept, () => t`${file.name}: ${num(y.containers.length)} containers in the yard.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : [])]);
   } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
+const isOrders = async f => /UNH.{1,40}MOVINS/s.test(new TextDecoder('latin1').decode(await f.slice(0, 1200).arrayBuffer()));
+async function takeOrders(file, quiet) {
+  const kept = quiet ? onShow : [];
+  try { carryOut(new Uint8Array(await file.arrayBuffer()), file.name, kept); } catch (err) { console.error(err); banner([...kept, () => t`${file.name} could not be read: ${say(err.message)}`], true); }
+}
+// Carries out a MOVINS on the ship it is for: the one on screen, or another open one.
+function carryOut(raw, name, kept = []) {
+  stash(); let d, at = -1;
+  for (const i of [active, ...fleet.keys()]) { const f = fleet[i], got = core.orders(f.edi, f.ship, f.order, raw, true); d ??= got; if (got.ok) { d = got; at = i; break; } }
+  if (at < 0) return banner([...kept, () => `${name}: ${say(d.error)}`], true);
+  calm(); stash(); if (at !== active) { wake(at); last = null; }
+  job = raw; done = true; diff = null; stop = 0; hidden.clear(); tab = 'changes'; $('mode').value = 'change'; show(d);
+  const n = d.findings.filter(f => f.code.startsWith('ORDER_') && f.level !== 'info').length;
+  banner([...kept, () => t`${name}: ${num(d.work.tasks.length)} orders for ${d.vessel || t('Unnamed vessel')}.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Checks tab.' : '{} points to check, listed in the Checks tab.', num(n))] : [])]);
+}
+function sampleOrders() { isSample = true; load({ edi: core.sample(3), ship: new Uint8Array(0) }); carryOut(core.sample(5), t('Example')); }
 const isPdf = raw => new TextDecoder('latin1').decode(raw.subarray(0, 24)).includes('%PDF-');
 async function take(file, kind) {
   if (!file) return;
@@ -727,7 +778,7 @@ async function take(file, kind) {
     const raw = new Uint8Array(await file.arrayBuffer()), json = /^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)));
     if (kind === 'compare') {
       const r = core.compare(raw, edi); if (!r.ok) return banner([() => say(r.error)], true);
-      diff = r; tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? [] : [() => t('The two plans share no containers. Check that they belong to the same voyage.')]); setMode(); drawPanel(); refresh();
+      diff = r; prior = raw; if (job) { job = null; reload(); } tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? [] : [() => t('The two plans share no containers. Check that they belong to the same voyage.')]); setMode(); drawPanel(); refresh();
     } else if (json) { const was = isSample; isSample = false; load({ ship: raw }); if (doc.ship_plan === '' || !$('banner').hidden && $('banner').className) isSample = was; drawHeader(); }
     else if (kind === 'plan') { if (isPdf(raw)) load({ ship: raw }); else banner([() => t('A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.')], true); }
     // The sample's ship must not be used to judge a real bayplan.
@@ -774,7 +825,7 @@ $('file').onchange = e => takeAll(e.target.files, want);
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); takeAll(e.dataTransfer.files, tab === 'ships' ? 'add' : 'any'); });
-$('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
+$('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff && !job) { tab = 'changes'; drawPanel(); } };
 $('tabs').onclick = e => { const to = e.target.dataset.tab; if (to) { tab = to; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
 $('boxes').onclick = () => openLog(''); $('agadir').onclick = () => showHarbour(!harbour.on);

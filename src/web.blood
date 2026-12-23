@@ -26,15 +26,28 @@ pub fn open(edi: [u8], ship: [u8], ports: [u8], mut out: [u8]) -> u32 {
     put(std.json.encode(pistology.document.open(edi, ship, port_list(ports))), mut out)
 }
 
+/// The plan before (`after` 0) or after the orders of a MOVINS.
+@export("bv_orders")
+pub fn orders(after: u32, edi: [u8], ship: [u8], ports: [u8], movins: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.instruct(edi, ship, port_list(ports), movins, after == 1)), mut out)
+}
+
+/// The MOVINS that turns one plan into the other. `minutes` is the time now, from 1 January 1970.
+@export("bv_movins")
+pub fn movins(minutes: f64, before: [u8], after: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.movins.between(before, after, minutes.to_i64())), mut out)
+}
+
 @export("bv_compare")
 pub fn compare(before: [u8], after: [u8], mut out: [u8]) -> u32 {
     put(std.json.encode(pistology.document.compare(before, after)), mut out)
 }
 
-/// 0 and 1 are the first ship's two plans, 2 its ship plan, 3 and 4 the plans of two more ships.
+/// 0 and 1 are the first ship's two plans, 2 its ship plan, 3 and 4 the plans of two more ships, 5 the
+/// orders for the first of those.
 @export("bv_sample")
 pub fn sample(which: u32, mut out: [u8]) -> u32 {
-    put(if which == 2 { pistology.sample.ship_plan() } else if which > 2 { pistology.sample.visitor(which.to_u64() - 3) } else { pistology.sample.baplie(which.to_u64()) }, mut out)
+    put(if which == 2 { pistology.sample.ship_plan() } else if which == 5 { pistology.sample.movins() } else if which > 2 { pistology.sample.visitor(which.to_u64() - 3) } else { pistology.sample.baplie(which.to_u64()) }, mut out)
 }
 
 /// The port. See `pistology.port.scene`.
