@@ -44,7 +44,7 @@ const core = {
       cap = got;
     }
   },
-  yard: book => JSON.parse(core.text([book], 'bv_yard')),
+  yard: (book, visits = new Uint8Array(0)) => JSON.parse(core.text([book, visits], 'bv_yard')),
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   orders: (edi, ship, ports, movins, after) => JSON.parse(core.text([edi, ship, enc(ports.join(',')), movins], 'bv_orders', after ? 1 : 0)),
   movins: (a, b) => JSON.parse(core.text([a, b], 'bv_movins', Date.now() / 6e4 - new Date().getTimezoneOffset())),
@@ -75,6 +75,15 @@ const YARD_CHECKS = {
   YARD_TWICE: 'Container listed twice', YARD_SHARED: 'Two containers at one address', YARD_ADDRESS: 'Address not in this yard', YARD_NOWHERE: 'No address', YARD_FLOATING: 'Nothing underneath', YARD_SIZE: 'Length does not match base', YARD_KIND: 'Type does not match base',
   YARD_STATUS: 'Status not known', YARD_DATE: 'Date not readable', YARD_GONE: 'Left according to its history', YARD_NO_ID: 'No container number', YARD_FULL: 'Listed but not drawn', CHECK_DIGIT: 'Wrong check digit',
 };
+const TRUCK_CHECKS = {
+  RDV_DATE: 'Date or time missing', RDV_PLATE: 'No plate number', RDV_BOX: 'No container number', RDV_DOES: 'Delivery or reception not given', RDV_STATUS: 'Status not known', RDV_MINUTES: 'Parking outside 5 to 30 min', RDV_HOUR: 'Too many trucks in an hour', RDV_PLACES: 'Line longer than the road', RDV_LONG: 'Parks longer than booked',
+  RDV_TRUCK: 'Truck in two places', RDV_TWICE: 'Container booked twice', RDV_BON: 'Went in without a bon', RDV_GONE: 'Container not in the yard', RDV_HELD: 'Container suspended', RDV_CUSTOMS: 'No customs clearance', RDV_UNDER: 'Container under others', RDV_HERE: 'Container already in the yard', CHECK_DIGIT: 'Wrong check digit',
+};
+// Where a truck is at a given time, with its colour in 3D.
+const PHASES = { booked: ['Booked', '#9aa7aa'], line: ['In line', '#f0a21a'], office: ['At taxation', '#e76624'], gate: ['Going in', '#9887ef'], wait: ['Waiting near ZI', '#e24d8b'], park: ['In the park', '#338ced'], out: ['Left', '#3fae49'], off: ['Cancelled', '#e5484d'], absent: ['Absent', '#b06a3b'], none: ['Not planned', '#7d8a8c'] };
+// A visit's status in the file.
+const BOOKING = { booked: 'Booked', arrived: 'Arrived', inside: 'In the park', left: 'Left', cancelled: 'Cancelled', absent: 'Absent' };
+const PLACES = 25, HOURLY = 30;
 // The five statuses of the terminal's system, in order, with the colours of its screens.
 const STATUS = { registered: ['Registered', '#9aa7aa'], active: ['Active', '#338ced'], running: ['In progress', '#f0a21a'], done: ['Completed', '#3fae49'], held: ['Suspended', '#e5484d'] };
 // The instructions of a MOVINS, in the guide's order, with their colour on the ship.
@@ -238,6 +247,7 @@ function play(on) {
 function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 // Goes to a landmark, seen from the water.
 function visit(l) {
+  if (l.id === 'taxation') { tab = 'trucks'; seeTrucks('line'); return; }
   const P = renderer.port.pose, [x, z] = turnBy(l.x, l.z, P[3]); ride = false; follow = null;
   Object.assign(cam, { yaw: 2.35 + P[3], pitch: .36, dist: 380 * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw();
 }
@@ -291,6 +301,8 @@ function overYard(x, z, wide, deep, pitch) {
 // ---- The yard ----
 // What stands there: an Excel workbook's containers, or a made-up day. `yardFile` is the workbook's name.
 let yard, yardFile = '';
+// The workbooks the stock and the appointments come from, null for the example.
+let books = { stock: null, visits: null }, visitsFile = '';
 // The zone looked at, the level shown, the place picked as a number in the zone's `addresses`, the container picked, and what the colours tell.
 const park = { zone: -1, level: 0, at: -1, one: -1, by: 'full' };
 const FULL = [.78, .16, .16], FREE = '#ffb300';
@@ -313,7 +325,7 @@ function paintYard() {
     const z = s.yard[pi], b = yard.bases[pi], k = park.at % levelSize(pi), h = b.tall - .04, row = Math.floor(k / b.places), i = k % b.places;
     extra = [z.x + z.deep / 2 - (row + .5) * z.deep / z.rows, 6.35 + park.level * b.tall + h / 2, z.z + z.wide / 2 - (i + .5) * z.wide / b.places, 2.44, h, Math.min(b.feet === 40 ? 12.19 : 6.06, z.wide / b.places - .3), 1, .69, .07, .9];
   }
-  renderer.setInstances(renderer.gear, extra ? Float32Array.from([...boxes, ...extra]) : boxes);
+  renderer.setInstances(renderer.gear, Float32Array.from([...boxes, ...(extra ?? []), ...truckBoxes()]));
   [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === pi));
 }
 function zoneAt(i, at = -1) {
@@ -339,11 +351,13 @@ const badge = s => { if (!s) return null; const b = el('span', { className: 'bad
 const dateText = s => { if (!s) return ''; const [y, m, d, h] = [s.slice(0, 4), s.slice(5, 7), s.slice(8, 10), s.slice(11)]; return `${d}/${m}/${y} ${h}`; };
 const fullText = f => f ? t(f === 'P' ? 'Full' : 'Empty') : '', boxType = c => [c.iso, c.feet && t`${c.feet} ft`, c.kind && t(KIND[c.kind] ?? 'Other')].filter(Boolean).join(', '), yesText = s => s && t(s === 'yes' ? 'Yes' : 'No');
 const boxTip = c => [c.id, [c.address, fullText(c.full)].filter(Boolean).join(' · '), c.status && t(STATUS[c.status][0])].filter(Boolean).join('\n');
+const truckTip = v => [visitName(v), [t(PHASES[phase(v)][0]), v.at.slice(11)].join(' · '), [v.does && t(v.does), v.id].filter(Boolean).join(' ')].join('\n');
 const facts = rows => el('dl', {}, ...rows.filter(r => r[1]).flatMap(([a, b]) => [el('dt', {}, t(a)), el('dd', {}, b)]));
 function boxFacts(c) {
   const u = doc.units.find(u => u.id === c.id), zone = c.zone >= 0 && c.place < 0 ? harbour.scene?.yard[c.zone] : null;
   return facts([['Address', zone ? `${zone.code}, ${say(zone.use)}` : c.address || t('None')], ['Load', fullText(c.full)], ['Type', boxType(c)], ['Direction', c.sense && t(c.sense)], ['Carrier', c.line], ['Agent', c.agent], ['Weight', c.kg ? tonnes(c.kg) : ''], ['Set at', c.temp != null ? num(c.temp, 1) + ' °C' : ''],
-    ['Seal', c.seal], ['In sequence', yesText(c.sequenced)], ['Customs clearance', yesText(c.cleared)], ['In yard since', dateText(c.since)], ['On the ship plan', u ? [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ') : '']]);
+    ['Seal', c.seal], ['In sequence', yesText(c.sequenced)], ['Customs clearance', yesText(c.cleared)], ['In yard since', dateText(c.since)], ['Truck appointment', visitsOf(c.id)],
+    ['On the ship plan', u ? [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ') : '']]);
 }
 const boxCard = i => { const c = yard.containers[i]; return el('div', { className: 'found', id: 'found' }, el('h3', {}, c.id, badge(c.status)), boxFacts(c), el('div', { className: 'bar' }, el('button', { onclick: () => openLog(c.id, true) }, t('Container history')))); };
 // The yard's part of the Port tab.
@@ -351,7 +365,7 @@ function yardSection() {
   const n = yard.containers.length, off = yard.containers.filter(c => c.zone < 0);
   return [el('div', { className: 'bar', id: 'yard' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard')), el('button', { onclick: () => openLog('') }, t('Find a container'))),
     el('p', { className: 'note' }, yard.sample ? t`Example stock, made up: ${num(n)} containers. Open an Excel file to see your own.` : t`${yardFile}: ${num(n)} containers, ${num(yard.operations.length)} operations.`),
-    el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('yard') }, t('Open Excel stock')), el('button', { onclick: saveModel }, t('Excel model')), yard.sample ? null : el('button', { onclick: () => { yard = core.yard(new Uint8Array(0)); yardFile = ''; banner(); standYard(); board(); redraw(); } }, t('Example'))),
+    el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('yard') }, t('Open Excel stock')), el('button', { onclick: saveModel }, t('Excel model')), yard.sample ? null : el('button', { onclick: () => { newBooks(); banner(); standYard(); board(); redraw(); } }, t('Example'))),
     ...(yard.findings.length ? [el('h3', {}, t('To check in the file')), ...findingGroups(byCode(yard.findings), YARD_CHECKS, () => false, f => goTo(f.units.at(-1)))] : []),
     ...harbour.scene.yard.map((z, i) => el('button', { className: 'row plot', onclick: () => zoneAt(i) }, el('b', {}, z.code), el('span', {}, say(z.use)), el('small', {}, num(yard.containers.filter(c => c.zone === i).length)))),
     off.length ? el('p', { className: 'note' }, t`${num(off.length)} without a place in the yard.`) : null,
@@ -368,7 +382,9 @@ function zonePanel() {
   const head = el('div', { className: 'bar' }, el('h2', {}, isBase(pi) ? t`Base ${z.code}` : z.code), back), made = yard.sample ? t('The containers are made up.') + ' ' : '';
   if (!isBase(pi)) {
     const list = yard.containers.map((c, i) => [c, i]).filter(([c]) => c.zone === pi);
+    const mine = z.code === 'ZI1' ? 0 : z.code === 'ZI2' ? 1 : -1, trucks = mine < 0 ? [] : yard.visits.map((v, i) => i).filter(i => yard.visits[i].zone === mine && ['wait', 'park'].includes(phase(yard.visits[i])));
     return [head, el('p', {}, [say(z.use), z.rows && t`${z.rows} rows`, t`${num(list.length)} containers`].filter(Boolean).join(' · ')), park.one >= 0 ? boxCard(park.one) : null, list.length ? el('div', { className: 'levels' }, colourBy(), el('div', { className: 'keys' }, ...(park.by === 'status' ? statusKeys(list.map(x => x[0])) : []))) : null,
+      ...(mine < 0 ? [] : [el('h3', {}, t`Trucks here at ${clockText(truck.now)}`), ...trucks.map(truckRow), trucks.length ? null : el('p', { className: 'note' }, t('None at that time.'))]),
       ...list.slice(0, 300).map(([c, i]) => el('button', { className: 'row held' + (i === park.one ? ' on' : ''), onclick: () => goTo(i) }, c.id, badge(c.status))), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null,
       el('p', { className: 'note' }, made + t('Only full containers in bases A to F have an address. Here the file gives the zone, not the exact spot.'))].filter(Boolean);
   }
@@ -398,6 +414,120 @@ function placesDrawing(z, b, from) {
     }
   }
   return s;
+}
+
+// ---- Truck appointments ----
+// `now` is the time on show, in seconds as in the visits' `steps`; `one` the visit picked, `q` and `phase` what the list is cut to.
+const truck = { now: 0, day: 0, one: -1, q: '', phase: '', most: 60, drawn: [] };
+const LOADS = [[.2, .5, .52], [.52, .35, .29], [.32, .43, .54], [.58, .59, .56], [.56, .49, .33]];
+const DAY = 86400, two = n => String(n).padStart(2, '0'), clockText = s => `${two(Math.floor(s % DAY / 3600))}:${two(Math.floor(s % 3600 / 60))}`;
+const dayText = d => { const x = new Date(d * DAY * 1000); return `${two(x.getUTCDate())}/${two(x.getUTCMonth() + 1)}/${x.getUTCFullYear()}`; };
+const visitsOf = id => yard.visits.filter(v => v.id === id && v.at && v.zone >= 0).map(v => `${dateText(v.at)}, ${v.plate || '?'}`).join(' · ');
+const visitName = v => v.plate || v.id || t`Row ${v.row}`, chip = ([name, c]) => { const b = el('span', { className: 'badge' }, t(name)); b.style.setProperty('--c', c); return b; };
+function phase(v, at = truck.now) {
+  if (v.status === 'cancelled') return 'off'; if (v.status === 'absent') return 'absent'; if (!v.steps.length) return 'none';
+  return ['booked', 'line', 'office', 'gate', 'wait', 'park', 'out'][v.steps.filter(s => s <= at).length];
+}
+const visitDays = () => [...new Set(yard.visits.filter(v => v.steps.length).map(v => Math.floor(v.steps[0] / DAY)))].sort((a, b) => a - b);
+// Starts at the moment of the day when most trucks stand in line.
+function rushOf(day) {
+  const all = yard.visits.filter(v => v.with < 0 && v.steps.length && Math.floor(v.steps[0] / DAY) === day); let best = day * DAY + 36000, most = 0;
+  for (const v of all) { const at = v.steps[0], n = all.filter(o => o.steps[0] <= at && o.steps[2] > at).length; if (n > most) { most = n; best = at; } }
+  return best;
+}
+function startTrucks() { const d = visitDays(); Object.assign(truck, { one: -1, q: '', phase: '', most: 60, day: d[0] ?? 0, now: d.length ? rushOf(d[0]) : 0 }); }
+// The trucks at that time, as boxes for the port's scene.
+function truckBoxes() {
+  const L = harbour.scene.lanes, out = []; truck.drawn = [];
+  if (!yard.visits.some(v => v.steps.length)) return out;
+  const at = { line: [], office: [], gate: [], wait0: [], wait1: [], park: [] };
+  yard.visits.forEach((v, i) => { if (v.with >= 0) return; const p = phase(v); if (p === 'wait') at['wait' + v.zone].push(i); else if (at[p]) at[p].push(i); });
+  const first = k => (a, b) => yard.visits[a].steps[k] - yard.visits[b].steps[k];
+  const stand = (list, stops, k) => list.sort(first(k)).slice(0, stops.length).forEach((i, n) => put(i, stops[n]));
+  const put = (i, s) => {
+    const v = yard.visits[i], p = phase(v), long = Math.abs(s.ahead_x) > .5, on = i === truck.one ? 2 : 3;
+    const box = (ahead, up, len, high, wide, c, last = on) => out.push(s.x + s.ahead_x * ahead, L.y + up + high / 2, s.z + s.ahead_z * ahead, long ? len : wide, high, long ? wide : len, ...c, last);
+    box(6.6, .5, 2.4, 2.9, 2.5, rgb(PHASES[p][1])); box(-1.4, .95, 13, .35, 2.4, [.1, .11, .12], 3); box(-5.2, 0, 3.6, .95, 2.3, [.1, .11, .12], 3); box(5.2, 0, 3.4, .9, 2.2, [.1, .11, .12], 3);
+    // A box brought in stays on until halfway through the stay; one collected is on from then.
+    const half = truck.now >= v.steps[4] + 253, does = d => v.does === d || yard.visits.some(o => o.with === i && o.does === d);
+    if (half ? does('Delivery') : does('Reception')) box(-1.8, 1.3, 12.19, 2.59, 2.44, LOADS[i % LOADS.length], on === 2 ? 2 : 1);
+    truck.drawn.push([i, [s.x, L.y + 2, s.z, long ? 16 : 2.6, 4, long ? 2.6 : 16]]);
+  };
+  // The first place is the office's. When nobody is there the next in line has not moved up yet.
+  stand(at.office, L.line.slice(0, 1), 1); stand(at.line, L.line.slice(1), 0); stand(at.gate, L.entrance, 2); stand(at.wait0, L.wait[0], 3); stand(at.wait1, L.wait[1], 3);
+  for (const i of at.park) put(i, L.at[yard.visits[i].zone][yard.visits[i].place]);
+  return out;
+}
+function setTruckTime(at) { truck.now = at; truck.day = Math.floor(at / DAY); standYard(); redraw(); drawTruckList(); }
+function openTruck(i, fly = true) {
+  const v = yard.visits[i]; truck.one = i; if (!harbour.on) showHarbour(true); if (park.zone >= 0) leaveZone(); tab = 'trucks';
+  if (v.steps.length && ['booked', 'out'].includes(phase(v))) { truck.now = v.steps[0]; truck.day = Math.floor(truck.now / DAY); }
+  paintYard(); drawPanel(); $('panel').scrollTop = 0; const at = truck.drawn.find(d => d[0] === (v.with >= 0 ? v.with : i)); if (fly && at) toSpot(at[1][0], at[1][2], 95); else redraw();
+}
+// Goes to a point of the port's scene, seen from the quay side.
+function toSpot(x, z, dist) { const P = renderer.port.pose, [u, v] = turnBy(x, z, P[3]); ride = false; follow = null; Object.assign(cam, { yaw: Math.PI + .7 + P[3], pitch: .62, dist: dist * Math.max(1, $('gl').clientHeight / $('gl').clientWidth), x: u + P[0], y: 6, z: v + P[2] }); redraw(); }
+function seeTrucks(part) {
+  if (!harbour.on) showHarbour(true); if (park.zone >= 0) { leaveZone(); drawPanel(); } tab = 'trucks'; drawPanel();
+  const L = harbour.scene.lanes, s = part === 'line' ? [...L.line, ...L.entrance] : [...L.wait.flat(), ...L.at.flat()], mid = k => (Math.min(...s.map(p => p[k])) + Math.max(...s.map(p => p[k]))) / 2, half = k => (Math.max(...s.map(p => p[k])) - Math.min(...s.map(p => p[k]))) / 2 + 22;
+  overYard(mid('x'), mid('z'), half('z'), half('x'), 1.05);
+}
+function truckRow(i) {
+  const v = yard.visits[i], day = visitDays().length > 1 ? v.at.slice(8, 10) + '/' + v.at.slice(5, 7) + ' ' : '';
+  return el('button', { className: 'row visit' + (i === truck.one ? ' on' : ''), onclick: () => openTruck(i) }, el('b', {}, v.at ? day + v.at.slice(11) : '–'), el('span', {}, visitName(v)), chip(PHASES[phase(v)]), el('small', {}, [v.does && t(v.does), v.id, v.urgent && t('Urgent')].filter(Boolean).join(' · ')));
+}
+function truckCard(i) {
+  const v = yard.visits[i], p = phase(v), s = v.steps, zone = v.zone ? 'ZI2' : 'ZI1', box = v.container, mates = yard.visits.filter((o, k) => k !== i && (o.with >= 0 ? o.with : yard.visits.indexOf(o)) === (v.with >= 0 ? v.with : i) && o.zone >= 0);
+  const steps = s.length ? [[s[0], t('Joins the line on the road')], [s[1], t('Taxation office: papers and bon')], [s[2], t('Entrance: the truck and its container are checked')], ...(s[4] > s[3] ? [[s[3], t`Waits near ${zone}`]] : []), [s[4], t`${zone}: shows the bon to the park agent, then the straddle carrier comes`], [s[5], t('Out of the terminal')]] : [];
+  return el('div', { className: 'found' }, el('h3', {}, visitName(v), chip(PHASES[p])),
+    facts([['Appointment', dateText(v.at)], ['Operation', v.does && t(v.does === 'Delivery' ? 'Delivery: collects a container' : 'Reception: brings a container')], ['Container', v.id], ['Same truck', mates.map(o => [o.does && t(o.does), o.id].filter(Boolean).join(' ')).join(', ')], ['Yard address', box >= 0 ? yard.containers[box].address : ''], ['Haulier', v.carrier], ['Driver number', v.driver], ['Terminal', v.terminal], ['Parking booked', t`${v.minutes} min`], ['Bon', v.bon], ['Priority', v.urgent && t('Urgent')], ['Status in the file', v.status && t(BOOKING[v.status])]]),
+    steps.length ? el('ol', { className: 'steps' }, ...steps.map(([at, text], k) => el('li', { className: truck.now >= at ? 'past' : '' }, el('button', { onclick: () => { setTruckTime(at); drawPanel(); } }, clockText(at)), el('span', {}, text)))) : null,
+    el('div', { className: 'bar' }, box >= 0 && yard.containers[box].zone >= 0 ? el('button', { className: 'main', onclick: () => goTo(box) }, t('See the container')) : null, el('button', { onclick: () => { truck.one = -1; paintYard(); drawPanel(); redraw(); } }, t('Close'))));
+}
+const newBooks = () => { books = { stock: null, visits: null }; yard = core.yard(new Uint8Array(0)); yardFile = visitsFile = ''; startTrucks(); };
+function trucksPanel() {
+  const days = visitDays(), some = yard.visits.length;
+  const head = [el('div', { className: 'bar' }, el('h2', { className: 'whole' }, t('Truck appointments')), some ? el('button', { onclick: () => seeTrucks('line') }, t('See the line')) : null, some ? el('button', { onclick: () => seeTrucks('zones') }, t('See ZI1 and ZI2')) : null),
+    el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('yard') }, t('Open Excel file')), el('button', { onclick: saveModel }, t('Excel model')), yard.sample ? null : el('button', { onclick: () => { if (harbour.scene) leaveZone(); newBooks(); banner(); if (harbour.scene) standYard(); board(); redraw(); } }, t('Example')))];
+  if (!some) return [...head, el('p', { className: 'note' }, t('No appointments are open. Fill in the Rendez-vous sheet of the Excel model, with the plate number of every truck.'))];
+  const about = el('p', { className: 'note' }, yard.sample ? t`Example day, made up: ${num(some)} appointments.` : t`${visitsFile}: ${num(some)} appointments.` + (yard.stocked ? '' : ' ' + t('No stock is open, so the containers are not checked against the yard.')));
+  const groups = yard.visit_findings.length ? [el('h3', {}, t('To check')), ...findingGroups(byCode(yard.visit_findings), TRUCK_CHECKS, f => f.units.includes(truck.one), f => openTruck(f.units.at(-1)))] : [];
+  if (!days.length) return [...head, about, ...groups, el('div', { id: 'trucks' }, ...truckList())];
+  const from = Math.min(...yard.visits.filter(v => v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day).map(v => v.steps[0])), to = Math.max(...yard.visits.filter(v => v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day).map(v => v.steps[5]));
+  const start = Math.floor(from / 3600) * 3600, range = el('input', { type: 'range', id: 'truckTime', min: start, max: Math.max(Math.ceil(to / 3600) * 3600, start + 3600), step: 60, ariaLabel: t('Time of day'), oninput: () => setTruckTime(+range.value) }); range.value = truck.now;
+  const day = days.length > 1 ? el('select', { ariaLabel: t('Day'), onchange: () => { truck.one = -1; setTruckTime(rushOf(+day.value)); drawPanel(); } }, ...days.map(d => el('option', { value: d }, dayText(d)))) : el('span', {}, dayText(truck.day)); if (days.length > 1) day.value = truck.day;
+  return [...head, about, truck.one >= 0 ? truckCard(truck.one) : null, el('div', { className: 'bar time' }, day, range, el('output', { id: 'truckClock' })), el('div', { id: 'truckNow' }), hoursDrawing(), ...groups,
+    el('h3', {}, t('Trucks')), el('div', { className: 'bar' }, truckSearch(), phasePick()), el('div', { id: 'trucks' }),
+    el('p', { className: 'note' }, t`Where a truck stands is worked out from its appointment, not tracked. Measured averages are used: 2 min of papers at one desk, 2 min 17 s at the entrance and 8 min 26 s inside, two trucks at a time in each zone. ZI1 and ZI2 take the trucks in turn. The office handles ${HOURLY} trucks an hour and the road has ${PLACES} places.`)].filter(Boolean);
+}
+function truckSearch() { const q = el('input', { type: 'search', value: truck.q, placeholder: t('Plate or container'), ariaLabel: t('Plate or container'), autocomplete: 'off', spellcheck: false, oninput: () => { truck.q = q.value; truck.most = 60; drawTruckList(); } }); return q; }
+function phasePick() { const e = el('select', { id: 'phase', ariaLabel: t('Status'), onchange: () => { truck.phase = e.value; truck.most = 60; drawTruckList(); } }, el('option', { value: '' }, t('All statuses')), ...Object.entries(PHASES).map(([k, [name]]) => el('option', { value: k }, t(name)))); e.value = truck.phase; return e; }
+// Trucks on the road or in the terminal first, then those to come, then the rest.
+const turnOf = v => { const p = phase(v); return p === 'booked' ? 1 : p === 'out' ? 2 : ['off', 'absent', 'none'].includes(p) ? 3 : 0; };
+function truckList() {
+  const q = norm(truck.q), found = yard.visits.map((v, i) => i).filter(i => { const v = yard.visits[i]; return (!v.steps.length || Math.floor(v.steps[0] / DAY) === truck.day) && (!q || norm(v.plate).includes(q) || v.id.includes(q)) && (!truck.phase || phase(v) === truck.phase); }).sort((a, b) => turnOf(yard.visits[a]) - turnOf(yard.visits[b]) || (yard.visits[a].at < yard.visits[b].at ? -1 : yard.visits[a].at > yard.visits[b].at ? 1 : a - b));
+  return [...found.slice(0, truck.most).map(truckRow), found.length ? '' : el('p', { className: 'note' }, t('None at that time.')), found.length > truck.most ? el('button', { onclick: () => { truck.most += 200; drawTruckList(); } }, t('Show more')) : ''];
+}
+// What follows the clock, without touching the clock's own slider.
+function drawTruckList() {
+  const list = $('trucks'); if (!list) return;
+  list.replaceChildren(...truckList()); if (!$('truckNow')) return;
+  $('truckClock').textContent = clockText(truck.now); $('truckTime').value = truck.now;
+  const all = yard.visits.filter(v => v.with < 0 && v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day), n = k => all.filter(v => phase(v) === k).length, line = n('line') + n('office');
+  const key = k => { const e = swatch(PHASES[k][1], lang === 'fr' ? `${t(PHASES[k][0])}\u00a0: ${num(n(k))}` : `${t(PHASES[k][0])}: ${num(n(k))}`); return e; };
+  $('truckNow').replaceChildren(el('p', { className: line > PLACES ? 'note warn' : 'note' }, t(line === 1 ? '{} truck in line, for {} places on the road.' : '{} trucks in line, for {} places on the road.', num(line), PLACES)), el('div', { className: 'keys' }, ...['booked', 'line', 'office', 'gate', 'wait', 'park', 'out'].map(key)));
+  document.querySelectorAll('.hours [data-h]').forEach(g => g.classList.toggle('on', +g.dataset.h === Math.floor(truck.now / 3600)));
+}
+// Trucks booked in each hour of the day against what the office handles.
+function hoursDrawing() {
+  const all = yard.visits.filter(v => v.with < 0 && v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day), h = all.map(v => Math.floor(v.steps[0] / 3600)), a = Math.min(...h), n = Math.max(...h) - a + 1, count = Array.from({ length: n }, (_, i) => h.filter(x => x === a + i).length);
+  const W = 360, H = 150, T = 18, B = 18, top = Math.max(HOURLY * 1.15, ...count), bw = Math.min(34, W / n), x0 = (W - bw * n) / 2, y = v => T + (H - T - B) * (1 - v / top), s = svg('svg', { class: 'hours', viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': t('Trucks booked per hour') });
+  count.forEach((c, i) => {
+    const over = c > HOURLY, x = x0 + i * bw + 1, at = (a + i) * 3600, text = t`${c} trucks from ${clockText(at)}` + (over ? ', ' + t('over the limit') : ''), go = () => { setTruckTime(at + 1800); }, g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': text, 'data-h': a + i });
+    g.append(svg('rect', { x, y: T, width: bw - 2, height: H - T, fill: 'transparent' }), svg('path', { d: c ? `M${x} ${H - B}V${Math.min(y(c), H - B - 3) + 3}q0-3 3-3h${bw - 8}q3 0 3 3V${H - B}z` : '', fill: over ? 'var(--warn)' : '#338ced' }), svg('text', { x: x + bw / 2 - 1, y: y(c) - 4, class: over ? 'over' : '' }, c || ''), svg('text', { x: x + bw / 2 - 1, y: H - 5 }, bw < 18 && i % 2 ? '' : two((a + i) % 24)), svg('title', {}, text));
+    g.addEventListener('click', go); g.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }); s.append(g);
+  });
+  s.append(svg('path', { d: `M${x0} ${y(HOURLY)}H${x0 + n * bw}`, stroke: 'var(--ink)', 'stroke-dasharray': '4 3', fill: 'none', 'pointer-events': 'none' }));
+  return el('div', {}, el('h3', {}, t`Trucks booked per hour, limit ${HOURLY}`), s);
 }
 
 // ---- Container search and history ----
@@ -465,7 +595,7 @@ function drawUnit() {
 // ---- Panels ----
 function drawPanel() {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
-  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel, ships: shipsPanel }[tab]());
+  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel, trucks: trucksPanel, ships: shipsPanel }[tab]()); if (tab === 'trucks') drawTruckList();
 }
 const openGroups = new Set();
 function checksPanel() {
@@ -711,18 +841,18 @@ function load(next, ports = next.edi ? [] : order) {
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 function loadSample() { isSample = true; load({ edi: core.sample(0), ship: core.sample(2) }, ['NLRTM', 'DEHAM', 'BEANR', 'GBLGP', 'FRLEH']); }
 let want = 'any';
-function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add'; $('file').accept = kind === 'yard' ? '.xlsx,.xlsm,.xls' : ''; $('file').value = ''; $('file').click(); }
+function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add' || kind === 'yard'; $('file').accept = kind === 'yard' ? '.xlsx,.xlsm,.xls' : ''; $('file').value = ''; $('file').click(); }
 // Several files at once: every BAPLIE is a ship, and a ship plan goes to the ship it names.
 async function takeAll(files, kind) {
   files = [...files]; const add = kind === 'add';
-  if (kind === 'yard') return takeYard(files[0]);
+  if (kind === 'yard') { for (const f of files) await takeYard(f, f !== files[0]); return; }
   // A MOVINS is carried out on its ship, once the plans that came with it are open.
   const jobs = []; for (const f of files) if (await isOrders(f)) jobs.push(f);
   if (jobs.length) { files = files.filter(f => !jobs.includes(f)); if (files.length) await takeAll(files, kind === 'orders' ? 'any' : kind); for (const f of jobs) await takeOrders(f, files.length > 0 || f !== jobs[0]); return; }
   if (kind === 'orders') return files.length ? banner([() => t`${files[0].name} is not a MOVINS.`], true) : undefined;
   // A workbook is the yard, whatever else comes with it.
-  const books = []; for (const f of files) if (await isBook(f)) books.push(f);
-  if (books.length) { files = files.filter(f => !books.includes(f)); if (files.length) await takeAll(files, kind); return takeYard(books.at(-1), files.length > 0); }
+  const sheets = []; for (const f of files) if (await isBook(f)) sheets.push(f);
+  if (sheets.length) { files = files.filter(f => !sheets.includes(f)); if (files.length) await takeAll(files, kind); for (const f of sheets) await takeYard(f, files.length > 0 || f !== sheets[0]); return; }
   if (files.length < 2 && !add) return take(files[0], kind);
   const plans = [], list = [], bad = [];
   for (const f of files) {
@@ -749,16 +879,21 @@ async function takeAll(files, kind) {
 }
 // Excel files start like any ZIP archive, and old or locked ones like any OLE file.
 const isBook = async f => { const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x50 && h[1] === 0x4B || h[0] === 0xD0 && h[1] === 0xCF; };
-// Puts the containers of a workbook in the yard. Nothing changes unless it can be read.
+// Puts the containers of a workbook in the yard, and its appointments in the Trucks tab. A workbook with
+// only one of the two joins the other already open. Nothing changes unless it can be read.
 async function takeYard(file, quiet) {
   if (!file) return;
   if (file.size > 64e6) return banner([() => t`${file.name} is too big for a yard stock.`], true);
   try {
-    const y = core.yard(new Uint8Array(await file.arrayBuffer())); if (!y.ok) return banner([() => `${file.name}: ${say(y.error)}`], true);
-    if (harbour.scene) leaveZone(); yard = y; yardFile = file.name; const n = y.findings.length, kept = quiet ? onShow : [];
+    const raw = new Uint8Array(await file.arrayBuffer()); let y = core.yard(raw); if (!y.ok) return banner([() => `${file.name}: ${say(y.error)}`], true);
+    const { stocked, booked } = y, next = { stock: stocked ? raw : books.stock, visits: booked ? raw : books.visits };
+    if (next.stock && next.visits && next.stock !== next.visits) y = core.yard(next.stock, next.visits);
+    const kept = quiet ? onShow : []; if (harbour.scene) leaveZone(); yard = y; books = next; if (stocked) yardFile = file.name; if (booked) visitsFile = file.name; startTrucks();
     if (harbour.on) standYard(); else showHarbour(true);
-    tab = 'port'; board(); look('yard'); $('panel').querySelector('#yard')?.scrollIntoView();
-    banner([...kept, () => t`${file.name}: ${num(y.containers.length)} containers in the yard.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : [])]);
+    const only = booked && !stocked; tab = only ? 'trucks' : 'port'; board(); if (only) seeTrucks('line'); else { look('yard'); $('panel').querySelector('#yard')?.scrollIntoView(); }
+    const n = stocked ? y.findings.length : 0, m = y.visit_findings.length;
+    banner([...kept, ...(stocked ? [() => t`${file.name}: ${num(y.containers.length)} containers in the yard.`] : []), ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : []),
+      ...(booked ? [() => t`${file.name}: ${num(y.visits.length)} truck appointments.`] : []), ...(m && y.visits.length ? [() => t(m === 1 ? '{} point to check, listed in the Trucks tab.' : '{} points to check, listed in the Trucks tab.', num(m))] : [])]);
   } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 const isOrders = async f => /UNH\W[^'+]*\WMOVINS\W/.test(new TextDecoder('latin1').decode(await f.slice(0, 1200).arrayBuffer()));
@@ -855,10 +990,11 @@ $('find').onsubmit = e => {
   const own = doc.units.find(u => norm(u.id) === q); if (own) return go(own);
   // A whole number may stand in the yard or only in its history; part of one is looked for aboard first.
   const box = yard.containers.findIndex(c => c.id === q); if (box >= 0) { banner(); return goTo(box); }
+  const lorry = q.length > 3 ? yard.visits.filter(v => norm(v.plate).includes(q) || v.id === q) : []; if (lorry.length) { banner(); if (lorry.length === 1) return openTruck(yard.visits.indexOf(lorry[0])); if (!harbour.on) showHarbour(true); Object.assign(truck, { q: asked, phase: '', one: -1 }); tab = 'trucks'; return drawPanel(); }
   if (yard.operations.some(o => o.id === q)) { banner(); return openLog(q, true); }
   const part = doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (part) return go(part);
   const some = yard.containers.filter(c => c.id.includes(q)); if (some.length) { banner(); return some.length === 1 ? goTo(yard.containers.indexOf(some[0])) : openLog(q); }
-  banner([() => t`${asked} is neither in this plan nor in the yard.`]);
+  banner([() => t`${asked} is neither in this plan nor in the yard or the appointments.`]);
 };
 const tipText = u => `${u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · ' + t('no weight') : ''}${u.pod ? ' · ' + u.pod : ''}\n${t`Bay ${u.bay} row ${u.row} tier ${u.tier}`}`;
 const canvas = $('gl'), pointers = new Map();
@@ -876,12 +1012,12 @@ function shipAt(e) {
   });
   return best;
 }
-// The yard container under the pointer, or -1. `i` is the unit found aboard, which wins when it is nearer.
+// The yard container under the pointer, -1 for none, or -2 and below for a truck: -2 is the first visit. `i` is the unit found aboard, which wins when it is nearer.
 function boxUnder(e, i = -1) {
   if (!harbour.on || isolate) return -1;
   const r = canvas.getBoundingClientRect(), P = renderer.port.pose, c = camArray(), B = yard.boxes, seen = [], who = [];
   const [u, w] = turnBy(cam.x - P[0], cam.z - P[2], -P[3]); c[0] -= P[3]; c[3] = u; c[4] -= P[1]; c[5] = w;
-  yard.containers.forEach((b, k) => { if (b.drawn < 0 || above(b)) return; seen.push(...B.slice(b.drawn * 10, b.drawn * 10 + 6), 1); who.push(k); });
+  yard.containers.forEach((b, k) => { if (b.drawn < 0 || above(b)) return; seen.push(...B.slice(b.drawn * 10, b.drawn * 10 + 6), 1); who.push(k); }); for (const [k, b] of truck.drawn) { seen.push(...b, 1); who.push(-2 - k); }
   const hit = core.pick(c, new Float32Array(seen), (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); if (hit < 0) return -1;
   const eye = q => [q[3] + Math.cos(q[1]) * Math.cos(q[0]) * q[2], q[4] + Math.sin(q[1]) * q[2], q[5] + Math.cos(q[1]) * Math.sin(q[0]) * q[2]], away = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
   if (i >= 0) { const b = doc.units[i]; if (away([b.x, b.y, b.z], eye(camArray())) < away(seen.slice(hit * 7, hit * 7 + 3), eye(c))) return -1; }
@@ -898,14 +1034,14 @@ canvas.onpointermove = e => {
   else { cam.yaw += dx * .006; cam.pitch = Math.min(1.5, Math.max(-.35, cam.pitch + dy * .006)); }
   redraw();
 };
-const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), box = boxUnder(e, i), other = i < 0 ? shipAt(e) : -1; if (box >= 0) goTo(box); else if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
+const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), box = boxUnder(e, i), other = i < 0 ? shipAt(e) : -1; if (box >= 0) goTo(box); else if (box < -1) openTruck(-2 - box, false); else if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
 canvas.onpointerup = lift; canvas.onpointercancel = lift; canvas.onpointerleave = () => { hover = null; $('tip').hidden = true; };
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * (e.deltaMode ? .04 : .0012))); redraw(); }, { passive: false });
 canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
-function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(), box = boxUnder(e, i), any = i >= 0 || box >= 0; t.hidden = !any; canvas.style.cursor = any ? 'pointer' : ''; if (!any) return; t.textContent = box >= 0 ? boxTip(yard.containers[box]) : tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
+function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(), box = boxUnder(e, i), any = i >= 0 || box !== -1; t.hidden = !any; canvas.style.cursor = any ? 'pointer' : ''; if (!any) return; t.textContent = box >= 0 ? boxTip(yard.containers[box]) : box < -1 ? truckTip(yard.visits[-2 - box]) : tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner([() => t('The graphics card dropped the 3D view. Reload the page to get it back.')], true); });
 
 setLang(saved('lang') ?? (navigator.language.startsWith('fr') ? 'fr' : 'en'));
-try { core.start(); yard = core.yard(new Uint8Array(0)); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }
+try { core.start(); newBooks(); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }

@@ -8,7 +8,8 @@ const USAGE: str = """
     pistology movins BEFORE.edi AFTER.edi  write the MOVINS that turns one plan into the other
     pistology orders PLAN.edi MOVINS.edi [SHIP.json]
                                            carry out a MOVINS and check the plan it gives; exit 1 if any is an error
-    pistology yard STOCK.xlsx               print what is wrong in a yard stock; exit 1 if any is an error
+    pistology yard STOCK.xlsx               print what is wrong in a yard stock and its
+                                           truck appointments; exit 1 if any is an error
     pistology diff BEFORE.edi AFTER.edi    print what was loaded, discharged and shifted
     pistology sample DIR                   write the sample plans, ship plan and yard
     pistology bundle CORE.wasm WEB OUT     build the single-file viewer
@@ -94,7 +95,11 @@ priv fn yard(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { s
         if f.level == "error" { errors += 1 }
         say("${f.level}\t${f.code}\t${f.text}\n")?
     }
-    say("${y.containers.len()} containers, ${y.operations.len()} operations, ${y.findings.len()} findings, $errors errors\n")?
+    for f in y.visit_findings {
+        if f.level == "error" { errors += 1 }
+        say("${f.level}\t${f.code}\t${f.text}\n")?
+    }
+    say("${y.containers.len()} containers, ${y.operations.len()} operations, ${y.visits.len()} appointments, ${y.findings.len() + y.visit_findings.len()} findings, $errors errors\n")?
     if errors > 0 { 1 } else { 0 }
 }
 
@@ -159,8 +164,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
             std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
             std.sys.write_text("${args[1]}/orders-algeciras.edi", pistology.sample.movins())?
             let y = pistology.sample.yard()
-            std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook(y.containers, y.operations))?
-            std.sys.Fs.write_atomic("${args[1]}/yard-model.xlsx", pistology.stock.workbook([], []))?
+            std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook(y.containers, y.operations, y.visits))?
+            std.sys.Fs.write_atomic("${args[1]}/yard-model.xlsx", pistology.stock.workbook([], [], []))?
             return 0
         }
         if n == 4 && args[0] == "bundle" {

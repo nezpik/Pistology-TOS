@@ -1,6 +1,6 @@
 /// What stands in the container yard, from an Excel workbook. One sheet lists the containers with their
-/// addresses, another the history of their operations, headed like the terminal's own screen. The
-/// headings are matched whatever their order, accents and case, in French or English.
+/// addresses, another the history of their operations, headed like the terminal's own screen, and a
+/// third the truck appointments, which `pistology.trucks` reads. The headings are matched whatever their order, accents and case, in French or English.
 namespace pistology.stock
 
 @derive(std.Json)
@@ -78,6 +78,12 @@ pub struct Yard {
     pub bases: Vec<Base> = []
     pub boxes: Vec<f64> = []
     pub findings: Vec<pistology.Finding> = []
+    /// Whether the file lists containers, and whether it lists appointments.
+    pub stocked: bool = false
+    pub booked: bool = false
+    pub visits: Vec<pistology.trucks.Visit> = []
+    /// Their `units` count `visits`.
+    pub visit_findings: Vec<pistology.Finding> = []
 }
 
 /// The report's four statuses in order, then the exceptional one.
@@ -86,7 +92,7 @@ const STATUSES: [(str, str); 5] = [("registered", "Enregistré"), ("active", "Ac
 // ---- Reading cells ----
 
 /// Lower-case letters and digits only, accents taken off: `N° Conteneur` is `nconteneur`.
-priv fn fold(s: str) -> str {
+pub fn fold(s: str) -> str {
     let t = s.clone()
     for p in [("é", "e"), ("è", "e"), ("ê", "e"), ("É", "e"), ("È", "e"), ("Ê", "e"), ("à", "a"), ("â", "a"), ("À", "a"), ("ç", "c"), ("î", "i"), ("ï", "i"), ("ô", "o"), ("û", "u"), ("ù", "u")] { t = t.replace(p.0, p.1) }
     let b = std.bytes.Bytes.new()
@@ -97,7 +103,7 @@ priv fn fold(s: str) -> str {
     b.to_str() ?? ""
 }
 
-priv fn one_of(s: str, list: str) -> bool { !s.is_empty() && " $list ".contains(" $s ") }
+pub fn one_of(s: str, list: str) -> bool { !s.is_empty() && " $list ".contains(" $s ") }
 
 const ID: u64 = 0
 const ADDRESS: u64 = 1
@@ -158,14 +164,14 @@ priv fn headings(r: pistology.xlsx.Row) -> Vec<i64> {
     if out[ID] < 0 || found < 2 { [] } else { move out }
 }
 
-priv fn cell(r: pistology.xlsx.Row, heads: Vec<i64>, what: u64) -> str {
+pub fn cell(r: pistology.xlsx.Row, heads: Vec<i64>, what: u64) -> str {
     if heads[what] < 0 { return "" }
     let i = heads[what].to_u64()
     if i < r.cells.len() { r.cells[i].clone() } else { "" }
 }
 
 /// Capitals and digits only.
-priv fn number_of(s: str) -> str { std.text.ascii_upper_str(fold(s)) }
+pub fn number_of(s: str) -> str { std.text.ascii_upper_str(fold(s)) }
 
 /// Zeros typed as the letter O, spaces and dashes are put right: `bo12-a07` is `B012A07`.
 priv fn address_of(s: str) -> str {
@@ -189,12 +195,12 @@ priv fn full_of(s: str) -> str {
     if one_of(f, "p plein pleine f full 5") { "P" } else if one_of(f, "v vide e empty mt 4") { "V" } else { "" }
 }
 
-priv fn yes_of(s: str) -> str {
+pub fn yes_of(s: str) -> str {
     let f = fold(s)
     if f.is_empty() { "" } else if f == "n" || f == "0" || f == "false" || f == "faux" || f.starts_with("no") { "no" } else { "yes" }
 }
 
-priv fn figure(s: str) -> Option<f64> { pistology.baplie.number(s.replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "")) }
+pub fn figure(s: str) -> Option<f64> { pistology.baplie.number(s.replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "")) }
 
 /// Days from 1 January 1970 to a date.
 pub fn day_number(y0: i64, m: i64, d: i64) -> i64 {
@@ -220,7 +226,7 @@ pub fn stamp(minutes: i64) -> str {
 }
 
 /// The minutes a `stamp` stands for.
-priv fn minutes_of(at: str) -> i64 {
+pub fn minutes_of(at: str) -> i64 {
     if at.len() < 16 { return 0 }
     day_number(digits(at, 0, 4).to_i64(), digits(at, 5, 7).to_i64(), digits(at, 8, 10).to_i64()) * 1440 + digits(at, 11, 13).to_i64() * 60 + digits(at, 14, 16).to_i64()
 }
@@ -343,40 +349,63 @@ priv fn latest(y: Yard, done: bool) -> Map<str, u64> {
 /// Reads a workbook. A history on its own gives the containers whose last completed operation is an entry.
 pub fn open(raw: [u8]) -> Yard {
     let y = Yard {}
+    scan(mut y, raw, true, true)
+    settle(mut y)
+    y
+}
+
+/// The containers of one workbook with the appointments of another.
+pub fn open_both(stock: [u8], visits: [u8]) -> Yard {
+    let y = Yard {}
+    scan(mut y, stock, true, false)
+    if y.error.is_empty() { scan(mut y, visits, false, true) }
+    settle(mut y)
+    y
+}
+
+priv fn scan(mut y: Yard, raw: [u8], stock: bool, visits: bool) {
     let book = pistology.xlsx.Book {}
     try { book = pistology.xlsx.read(raw)? } catch {
         pistology.xlsx.BadBook { why } => {
             y.error = why
-            return y
+            return
         }
     }
     let known = false
     let listed = false
     for sheet in book.sheets {
         let h: Vec<i64> = []
+        let trucks = false
         for i in 0..sheet.rows.len() {
             // Headings stand near the top, under a title or two.
             if h.is_empty() {
-                if i < 30 { h = headings(sheet.rows[i]) }
+                if i >= 30 { break }
+                h = pistology.trucks.headings(sheet.name, sheet.rows[i])
+                trucks = !h.is_empty()
+                if h.is_empty() { h = headings(sheet.rows[i]) }
                 if h.is_empty() { continue }
                 known = true
-                if h[KIND] < 0 && h[ORDER] < 0 { listed = true }
+                if !trucks && h[KIND] < 0 && h[ORDER] < 0 { listed = true }
                 continue
             }
-            if h[KIND] >= 0 || h[ORDER] >= 0 { read_operation(mut y, sheet.rows[i], h, book.from_1904) } else { read_stock(mut y, sheet.rows[i], h, book.from_1904) }
+            if trucks { if visits { pistology.trucks.read(mut y, sheet.rows[i], h, book.from_1904) } }
+            else if !stock { continue }
+            else if h[KIND] >= 0 || h[ORDER] >= 0 { read_operation(mut y, sheet.rows[i], h, book.from_1904) } else { read_stock(mut y, sheet.rows[i], h, book.from_1904) }
         }
     }
-    if !known {
-        y.error = "This workbook has no heading for the container number. Use the headings of the Excel model."
-        return y
-    }
-    if !listed { from_history(mut y) }
-    if y.containers.is_empty() && y.operations.is_empty() {
+    if !known { y.error = "This workbook has no heading for the container number. Use the headings of the Excel model." }
+    if stock && (!listed || y.containers.is_empty()) { from_history(mut y) }
+}
+
+priv fn settle(mut y: Yard) {
+    if !y.error.is_empty() { return }
+    y.stocked = y.containers.len() + y.operations.len() > 0
+    y.booked = !y.visits.is_empty()
+    if !y.stocked && !y.booked {
         y.error = "This workbook lists no containers."
-        return y
+        return
     }
     finish(mut y)
-    y
 }
 
 priv fn from_history(mut y: Yard) {
@@ -415,6 +444,7 @@ pub fn finish(mut y: Yard) {
         y.containers[i] = move c
     }
     place(mut y)
+    pistology.trucks.finish(mut y)
 }
 
 /// The number written in part of `s`, 0 when something else stands there.
@@ -540,7 +570,7 @@ priv fn place(mut y: Yard) {
 // ---- Writing the workbook ----
 
 /// `2026-12-20 14:05` as Excel's day number.
-priv fn serial(at: str) -> str {
+pub fn serial(at: str) -> str {
     if at.is_empty() { return "" }
     let m = minutes_of(at) + 25569 * 1440
     let part: str = "${m % 1440 * 1_000_000_000 / 1440}"
@@ -558,7 +588,7 @@ priv fn yes_name(s: str) -> str { if s == "yes" { "Oui" } else if s == "no" { "N
 priv fn order_name(s: str) -> str { if s == "Full in" { "Entrée plein" } else if s == "Empty in" { "Entrée vide" } else if s == "Full out" { "Sortie plein" } else if s == "Empty out" { "Sortie vide" } else { s.clone() } }
 
 /// The Excel model, filled with what is given. Its words are those of the terminal's own screens.
-pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>) -> Vec<u8> {
+pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>) -> Vec<u8> {
     let stock = pistology.xlsx.Table { name: "Parc", columns: [
         pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true }, pistology.xlsx.Column { title: "Adresse", wide: 13, must: true }, pistology.xlsx.Column { title: "Code ISO", wide: 11 },
         pistology.xlsx.Column { title: "P/V", wide: 7, pick: "Listes!$$A$$2:$$A$$3" }, pistology.xlsx.Column { title: "Armateur", wide: 13 }, pistology.xlsx.Column { title: "Agent Maritime", wide: 17 },
@@ -577,10 +607,10 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>) -> Vec<u
     for o in operations {
         past.rows.push([o.id.clone(), if o.kind == "In" { "Entrée" } else if o.kind == "Out" { "Sortie" } else { o.kind.clone() }, o.full.clone(), o.line.clone(), o.agent.clone(), order_name(o.order), o.reference.clone(), if o.via == "Truck" { "Camion" } else if o.via == "Ship" { "Navire" } else { o.via.clone() }, serial(o.at), o.terminal.clone(), status_name(o.status)])
     }
-    let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }] }
-    let words: [[str; 7]; 5] = [
-        ["P", "Import", "Oui", "Enregistré", "Entrée", "Entrée plein", "Camion"], ["V", "Export", "Non", "Activé", "Sortie", "Entrée vide", "Navire"],
-        ["", "", "", "En cours", "", "Sortie plein", ""], ["", "", "", "Exécuté", "", "Sortie vide", ""], ["", "", "", "Suspendu", "", "", ""],
+    let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }, pistology.xlsx.Column { title: "Opération", wide: 13 }, pistology.xlsx.Column { title: "Statut RDV", wide: 13 }] }
+    let words: [[str; 9]; 6] = [
+        ["P", "Import", "Oui", "Enregistré", "Entrée", "Entrée plein", "Camion", "Livraison", "Réservé"], ["V", "Export", "Non", "Activé", "Sortie", "Entrée vide", "Navire", "Réception", "Arrivé"],
+        ["", "", "", "En cours", "", "Sortie plein", "", "", "Au parc"], ["", "", "", "Exécuté", "", "Sortie vide", "", "", "Sorti"], ["", "", "", "Suspendu", "", "", "", "", "Annulé"], ["", "", "", "", "", "", "", "", "Absent"],
     ]
     for w in words {
         let row: Vec<str> = []
@@ -588,7 +618,7 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>) -> Vec<u
         lists.rows.push(move row)
     }
     let guide = pistology.xlsx.Table { name: "Guide", columns: [pistology.xlsx.Column { title: "Colonne", wide: 24, look: .Wrapped }, pistology.xlsx.Column { title: "Ce qu'elle contient", wide: 78, look: .Wrapped }, pistology.xlsx.Column { title: "Exemple", wide: 22, look: .Wrapped }] }
-    let help: [[str; 3]; 22] = [
+    let help: [[str; 3]; 37] = [
         ["Feuille Parc", "Une ligne par conteneur présent au parc. Les titres en jaune sont obligatoires.", ""],
         ["Numéro Conteneur", "Quatre lettres, six chiffres et le chiffre de contrôle.", "MGBU2433591"],
         ["Adresse", "Base (A à F), travée sur trois chiffres, niveau (A en bas, C en haut), pile sur deux chiffres. Un TC de 40 pieds porte le numéro de pile pair. Pour les autres zones, le code seul : DV1, DV2, RV1, RV2, RV3, ZE, ZI1, ZI2, VD.", "B012A07"],
@@ -605,7 +635,22 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>) -> Vec<u
         ["Type Ordre", "Entrée plein, Entrée vide, Sortie plein ou Sortie vide.", "Entrée plein"],
         ["Reference Ordre", "Numéro du bon ou de l'escale.", "LO12345"],
         ["Voie", "Camion ou Navire.", "Camion"],
-        ["Statuts", "", ""],
+        ["Feuille Rendez-vous", "Une ligne par camion et par conteneur. Facultative : elle peut aussi être seule dans son fichier. Deux lignes au même matricule et à la même heure sont un seul camion.", ""],
+        ["Date, Heure", "Arrivée prévue du camion, jour en premier.", "23/12/2026 et 10:35"],
+        ["Matricule Camion", "Obligatoire.", "48213-A-99"],
+        ["Numéro Conducteur", "Facultatif.", ""],
+        ["Opération", "Livraison : le camion vient chercher le conteneur. Réception : il l'apporte.", "Livraison"],
+        ["Stationnement (min)", "Temps de stationnement demandé, de 5 à 30 minutes. 30 s'il est vide.", "15"],
+        ["Urgent", "Oui pour passer en premier à la taxation.", "Oui"],
+        ["Numéro Bon", "Bon de livraison ou de réception, remis à la taxation et montré à l'agent de parc.", "LO12345"],
+        ["Statuts du camion", "", ""],
+        ["Réservé", "Le rendez-vous est pris.", ""],
+        ["Arrivé", "Le camion est dans la file ou à la taxation.", ""],
+        ["Au parc", "Il est entré dans le terminal.", ""],
+        ["Sorti", "L'opération est faite et le camion est parti.", ""],
+        ["Annulé", "Le transporteur a annulé.", ""],
+        ["Absent", "Le camion n'est pas venu et n'a pas annulé.", ""],
+        ["Statuts du conteneur", "", ""],
         ["Enregistré", "Le conteneur est entré dans le système avec ses informations.", ""],
         ["Activé", "L'agent de parc l'a activé pour l'import ou l'export : il est prêt pour la manutention.", ""],
         ["En cours", "Le cavalier a validé le début de la manutention.", ""],
@@ -613,5 +658,5 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>) -> Vec<u
         ["Suspendu", "Cas exceptionnel : faute d'identification, ou problème administratif avec la douane ou le client.", ""],
     ]
     for h in help { guide.rows.push([h[0].clone(), h[1].clone(), h[2].clone()]) }
-    pistology.xlsx.write([stock, past, guide, lists])
+    pistology.xlsx.write([stock, past, pistology.trucks.table(visits), guide, lists])
 }

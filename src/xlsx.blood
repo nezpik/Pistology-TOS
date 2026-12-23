@@ -280,7 +280,7 @@ pub fn read(raw: [u8]) -> Book fails { BadBook } {
 // ---- Writing ----
 
 @derive(Copy)
-pub enum Look { Text, Number, Date, Wrapped }
+pub enum Look { Text, Number, Date, Wrapped, Day, Hour }
 
 pub struct Column {
     pub title: str
@@ -291,7 +291,7 @@ pub struct Column {
     pub must: bool = false
 }
 
-/// A sheet to write. Dates in `rows` are day numbers.
+/// A sheet to write. Dates in `rows` are day numbers, and hours fractions of a day.
 pub struct Table {
     pub name: str
     pub columns: Vec<Column>
@@ -304,7 +304,7 @@ priv fn cell_ref(col: u64, row: u64) -> str {
     "${if col >= 26 { sign_of(64 + col / 26) } else { "" }}${sign_of(65 + col % 26)}$row"
 }
 
-priv fn look_style(l: Look) -> u64 { match l { .Text => 2, .Number => 3, .Date => 4, .Wrapped => 5 } }
+priv fn look_style(l: Look) -> u64 { match l { .Text => 2, .Number => 3, .Date => 4, .Wrapped => 5, .Day => 7, .Hour => 8 } }
 
 const XML: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
 const MAIN: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -330,7 +330,7 @@ priv fn sheet_xml(t: Table, first: bool) -> str {
             let v = t.rows[r][i].clone()
             if v.is_empty() { continue }
             let look = t.columns[i].look
-            let number = match look { .Number => true, .Date => true, .Text => false, .Wrapped => false }
+            let number = match look { .Number => true, .Date => true, .Day => true, .Hour => true, .Text => false, .Wrapped => false }
             if number { b.push_str("<c r=\"${cell_ref(i, r + 2)}\" s=\"${look_style(look)}\"><v>$v</v></c>") }
             else { b.push_str("<c r=\"${cell_ref(i, r + 2)}\" s=\"${look_style(look)}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${safe(v)}</t></is></c>") }
         }
@@ -354,7 +354,7 @@ priv fn sheet_xml(t: Table, first: bool) -> str {
 priv fn styles() -> str {
     let edge = "<border><left/><right/><top/><bottom/><diagonal/></border>"
     let xf = "xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\""
-    "$XML<styleSheet xmlns=\"$MAIN\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"dd/mm/yyyy\\ hh:mm\"/></numFmts><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FF171300\"/><name val=\"Calibri\"/></font></fonts><fills count=\"4\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF20465C\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFD84A\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\">$edge</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"7\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"49\" fontId=\"1\" fillId=\"2\" borderId=\"0\" $xf><alignment vertical=\"center\"/></xf><xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf><alignment vertical=\"top\" wrapText=\"1\"/></xf><xf numFmtId=\"49\" fontId=\"2\" fillId=\"3\" borderId=\"0\" $xf><alignment vertical=\"center\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+    "$XML<styleSheet xmlns=\"$MAIN\"><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"dd/mm/yyyy\\ hh:mm\"/><numFmt numFmtId=\"165\" formatCode=\"dd/mm/yyyy\"/><numFmt numFmtId=\"166\" formatCode=\"hh:mm\"/></numFmts><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FF171300\"/><name val=\"Calibri\"/></font></fonts><fills count=\"4\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF20465C\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFFD84A\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\">$edge</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"9\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"49\" fontId=\"1\" fillId=\"2\" borderId=\"0\" $xf><alignment vertical=\"center\"/></xf><xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf><alignment vertical=\"top\" wrapText=\"1\"/></xf><xf numFmtId=\"49\" fontId=\"2\" fillId=\"3\" borderId=\"0\" $xf><alignment vertical=\"center\"/></xf><xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/><xf numFmtId=\"166\" fontId=\"0\" fillId=\"0\" borderId=\"0\" $xf/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
 }
 
 priv fn put(mut b: Vec<u8>, v: u64, bytes: u64) {

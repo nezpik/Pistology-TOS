@@ -433,6 +433,35 @@ pub fn yard() -> pistology.stock.Yard {
             settle(mut y, mut dice, w.0, iso, w.2, false)
         }
     }
+    y.stocked = true
+    y.booked = true
+    appointments(mut y)
     pistology.stock.finish(mut y)
     y
+}
+
+/// A made-up busy day of trucks, the day after the stock. Region 99 on the plates does not exist.
+priv fn appointments(mut y: pistology.stock.Yard) {
+    let dice = Dice { s: 20241001 }
+    let ready: Vec<u64> = []
+    for i in 0..y.containers.len() {
+        let c = y.containers[i].clone()
+        // What stands on top, more or less: the next container is not on the level above.
+        let top = i + 1 == y.containers.len() || c.address.len() != 7 || y.containers[i + 1].address.len() != 7 || y.containers[i + 1].address[0..4] != c.address[0..4] || y.containers[i + 1].address[5..7] != c.address[5..7]
+        if c.status != "done" || c.sense == "Export" || c.cleared == "no" || !(top || dice.roll(12) == 0) { continue }
+        ready.push(i)
+    }
+    let now = pistology.stock.day_number(2026, 12, 23) * 1440
+    let hours: [u64; 13] = [8, 14, 22, 30, 42, 36, 20, 12, 18, 24, 16, 10, 6]
+    for h in 0..13 {
+        for _ in 0..hours[h] {
+            let brings = dice.roll(100) < 48 || ready.is_empty()
+            let v = pistology.trucks.Visit { plate: "${10000 + dice.roll(89999)}-${["A", "B", "D"][dice.roll(3)]}-99", carrier: "TRANSPORT ${dice.roll(6) + 1}", terminal: "TCM", minutes: [10u64, 15, 20, 30][dice.roll(4)], urgent: dice.roll(14) == 0, status: if dice.roll(25) == 0 { "cancelled" } else { "booked" }, does: if brings { "Reception" } else { "Delivery" } }
+            v.at = pistology.stock.stamp(now + (6 + h).to_i64() * 60 + dice.roll(12).to_i64() * 5)
+            if dice.roll(3) > 0 { v.driver = "C${1000 + dice.roll(8999)}" }
+            v.id = if brings { unit_id(OWNERS[dice.roll(4)], 830_000 + y.visits.len() * 137 + dice.roll(120)) } else { y.containers[ready.remove(dice.roll(ready.len())) ?? 0].id.clone() }
+            y.visits.push(move v)
+        }
+    }
+    y.visits.sort_by { a, b => a.at.cmp(b.at) }
 }

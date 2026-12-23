@@ -418,7 +418,7 @@ test "the grain silo holds what its operator says and stands clear of the road" 
     assert std.f64.abs(cell - 3700.0) < 75.0 && std.f64.abs(between - 1000.0) < 40.0
     let s = pistology.port.scene(9)
     let on = pistology.port.quay(2)
-    assert s.sights.len() == 1 && s.labels.len() == 5
+    assert s.sights.len() == 2 && s.labels.len() == 5
     // The loop road runs 38 m inland, then from 155 to 265 m along the quay and out to 117 m.
     for along in [161.0f64, 238.0] {
         for t in [66.0f64, 103.0] {
@@ -491,12 +491,13 @@ test "addresses in the yard follow the report's pattern and match what is drawn"
 
 test "a yard written to Excel reads back the same" {
     let y = pistology.sample.yard()
-    let back = pistology.stock.open(pistology.stock.workbook(y.containers, y.operations))
+    let back = pistology.stock.open(pistology.stock.workbook(y.containers, y.operations, y.visits))
     assert back.ok && back.findings.is_empty()
     back.sample = true
     for i in 0..back.containers.len() { back.containers[i].row = 0 }
+    for i in 0..back.visits.len() { back.visits[i].row = 0 }
     assert std.json.encode(back) == std.json.encode(y)
-    let blank = pistology.stock.open(pistology.stock.workbook([], []))
+    let blank = pistology.stock.open(pistology.stock.workbook([], [], []))
     assert !blank.ok && blank.error == "This workbook lists no containers."
 }
 
@@ -515,7 +516,7 @@ test "a yard stock with mistakes says what they are" {
     }
     list.push(list[8].clone())
     list.push(pistology.stock.Container { id: "PXLU1234560", address: "F001A09", iso: "22G1", status: "done" })
-    let y = pistology.stock.open(pistology.stock.workbook(list, []))
+    let y = pistology.stock.open(pistology.stock.workbook(list, [], []))
     assert y.ok
     assert yard_codes(y) == "YARD_TWICE CHECK_DIGIT YARD_SHARED YARD_ADDRESS YARD_ADDRESS YARD_ADDRESS YARD_NOWHERE YARD_NOWHERE YARD_FLOATING YARD_SIZE YARD_KIND "
     // A pile past the drawn end of the row makes room for itself.
@@ -530,8 +531,114 @@ test "dates are read as Excel keeps them and as they are typed" {
     assert (pistology.stock.when("44019.5", true) ?? "") == "2024-07-08 12:00"
 }
 
+priv fn visit(plate: str, at: str, id: str, does: str) -> pistology.trucks.Visit {
+    pistology.trucks.Visit { plate: plate.clone(), at: at.clone(), id: id.clone(), does: does.clone(), minutes: 20, status: "booked" }
+}
+
+priv fn visit_codes(y: pistology.stock.Yard) -> str {
+    let out: str = ""
+    for f in y.visit_findings { out = "$out${f.code} " }
+    out
+}
+
+test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in turn" {
+    let list: Vec<pistology.trucks.Visit> = []
+    for i in 0..12 { list.push(visit("${10000 + i}-A-99", "2026-12-23 10:00", "", "Delivery")) }
+    list[11].urgent = true
+    list[5].status = "cancelled"
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert y.ok && y.booked && !y.stocked && y.visits.len() == 12
+    // The urgent one goes first, and the cancelled one nowhere.
+    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[2]
+    assert y.visits[5].steps.is_empty() && y.visits[5].zone == -1
+    assert y.visits[11].zone == 0 && y.visits[0].zone == 1 && y.visits[1].zone == 0 && y.visits[2].zone == 1
+    // Through the sample's busy day too: one at the office, one in each place of a zone.
+    let day = pistology.sample.yard()
+    for all in [y.visits.clone(), day.visits.clone()] {
+        for i in 0..all.len() {
+            let a = all[i].clone()
+            if a.steps.is_empty() { continue }
+            for k in 1..6 { assert a.steps[k] >= a.steps[k - 1] }
+            for j in 0..i {
+                let b = all[j].clone()
+                if b.steps.is_empty() || b.with >= 0 || a.with >= 0 { continue }
+                assert a.steps[1] >= b.steps[2] || b.steps[1] >= a.steps[2]
+                assert a.zone != b.zone || a.place != b.place || a.steps[4] >= b.steps[5] || b.steps[4] >= a.steps[5]
+            }
+        }
+    }
+}
+
+test "truck lanes are on land, on the road's side of the yard, and never touch" {
+    let s = pistology.port.scene(9)
+    let l = s.lanes.clone()
+    assert l.line.len() == pistology.trucks.PLACES && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == pistology.trucks.BAYS
+    let all: Vec<pistology.port.Stop> = []
+    for p in l.line { all.push(p.clone()) }
+    for p in l.entrance { all.push(p.clone()) }
+    for z in 0..2 {
+        for p in l.wait[z] { all.push(p.clone()) }
+        for p in l.at[z] { all.push(p.clone()) }
+    }
+    for i in 0..all.len() {
+        let a = all[i].clone()
+        assert ashore(s, a.x, a.z) && std.f64.abs(a.ahead_x) + std.f64.abs(a.ahead_z) == 1.0
+        for j in 0..i {
+            let b = all[j].clone()
+            let wide = if a.ahead_x == 0.0 { 2.5 } else { 15.7 }
+            let other = if b.ahead_x == 0.0 { 2.5 } else { 15.7 }
+            assert std.f64.abs(a.x - b.x) > (wide + other) / 2.0 || std.f64.abs(a.z - b.z) > (18.2 - wide + 18.2 - other) / 2.0
+        }
+    }
+}
+
+test "appointments with mistakes say what they are" {
+    let boxes: Vec<pistology.stock.Container> = []
+    let ids: Vec<str> = []
+    for i in 0..6 {
+        let id: str = "PXLU1000$i"
+        for d in 0..10 { if pistology.check.valid_id("PXLU1000${i}0$d") { id = "PXLU1000${i}0$d" } }
+        if !pistology.check.valid_id(id) { for d in 0..10 { if pistology.check.valid_id("PXLU1000${i}1$d") { id = "PXLU1000${i}1$d" } } }
+        ids.push(id)
+    }
+    // Three in a pile, the lowest to be collected; one suspended; one not cleared.
+    for c in [(0u64, "C001A02", "done", "yes"), (1, "C001B02", "done", "yes"), (2, "C001C02", "done", "yes"), (3, "C002A02", "held", "no"), (4, "C003A02", "done", "no")] {
+        boxes.push(pistology.stock.Container { id: ids[c.0].clone(), address: c.1.clone(), iso: "45G1", full: "P", sense: "Import", status: c.2.clone(), cleared: c.3.clone() })
+    }
+    let list: Vec<pistology.trucks.Visit> = [
+        visit("1-A-99", "2026-12-23 08:00", ids[0], "Delivery"), visit("2-A-99", "2026-12-23 08:30", ids[3], "Delivery"), visit("3-A-99", "2026-12-23 09:00", ids[4], "Delivery"),
+        visit("4-A-99", "2026-12-23 09:30", ids[5], "Delivery"), visit("5-A-99", "2026-12-23 10:00", ids[1], "Reception"), visit("", "2026-12-23 10:30", "", "Reception"),
+        visit("6-A-99", "2026-12-23 11:00", ids[2], "Delivery"), visit("6 a 99", "2026-12-23 11:10", ids[2], "Delivery"), visit("7-A-99", "", ids[5], ""),
+    ]
+    list[0].minutes = 45
+    list[1].bon = "LO1"
+    list[1].status = "left"
+    list[6].status = "inside"
+    let y = pistology.stock.open(pistology.stock.workbook(boxes, [], list))
+    assert y.ok && y.findings.is_empty()
+    assert visit_codes(y) == "RDV_MINUTES RDV_PLATE RDV_DATE RDV_DOES RDV_TRUCK RDV_BON RDV_BOX RDV_TWICE RDV_UNDER RDV_CUSTOMS RDV_GONE RDV_HERE "
+    // One truck may bring a box and take another.
+    let pair = pistology.stock.open(pistology.stock.workbook([], [], [visit("8-A-99", "2026-12-23 08:00", ids[0], "Reception"), visit("8-a-99", "2026-12-23 08:00", ids[1], "Delivery")]))
+    assert pair.visit_findings.is_empty() && pair.visits[1].with == 0 && pair.visits[1].steps == pair.visits[0].steps
+    // Appointments may come in a workbook of their own, and replace those beside the stock.
+    let both = pistology.stock.open_both(pistology.stock.workbook(boxes, [], list), pistology.stock.workbook([], [], [visit("9-A-99", "2026-12-24 08:00", ids[2], "Delivery")]))
+    assert both.ok && both.containers.len() == 5 && both.visits.len() == 1 && both.visits[0].container == 2 && both.visit_findings.is_empty()
+    let crowd: Vec<pistology.trucks.Visit> = []
+    for i in 0..31 { crowd.push(visit("${20000 + i}-B-99", "2026-12-23 10:00", ids[0], "")) }
+    let full = visit_codes(pistology.stock.open(pistology.stock.workbook([], [], crowd)))
+    assert full.contains("RDV_HOUR RDV_PLACES RDV_LONG")
+}
+
+test "an hour is read as Excel keeps it and as it is typed" {
+    for c in [("0.4409722222", 635i64), ("46379.4409722222", 635), ("10:35", 635), ("10h35", 635), ("10 h", 600), ("10", 600), ("0", 0), ("0.99999", 0), ("23:59:59", 1439)] {
+        assert (pistology.trucks.time_of(c.0) ?? -1) == c.1
+    }
+    for bad in ["", "soon", "24:00", "10:75", "46379", "-1", "99999999999"] { assert pistology.trucks.time_of(bad).is_none() }
+}
+
 test "a damaged workbook is refused or read, never a trap" (_seed: u64, mut random: std.Tape) {
-    let raw = pistology.stock.workbook([pistology.stock.Container { id: "PXLU1234560", address: "F001A03" }], [])
+    let stock = pistology.xlsx.Table { name: "Parc", columns: [pistology.xlsx.Column { title: "Conteneur", wide: 9 }, pistology.xlsx.Column { title: "Adresse", wide: 9 }], rows: [["PXLU1234560", "F001A03"]] }
+    let raw = pistology.xlsx.write([stock, pistology.trucks.table([visit("1-A-99", "2026-12-23 08:00", "PXLU1234560", "Delivery")])])
     // Damage near the end hits the directory, elsewhere the packed parts.
     let from = if random.pick(2) == 0 { raw.len() - 400 } else { 0 }
     for _ in 0..random.pick(4) + 1 { raw[from + random.pick(400)] = random.pick(256).to_u8() }

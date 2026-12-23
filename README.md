@@ -12,7 +12,7 @@ A 3D viewer for container ship bayplans. Open a BAPLIE file or a MACS3 load repo
 | Load report | PDF saved from the MACS3 loading computer |
 | Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON, or a load report of the same ship |
 | Stowage instructions | MOVINS 2.x (D.95B), see below |
-| Yard stock | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
+| Yard stock and truck appointments | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
 
@@ -86,7 +86,7 @@ The cold store, Magasin C, the workshop (Atelier) and the operations office (EXP
 Click a zone's label, or its line in the Port tab, to go to it. Bases A to F then show every address, one level at a time, with full and empty places counted. Click a place in the grid or a container in 3D to see what stands there, or type a container number or an address in the search box. An address such as `B012A07` is base B, row 012, level A (the lowest of three) and pile 07. A 40 ft container takes two piles and goes by the even one.
 
 - **Fitted:** the plan has no scale. Its widths are drawn at 0.3 m a unit and its depths adjusted to the ground between the crane tracks, the main road and the back road. Service roads on OpenStreetMap that cross a zone are left out.
-- **Made up:** the example stock, the number of places in a row, which end of a base rows and piles are counted from, the fence and where the machines are.
+- **Made up:** the example stock, the number of places in a row, which end of a base rows and piles are counted from, the fence, the trucks and where the machines are.
 
 ### The yard's containers
 
@@ -104,6 +104,22 @@ The file is checked for containers listed twice, shared or impossible addresses,
 A status is one of five. The first four follow each other: **Enregistré** (entered in the system), **Activé** (ready to be handled), **En cours** (the straddle carrier has started) and **Exécuté** (it has confirmed the end). **Suspendu** is a container held by an identification fault or by customs or the client. The yard can be coloured by status.
 
 **Containers** in the 3D view searches by number, address, zone and status. A container opens on its details and its history, latest operation first.
+
+### Truck appointments
+
+The **Trucks** tab holds the day's truck appointments (rendez-vous). It starts with a made-up busy day. A third sheet of the Excel model, or a workbook with only that sheet, replaces it:
+
+| Sheet | One row per | Columns |
+| --- | --- | --- |
+| Rendez-vous | truck and container | **Date**, **Heure**, **Matricule Camion**, Numéro Conducteur, Transporteur, **Numéro Conteneur**, **Opération**, Terminal, Stationnement (min), Urgent, Numéro Bon, Statut |
+
+The plate number is needed and the driver's number is optional. **Livraison** is a truck that collects a container, **Réception** one that brings it. Two rows with the same plate and time are one truck. Appointments are read, not edited: change the workbook and open it again. A file with only the yard or only the appointments joins the other one already open.
+
+Every truck follows the terminal's order: it joins the line on the road, settles its papers at the taxation office and gets its bon, goes in, waits near ZI1 or ZI2 if they are busy, shows its bon to the park agent there, is loaded or unloaded, and leaves. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. Click one, or type a plate number in the search box, for its times and its container.
+
+- **Checked:** missing plates and dates, more trucks in an hour than the office handles, a line longer than the road, parking longer than booked or outside 5 to 30 minutes, a truck or a container booked twice, a truck that went in without a bon, and a container that is not in the yard, is suspended, has no customs clearance, stands under others or is already there.
+- **Measured:** 2 minutes of papers, 2 min 17 s at the entrance and 8 min 26 s in the terminal are averages timed at the terminal in low season. So is the office's 30 trucks an hour. The road has 25 places.
+- **Assumed:** one desk at the office, urgent trucks first, two trucks at a time in each interchange zone, and the exact spots of the office, the entrance and the waiting lanes. Trucks are placed by calculation from their appointments; nothing is tracked.
 
 ### Stowage instructions (MOVINS)
 
