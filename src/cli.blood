@@ -85,6 +85,7 @@ priv fn bundle(args: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
         .replace("/*STYLE*/", text("$web/style.css")?)
         .replace("/*WASM*/", base64(wasm))
         .replace("/*GL*/", text("$web/gl.js")?)
+        .replace("/*FR*/", text("$web/fr.js")?)
         .replace("/*APP*/", text("$web/app.js")?)
     std.sys.write_text(args[3], page)?
 }

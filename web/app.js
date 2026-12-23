@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 const svg = (tag, at, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
-const num = (v, d = 0) => v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+const num = (v, d = 0) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
 const tonnes = kg => num(kg / 1000, 1) + ' t';
 
 // ---- The Blood core ----
@@ -73,7 +73,7 @@ const MAX_SHIPS = 12, OWN = {
 const stash = () => { if (fleet[active]) for (const k in OWN) fleet[active][k] = OWN[k][0](); };
 const wake = i => { active = i; for (const k in OWN) OWN[k][1](fleet[i][k]); renderer.ship = fleet[i].gpu; };
 const here = () => fleet[active], sailing = () => harbour.plan?.ships[active];
-const shipName = f => f.doc.vessel || 'Unnamed vessel';
+const shipName = f => f.doc.vessel || t('Unnamed vessel');
 // Ships in the port authority's list of authorised movements at Agadir, 14 February to 23 December 2026.
 const CALLED = [['Costa Fortuna', 'cruise ship', 1, 272, 36], ['MSC Alabama III', 'container ship', 1, 243, 32], ['MSC Nederland III', 'container ship', 1, 237, 32], ['MSC Olia', 'container ship', 1, 231, 32], ['Pan Topaz', 'bulk carrier', 1, 230, 32], ['MSC Cordelia III', 'container ship', 2, 222, 30], ['Songa Panther', 'container ship', 4, 172, 29], ['Ghana Express', 'reefer', 4, 158, 25], ['CMA CGM Dakhla', 'container ship', 6, 152, 24], ['Rix Onyx', 'dry cargo', 15, 90, 15]];
 
@@ -84,17 +84,17 @@ const top8 = f => { const n = new Map(); for (const u of doc.units) if (u.known)
 function setMode() {
   const mode = $('mode').value, given = doc.units.filter(u => u.known), set = (f, keys) => { keyOf = f; legend = keys; };
   // Colour follows the name, so a new rotation does not repaint the ports.
-  const named = (f, names, label = x => x || 'Not given') => { const m = new Map(names.map((k, i) => [k, i < 8 ? k : '\0'])); const rows = names.slice(0, 8).map((k, i) => ({ k, label: label(k), c: SERIES[i] })); if (names.length > 8) rows.push({ k: '\0', label: `${names.length - 8} others`, c: REST }); set(u => m.get(f(u)), rows); };
+  const named = (f, names, label = x => x || t('Not given')) => { const m = new Map(names.map((k, i) => [k, i < 8 ? k : '\0'])); const rows = names.slice(0, 8).map((k, i) => ({ k, label: label(k), c: SERIES[i] })); if (names.length > 8) rows.push({ k: '\0', label: t`${names.length - 8} others`, c: REST }); set(u => m.get(f(u)), rows); };
   if (mode === 'pod') { named(u => u.pod, [...new Set(given.map(u => u.pod))].sort()); const at = l => l.k === '\0' ? 1e9 : order.indexOf(l.k); legend.sort((a, b) => at(a) - at(b)); }
   if (mode === 'carrier') named(u => u.carrier, top8(u => u.carrier));
-  if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => given.some(u => u.kind === k)), k => KIND[k]);
-  if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label, c: BLUES[i] })), { k: 'x', label: 'Not given', c: REST }]);
-  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
-  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: QUIET[light ? 1 : 0] }]);
-  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: QUIET[light ? 1 : 0] }]); }
+  if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => given.some(u => u.kind === k)), k => t(KIND[k]));
+  if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label: t(label), c: BLUES[i] })), { k: 'x', label: t('Not given'), c: REST }]);
+  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => t`Class ${k}`); legend.push({ k: '-', label: t('Not dangerous'), c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
+  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: t('Error'), c: '#dc3c3d' }, { k: 'warn', label: t('Warning'), c: '#fbb315' }, { k: 'info', label: t('Note'), c: '#84b9f3' }, { k: 'ok', label: t('No finding'), c: QUIET[light ? 1 : 0] }]);
+  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: t('Loaded'), c: SERIES[2] }, { k: 'moved', label: t('Shifted'), c: SERIES[1] }, { k: 'same', label: t(diff ? 'Unchanged' : 'No earlier plan yet'), c: QUIET[light ? 1 : 0] }]); }
   // A load report shows where the earlier cargo stands and nothing else about it.
   const blank = given.length < doc.units.length && mode !== 'check';
-  if (blank) legend.push({ k: '\1', label: 'On board before', c: QUIET[light ? 1 : 0] });
+  if (blank) legend.push({ k: '\1', label: t('On board before'), c: QUIET[light ? 1 : 0] });
   const tone = new Map(legend.map(l => [l.k, l]));
   for (const l of legend) l.n = 0;
   doc.units.forEach((u, i) => { u.i = i; u.key = mode === 'check' ? status[i] || 'ok' : blank && !u.known ? '\1' : keyOf(u); const l = tone.get(u.key); u.hex = l.c; u.c = rgb(l.c); l.n++; });
@@ -103,7 +103,7 @@ function setMode() {
 }
 function drawLegend() {
   $('legend').replaceChildren(...legend.map(l => {
-    const b = el('button', { title: 'Show or hide', onclick: () => { hidden.has(l.k) ? hidden.delete(l.k) : hidden.add(l.k); drawLegend(); refresh(); } }, el('i', { className: 'sw' }), el('b', {}, l.label), el('small', {}, num(l.n)));
+    const b = el('button', { title: t('Show or hide'), onclick: () => { hidden.has(l.k) ? hidden.delete(l.k) : hidden.add(l.k); drawLegend(); refresh(); } }, el('i', { className: 'sw' }), el('b', {}, l.label), el('small', {}, num(l.n)));
     b.firstChild.style.background = l.c; b.setAttribute('aria-pressed', !hidden.has(l.k)); return b;
   }));
 }
@@ -166,7 +166,7 @@ function keepInView(at, me, t) {
   const P = harbour.plan.ships, all = fleet.map((_, i) => i), busy = all.filter(i => t >= P[i].start && t <= P[i].end && P[i].end > P[i].start || moored(P[i], t)), pts = [];
   for (const i of busy.length ? busy : all) { const [x, z, q] = at[i], half = fleet[i].doc.layout.loa / 2; for (const d of [-half, half]) for (const y of [0, 75]) pts.push([x + Math.cos(q) * d, y, z + Math.sin(q) * d]); }
   // The free part of the picture: beside or under the colour key, over the time bar, with room for a name tag.
-  const key = $('colours'), band = key.offsetWidth > w * .7, l = band ? 0 : key.offsetWidth + 12, top = band ? key.offsetHeight : 0, low = Math.max(top + 80, $('sail').offsetTop), cx = l / w, cy = 1 - (top + low) / h, rx = (w - l) / w * .8, ry = (low - top) / h * .8;
+  const key = $('colours'), band = key.offsetWidth > w * .7, l = band ? 0 : key.offsetWidth + 12, top = band ? key.offsetHeight : 0, low = Math.max(top + 80, $('dock').offsetTop), cx = l / w, cy = 1 - (top + low) / h, rx = (w - l) / w * .8, ry = (low - top) / h * .8;
   let x = pts[0][0], z = pts[0][2], dist = 3000;
   for (let n = 0; n < 14; n++) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -189,7 +189,7 @@ function setHarbour() {
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
   if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map(p => el('span', {}, p.code))); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
-  $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, l.name), i === sailing().berth)),
+  $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
   setTime(Math.min(harbour.time, harbour.plan.length));
 }
@@ -202,7 +202,7 @@ function setTime(t) {
 }
 let clock = 0;
 function play(on) {
-  harbour.playing = on; $('play').textContent = on ? 'Pause' : 'Sail'; if (!on) return;
+  harbour.playing = on; $('play').textContent = t(on ? 'Pause' : 'Sail'); if (!on) return;
   if (harbour.time >= harbour.plan.length) harbour.time = 0;
   clock = performance.now();
   const step = now => {
@@ -272,18 +272,18 @@ function select(i, mark = []) {
   drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
 const bayIndex = u => { const b = doc.layout.bays; let i = b.findIndex(x => x.bay === unitBays(u)[0]); if (i > 0 && b[i - 1].joined) i--; return Math.max(0, i); };
-const typeText = u => u.kind === 'bulk' ? 'Break-bulk' : [u.iso, `${u.feet} ft`, !u.iso && u.h > 2.8 && 'high cube', !u.iso && u.kind !== 'dry' && KIND[u.kind].toLowerCase()].filter(Boolean).join(', ');
+const typeText = u => u.kind === 'bulk' ? t('Break-bulk') : [u.iso, t`${u.feet} ft`, !u.iso && u.h > 2.8 && t('high cube'), !u.iso && u.kind !== 'dry' && t(KIND[u.kind]).toLowerCase()].filter(Boolean).join(', ');
 function drawUnit() {
   const box = $('unit'), u = doc.units[selected]; box.hidden = !u; if (!u) return;
   const cell = [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ');
-  const rows = [['Cell', cell], ['Type', typeText(u)], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : 'Not given'], ['Carrier', u.carrier], ['Load', !u.known ? '' : u.full ? 'Full' : 'Empty'], ['Onward', u.dest !== u.pod ? u.dest : '']];
-  if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : u.range || 'Not given']);
+  const rows = [['Cell', cell], ['Type', typeText(u)], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : t('Not given')], ['Carrier', u.carrier], ['Load', !u.known ? '' : t(u.full ? 'Full' : 'Empty')], ['Onward', u.dest !== u.pod ? u.dest : '']];
+  if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : say(u.range) || t('Not given')]);
   if (u.attached.length) rows.push(['With', u.attached.join(', ')]);
   if (u.dg.length) rows.push(['IMDG', u.dg.map(d => `${d.class} UN${d.un}`).join(', ')]);
   const o = u.oog, over = [['height', o.height], ['left', o.left], ['right', o.right], ['fore', o.fore], ['aft', o.aft]].filter(x => x[1] > 0);
-  if (over.length) rows.push(['Over', over.map(x => `${x[0]} ${num(x[1])} cm`).join(', ')]);
-  box.replaceChildren(el('h2', {}, u.known ? u.id || 'Number not given' : `On board before ${doc.port}`, el('button', { onclick: () => select(-1) }, 'Close')), el('dl', {}, ...rows.filter(r => r[1]).flatMap(r => [el('dt', {}, r[0]), el('dd', {}, r[1])])),
-    ...doc.findings.filter(f => f.units.includes(selected)).slice(0, 5).map(f => el('p', { className: f.level }, `${LEVEL[f.level]}: ${CHECKS[f.code] || f.code}`)));
+  if (over.length) rows.push(['Over', over.map(x => t(x[0] + ' {} cm', num(x[1]))).join(', ')]);
+  box.replaceChildren(el('h2', {}, u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`, el('button', { onclick: () => select(-1) }, t('Close'))), el('dl', {}, ...rows.filter(r => r[1]).flatMap(r => [el('dt', {}, t(r[0])), el('dd', {}, r[1])])),
+    ...doc.findings.filter(f => f.units.includes(selected)).slice(0, 5).map(f => el('p', { className: f.level }, `${t(LEVEL[f.level])}${lang === 'fr' ? '\u00a0' : ''}: ${t(CHECKS[f.code] || f.code)}`)));
 }
 
 // ---- Panels ----
@@ -294,20 +294,21 @@ function drawPanel() {
 const openGroups = new Set();
 function checksPanel() {
   const n = l => doc.findings.filter(f => f.level === l).length, groups = Map.groupBy ? Map.groupBy(doc.findings, f => f.code) : doc.findings.reduce((m, f) => m.set(f.code, [...(m.get(f.code) || []), f]), new Map());
-  const head = el('div', { className: 'bar' }, el('h2', {}, doc.findings.length ? [['error', 'error'], ['warn', 'warning'], ['info', 'note']].map(([l, t]) => `${n(l)} ${t}${n(l) === 1 ? '' : 's'}`).join(', ') : 'No findings'), el('button', { onclick: saveChecks, disabled: !doc.findings.length }, 'Save CSV'));
-  const about = el('p', { className: 'note' }, doc.report ? 'Checked against the slots drawn in the report, which gives no plugs or stack weights. These are screening checks and do not replace the loading computer or the DG manifest.' : doc.ship_plan ? 'Checked against the ship plan. These are screening checks and do not replace the loading computer or the DG manifest.' : 'Import a ship plan to also check slots, reefer plugs and stack weights. These are screening checks and do not replace the loading computer or the DG manifest.');
+  const head = el('div', { className: 'bar' }, el('h2', {}, doc.findings.length ? [['error', 'error'], ['warn', 'warning'], ['info', 'note']].map(([l, word]) => t(`{} ${word}${n(l) === 1 ? '' : 's'}`, n(l))).join(', ') : t('No findings')), el('button', { onclick: saveChecks, disabled: !doc.findings.length }, t('Save CSV')));
+  const about = el('p', { className: 'note' }, t(doc.report ? 'Checked against the slots drawn in the report, which gives no plugs or stack weights.' : doc.ship_plan ? 'Checked against the ship plan.' : 'Import a ship plan to also check slots, reefer plugs and stack weights.') + ' ' + t('These are screening checks and do not replace the loading computer or the DG manifest.'));
   return [head, about, ...[...groups].map(([code, list]) => {
-    const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, CHECKS[code] || code), el('span', { className: 'tag ' + list[0].level }, `${LEVEL[list[0].level]} ${list.length}`)),
-      ...list.slice(0, 200).map(f => el('button', { className: 'row' + (f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)) ? ' on' : ''), disabled: !f.units.length, onclick: () => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); } }, f.text)));
-    if (list.length > 200) d.append(el('p', { className: 'note' }, `The first 200 of ${num(list.length)} are listed. Save the CSV for all.`));
+    const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, t(CHECKS[code] || code)), el('span', { className: 'tag ' + list[0].level }, `${t(LEVEL[list[0].level])} ${list.length}`)),
+      ...list.slice(0, 200).map(f => el('button', { className: 'row' + (f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)) ? ' on' : ''), disabled: !f.units.length, onclick: () => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); } }, say(f.text))));
+    if (list.length > 200) d.append(el('p', { className: 'note' }, t`The first 200 of ${num(list.length)} are listed. Save the CSV for all.`));
     return d;
   })];
 }
 function saveChecks() {
   // A leading =, +, - or @ would run as a formula in a spreadsheet.
   const q = s => `"${String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const rows = [['level', 'check', 'finding', 'containers', 'cells'], ...doc.findings.map(f => [f.level, f.code, f.text, f.units.map(i => doc.units[i].id).filter(Boolean).join(' '), f.units.map(i => { const u = doc.units[i]; return String(u.bay).padStart(3, '0') + String(u.row).padStart(2, '0') + String(u.tier).padStart(2, '0'); }).join(' ')])];
-  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' })), download: `checks-${doc.voyage || 'plan'}.csv`.replace(/[^\w.-]/g, '_') });
+  const rows = [['level', 'check', 'finding', 'containers', 'cells'].map(h => t(h)), ...doc.findings.map(f => [lang === 'fr' ? t(LEVEL[f.level]).toLowerCase() : f.level, f.code, say(f.text), f.units.map(i => doc.units[i].id).filter(Boolean).join(' '), f.units.map(i => { const u = doc.units[i]; return String(u.bay).padStart(3, '0') + String(u.row).padStart(2, '0') + String(u.tier).padStart(2, '0'); }).join(' ')])];
+  // A French spreadsheet splits columns at semicolons.
+  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(lang === 'fr' ? ';' : ',')).join('\r\n')], { type: 'text/csv' })), download: `${t('checks')}-${doc.voyage || 'plan'}.csv`.replace(/[^\w.-]/g, '_') });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function bayPanel() {
@@ -315,20 +316,20 @@ function bayPanel() {
   if (bay < 0) bay = starts[Math.floor(starts.length / 2)];
   const at = Math.max(0, starts.indexOf(bay)), go = d => { bay = starts[at + d]; if (isolate) flyBay(); drawPanel(); refresh(); };
   const pair = bayPair(), names = pair.map(b => String(b.bay).padStart(2, '0'));
-  const title = pair.length > 1 ? `Bay ${names[0]} (${String(pair[0].bay + 1).padStart(2, '0')}) ${names[1]}` : `Bay ${names[0]}`;
+  const title = pair.length > 1 ? t`Bay ${names[0]} (${String(pair[0].bay + 1).padStart(2, '0')}) ${names[1]}` : t`Bay ${names[0]}`;
   const flyBay = () => { follow = null; ride = true; const p = bayPair(); Object.assign(cam, { yaw: 2.6, pitch: .25, dist: 88, x: (p[0].x + p.at(-1).x) / 2, y: 20, z: 0 }); };
-  const iso = el('button', { onclick: () => { isolate = !isolate; isolate ? flyBay() : look('iso'); drawPanel(); refresh(); } }, 'Isolate'); iso.setAttribute('aria-pressed', isolate);
-  return [el('div', { className: 'bar' }, el('h2', {}, title), el('button', { ariaLabel: 'Bay ahead', disabled: at === 0, onclick: () => go(-1) }, 'Fore'), el('button', { ariaLabel: 'Bay behind', disabled: at === starts.length - 1, onclick: () => go(1) }, 'Aft'), iso), ...pair.map(b => bayDrawing(b.bay)), el('p', { className: 'note' }, 'Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.')];
+  const iso = el('button', { onclick: () => { isolate = !isolate; isolate ? flyBay() : look('iso'); drawPanel(); refresh(); } }, t('Isolate')); iso.setAttribute('aria-pressed', isolate);
+  return [el('div', { className: 'bar' }, el('h2', {}, title), el('button', { ariaLabel: t('Bay ahead'), disabled: at === 0, onclick: () => go(-1) }, t('Fore')), el('button', { ariaLabel: t('Bay behind'), disabled: at === starts.length - 1, onclick: () => go(1) }, t('Aft')), iso), ...pair.map(b => bayDrawing(b.bay)), el('p', { className: 'note' }, t('Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.'))];
 }
 function bayDrawing(b) {
   const cells = new Map(), key = (r, t) => r * 100 + t;
   const E = doc.layout.empty; for (let i = 0; i < E.length; i += 7) if (E[i] === b) cells.set(key(E[i + 1], E[i + 2]), { r: E[i + 1], t: E[i + 2], z: E[i + 5], plug: E[i + 6] });
   for (const u of doc.units) if (unitBays(u).includes(b)) cells.set(key(u.row, u.tier), { r: u.row, t: u.tier, z: u.z, u: aboard(u) ? u : null });
-  const all = [...cells.values()], box = el('div', {}, el('h3', {}, `Bay ${String(b).padStart(2, '0')}`)); if (!all.length) { box.append(el('p', { className: 'note' }, 'Empty')); return box; }
+  const all = [...cells.values()], box = el('div', {}, el('h3', {}, t`Bay ${String(b).padStart(2, '0')}`)); if (!all.length) { box.append(el('p', { className: 'note' }, t('Empty'))); return box; }
   const wide = doc.layout.across.includes(b) ? 2.4 : 1, maxZ = Math.max(...all.map(c => Math.abs(c.z)), 7.5) + 1.25 * wide, W = 360, k = (W - 34) / (2 * maxZ), cw = 2.5 * k * wide, ch = Math.min(cw / wide * .92, 21), x = z => 26 + (z + maxZ) * k - cw / 2;
   const deck = [...new Set(all.filter(c => c.t >= 70).map(c => c.t))], hold = [...new Set(all.filter(c => c.t < 70).map(c => c.t))], dLo = Math.min(...deck, 82), dHi = deck.length ? Math.max(...deck) : 80, hHi = hold.length ? Math.max(...hold) : 0;
   const deckRows = deck.length ? (dHi - dLo) / 2 + 1 : 0, y = t => 14 + (t >= 70 ? (dHi - t) / 2 * ch : deckRows * ch + 22 + (hHi - t) / 2 * ch), H = 14 + deckRows * ch + 22 + Math.ceil(hHi / 2) * ch + 14;
-  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Cross-section of bay ${b}` });
+  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t`Cross-section of bay ${b}` });
   for (const lvl of [true, false]) { const rows = new Map(all.filter(c => (c.t >= 70) === lvl).map(c => [c.r, c.z])); for (const [r, z] of rows) s.append(svg('text', { x: x(z) + cw / 2, y: lvl ? 10 : H - 3 }, String(r).padStart(2, '0'))); }
   for (const t of [...deck, ...hold]) s.append(svg('text', { x: 11, y: y(t) + ch / 2 + 4 }, String(t).padStart(2, '0')));
   s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: 'var(--cover)' }));
@@ -349,42 +350,42 @@ function weightsPanel() {
   const us = doc.units.filter(aboard), at = new Map(doc.layout.bays.map(b => [b.bay, { deck: 0, hold: 0 }]));
   let port = 0, star = 0, moment = 0;
   for (const u of us) { const bs = unitBays(u).filter(b => at.has(b)); for (const b of bs) at.get(b)[u.tier >= 70 ? 'deck' : 'hold'] += u.kg / bs.length; if (u.z > 0) star += u.kg; if (u.z < 0) port += u.kg; moment += u.kg / 1000 * u.z; }
-  const max = Math.max(...[...at.values()].map(l => l.deck + l.hold), 1), key = (c, t) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, t); };
-  const side = port === star ? 'level' : `${tonnes(Math.abs(star - port))} heavier to ${star > port ? 'starboard' : 'port'}`;
-  return [el('h2', {}, us.some(u => u.kg) ? `Cargo is ${side}` : 'No weights known'), el('p', { className: 'note' }, `Port ${tonnes(port)}, starboard ${tonnes(star)}. Moment about the centre line ${num(Math.abs(moment))} tm to ${moment >= 0 ? 'starboard' : 'port'}. Cargo only: no ballast, fuel or lightship.${us.some(u => !u.known) ? ` The ${num(us.filter(u => !u.known).length)} units on board before ${doc.port} have no weight in the report and are left out.` : ''}`),
-    el('h3', {}, 'Tonnes by bay, bow first'), el('div', { className: 'keys' }, key(SERIES[0], 'On deck'), key(SERIES[1], 'In the hold')),
-    ...[...at].map(([b, l]) => { const mk = (v, c) => { const i = el('i'); i.style.cssText = `width:${v / max * 100}%;background:${c}`; return v ? i : null; }; return el('div', { className: 'load', title: `Bay ${b}: deck ${tonnes(l.deck)}, hold ${tonnes(l.hold)}` }, el('span', {}, String(b).padStart(2, '0')), el('div', {}, mk(l.deck, SERIES[0]), mk(l.hold, SERIES[1])), el('span', {}, num((l.deck + l.hold) / 1000))); })];
+  const max = Math.max(...[...at.values()].map(l => l.deck + l.hold), 1), key = (c, name) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, t(name)); };
+  const side = port === star ? t('Cargo is level') : t(`Cargo is {} heavier to ${star > port ? 'starboard' : 'port'}`, tonnes(Math.abs(star - port)));
+  return [el('h2', {}, us.some(u => u.kg) ? side : t('No weights known')), el('p', { className: 'note' }, [t`Port ${tonnes(port)}, starboard ${tonnes(star)}.`, t(`Moment about the centre line {} tm to ${moment >= 0 ? 'starboard' : 'port'}.`, num(Math.abs(moment))), t('Cargo only: no ballast, fuel or lightship.'), us.some(u => !u.known) && t`The ${num(us.filter(u => !u.known).length)} units on board before ${doc.port} have no weight in the report and are left out.`].filter(Boolean).join(' ')),
+    el('h3', {}, t('Tonnes by bay, bow first')), el('div', { className: 'keys' }, key(SERIES[0], 'On deck'), key(SERIES[1], 'In the hold')),
+    ...[...at].map(([b, l]) => { const mk = (v, c) => { const i = el('i'); i.style.cssText = `width:${v / max * 100}%;background:${c}`; return v ? i : null; }; return el('div', { className: 'load', title: t`Bay ${b}: deck ${tonnes(l.deck)}, hold ${tonnes(l.hold)}` }, el('span', {}, String(b).padStart(2, '0')), el('div', {}, mk(l.deck, SERIES[0]), mk(l.hold, SERIES[1])), el('span', {}, num((l.deck + l.hold) / 1000))); })];
 }
 function changesPanel() {
-  if (!diff) return [el('h2', {}, 'Compare with an earlier plan'), el('p', { className: 'note' }, 'Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.'), el('button', { className: 'main', onclick: () => ask('compare') }, 'Choose the earlier plan')];
+  if (!diff) return [el('h2', {}, t('Compare with an earlier plan')), el('p', { className: 'note' }, t('Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.')), el('button', { className: 'main', onclick: () => ask('compare') }, t('Choose the earlier plan'))];
   const byId = new Map(doc.units.map(u => [u.id, u.i])), item = (id, text) => el('button', { className: 'row' + (byId.get(id) === selected ? ' on' : ''), disabled: !byId.has(id), onclick: () => { flyTo([byId.get(id)]); select(byId.get(id), [byId.get(id)]); } }, text);
-  const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, 'The first 300 are listed.') : null);
-  return [el('h2', {}, `${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, `${num(diff.stayed)} containers kept their cell.${diff.unnumbered ? ` ${num(diff.unnumbered)} without a number are left out.` : ''}`),
-    group('Shifted', diff.shifted.map(m => item(m.id, `${m.id}  ${m.from} to ${m.to}`))), group('Loaded', diff.loaded.map(i => item(i, i))), group('Discharged', diff.discharged.map(i => item(i, i)))];
+  const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null);
+  return [el('h2', {}, t`${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, t`${num(diff.stayed)} containers kept their cell.` + (diff.unnumbered ? ' ' + t`${num(diff.unnumbered)} without a number are left out.` : '')),
+    group(t('Shifted'), diff.shifted.map(m => item(m.id, `${m.id}  ${t`${m.from} to ${m.to}`}`))), group(t('Loaded'), diff.loaded.map(i => item(i, i))), group(t('Discharged'), diff.discharged.map(i => item(i, i)))];
 }
 
 function portPanel() {
   const L = doc.layout, m = v => num(v, 1) + ' m';
-  if (!harbour.on) return [el('h2', {}, 'Port of Agadir'), el('p', { className: 'note' }, 'Draw the commercial port around the ship and see which berths can take it.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  if (!harbour.on) return [el('h2', {}, t('Port of Agadir')), el('p', { className: 'note' }, t('Draw the commercial port around the ship and see which berths can take it.')), el('button', { className: 'main', onclick: () => showHarbour(true) }, t('Show the port'))];
   const at = sailing().berth >= 0 ? sailing().berth : Math.max(0, here().berth), fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[at], why = sailing().why;
   const keel = el('p', { className: 'keel' });
-  const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
+  const under = v => { keel.textContent = v < 0 ? t`Aground by ${m(-v)} now` : t`${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
   under(f.under_keel);
   const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[at].under_keel); setHarbour(); }, onchange: () => { if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } });
-  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = here().draught = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
-  const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, 'Turn the ship');
+  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: (L.depth - 1).toFixed(1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = here().draught = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
+  const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, t('Turn the ship'));
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
-  return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), why && why !== f.verdict ? el('p', { className: 'warn' }, why) : null, keel,
-    el('p', { className: 'note' }, `${f.cargo}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
-    el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
-    el('p', { className: 'note' }, 'A bayplan does not carry the draught. It starts as an estimate, so enter the real one.'),
-    el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
-    el('div', { className: 'bar' }, el('h3', {}, 'Container yard'), el('button', { onclick: () => look('yard') }, 'See the yard')),
-    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, z.use), el('td', {}, z.rows ? `${z.rows} rows` : '')))),
-    el('p', { className: 'note' }, 'Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.'),
-    el('h3', {}, 'Ships that called in 2026'), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || 'This ship', 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, r[1])), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, c)))))),
-    L.loa > 243.5 ? el('p', { className: 'note warn' }, 'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.') : null,
-    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. ' + (fleet.length === 1 ? 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up. ' : '') + 'Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
+  return [el('div', { className: 'bar' }, el('h2', {}, say(f.name)), turn), el('p', { className: 'fit ' + f.level }, say(f.verdict)), why && why !== f.verdict ? el('p', { className: 'warn' }, say(why)) : null, keel,
+    el('p', { className: 'note' }, t`${say(f.cargo)}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
+    el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, t('Tide')), tide, out, el('label', { htmlFor: 'draught' }, t('Draught')), draught, el('span', {}, 'm')),
+    el('p', { className: 'note' }, t('A bayplan does not carry the draught. It starts as an estimate, so enter the real one.')),
+    el('h3', {}, t('Berths')), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, say(b.name)), el('span', { className: b.level }, say(b.verdict)), el('small', {}, t`${num(b.length)} m long, ${m(b.depth)} deep`))),
+    el('div', { className: 'bar' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard'))),
+    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, say(z.use)), el('td', {}, z.rows ? t`${z.rows} rows` : '')))),
+    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.')),
+    el('h3', {}, t('Ships that called in 2026')), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || t('This ship'), 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, t(r[1]))), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, t(c))))))),
+    L.loa > 243.5 ? el('p', { className: 'note warn' }, t('Longer than the longest container ship found in the 2026 calls. Ask the harbour master.')) : null,
+    el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
 function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
 
@@ -392,29 +393,29 @@ function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab 
 const DOES = ['Leaves', 'Arrives', 'Stays'];
 let states = [];
 function stateOf(i) {
-  const s = harbour.plan.ships[i], t = harbour.time, does = fleet[i].does, b = s.berth >= 0 ? harbour.scene.labels[s.berth].name : '';
-  if (s.why) return [`${b ? 'Alongside, ' + b : 'Waiting outside'}. ${s.why}`, 'warn'];
-  if (does === 2 || does === 0 && t < s.start || does === 1 && t >= s.end) return [`Alongside, ${b}`, 'good'];
-  if (does === 0) return t >= s.end ? ['At sea', ''] : [t < s.pass ? `Leaving ${b}` : 'Sailing out', 'info'];
-  return t < s.start ? [`Waiting outside for ${b}`, ''] : [t < s.pass ? `Sailing in for ${b}` : `Berthing, ${b}`, 'info'];
+  const s = harbour.plan.ships[i], at = harbour.time, does = fleet[i].does, b = s.berth >= 0 ? say(harbour.scene.labels[s.berth].name) : '';
+  if (s.why) return [`${b ? t`Alongside, ${b}` : t('Waiting outside')}. ${say(s.why)}`, 'warn'];
+  if (does === 2 || does === 0 && at < s.start || does === 1 && at >= s.end) return [t`Alongside, ${b}`, 'good'];
+  if (does === 0) return at >= s.end ? [t('At sea'), ''] : [at < s.pass ? t`Leaving ${b}` : t('Sailing out'), 'info'];
+  return at < s.start ? [t`Waiting outside for ${b}`, ''] : [at < s.pass ? t`Sailing in for ${b}` : t`Berthing, ${b}`, 'info'];
 }
 function shipStates() { if (tab === 'ships' && harbour.on) states.forEach((e, i) => { if (!fleet[i]) return; const [text, cls] = stateOf(i); if (e.textContent !== text) { e.textContent = text; e.className = cls; } }); }
 function shipsPanel() {
-  const add = el('button', { onclick: () => ask('add'), disabled: fleet.length >= MAX_SHIPS }, 'Add ships'), only = fleet.length === 1;
-  const sample = only && isSample ? el('button', { onclick: addSamples }, 'Add two sample ships') : null;
-  const head = el('div', { className: 'bar' }, el('h2', {}, only ? '1 ship' : `${fleet.length} ships`), sample, add);
-  if (!harbour.on) return [head, el('p', { className: 'note' }, 'Show the port to see ships sail in and out.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  const add = el('button', { onclick: () => ask('add'), disabled: fleet.length >= MAX_SHIPS }, t('Add ships')), only = fleet.length === 1;
+  const sample = only && isSample ? el('button', { onclick: addSamples }, t('Add two sample ships')) : null;
+  const head = el('div', { className: 'bar' }, el('h2', {}, only ? t('1 ship') : t`${fleet.length} ships`), sample, add);
+  if (!harbour.on) return [head, el('p', { className: 'note' }, t('Show the port to see ships sail in and out.')), el('button', { className: 'main', onclick: () => showHarbour(true) }, t('Show the port'))];
   states = fleet.map(() => el('span', {}));
-  const pick = (label, options, value, set) => { const e = el('select', { ariaLabel: label, onchange: () => { set(+e.value); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } }, ...options.map(([v, t]) => el('option', { value: v }, t))); e.value = value; return e; };
+  const pick = (label, options, value, set) => { const e = el('select', { ariaLabel: label, onchange: () => { set(+e.value); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } }, ...options.map(([v, name]) => el('option', { value: v }, name))); e.value = value; return e; };
   const swap = (i, d) => { stash(); const me = here();[fleet[i], fleet[i + d]] = [fleet[i + d], fleet[i]]; active = fleet.indexOf(me); last = null; setHarbour(); drawPanel(); };
   const cards = fleet.map((f, i) => {
     const L = f.doc.layout, n = shipName(f);
-    return el('li', { className: i === active ? 'on' : '' }, el('button', { className: 'row', onclick: () => goAboard(i) }, el('b', {}, n), el('small', {}, `${num(L.loa)} × ${num(L.beam)} m, draught ${num(L.draft, 1)} m, ${num(f.doc.units.length)} units`)), states[i],
-      el('div', { className: 'bar' }, pick(`${n}: movement`, DOES.map((t, v) => [v, t]), f.does, v => f.does = v), pick(`${n}: berth`, [[-1, 'Any berth'], ...harbour.scene.labels.map((l, v) => [v, l.name])], f.berth, v => f.berth = v),
-        ...(only ? [] : [el('button', { ariaLabel: `${n}: earlier`, title: 'Earlier', disabled: !i, onclick: () => swap(i, -1) }, '▲'), el('button', { ariaLabel: `${n}: later`, title: 'Later', disabled: i === fleet.length - 1, onclick: () => swap(i, 1) }, '▼'), el('button', { ariaLabel: `Remove ${n}`, title: 'Remove', onclick: () => remove(i) }, '✕')])));
+    return el('li', { className: i === active ? 'on' : '' }, el('button', { className: 'row', onclick: () => goAboard(i) }, el('b', {}, n), el('small', {}, t`${num(L.loa)} × ${num(L.beam)} m, draught ${num(L.draft, 1)} m, ${num(f.doc.units.length)} units`)), states[i],
+      el('div', { className: 'bar' }, pick(t`${n}: movement`, DOES.map((name, v) => [v, t(name)]), f.does, v => f.does = v), pick(t`${n}: berth`, [[-1, t('Any berth')], ...harbour.scene.labels.map((l, v) => [v, say(l.name)])], f.berth, v => f.berth = v),
+        ...(only ? [] : [el('button', { ariaLabel: t`${n}: earlier`, title: t('Earlier'), disabled: !i, onclick: () => swap(i, -1) }, '▲'), el('button', { ariaLabel: t`${n}: later`, title: t('Later'), disabled: i === fleet.length - 1, onclick: () => swap(i, 1) }, '▼'), el('button', { ariaLabel: t`Remove ${n}`, title: t('Remove'), onclick: () => remove(i) }, '✕')])));
   });
   queueMicrotask(shipStates);
-  return [head, el('ol', { className: 'ships' }, ...cards), el('p', { className: 'note' }, 'Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.')];
+  return [head, el('ol', { className: 'ships' }, ...cards), el('p', { className: 'note' }, t('Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.'))];
 }
 // Puts another ship on screen. From far off, the view stays put.
 function goAboard(i) {
@@ -431,16 +432,16 @@ const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: 
 // Opens plans beside the ones there, or in their place. `list` holds [file name, BAPLIE, ship plan, rotation, sample].
 function openMany(list, add) {
   const good = [], bad = [];
-  for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(`${name}: ${d.error}`); }
-  if (!good.length) return banner(bad.join(' '), true);
+  for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(() => `${sample ? t(name) : name}: ${say(d.error)}`); }
+  if (!good.length) return banner(bad, true);
   stash(); if (doc) calm();
   const old = add ? [] : fleet, twice = [], same = (a, b) => (a.doc.imo && a.doc.imo === b.doc.imo) || (a.doc.vessel && norm(a.doc.vessel) === norm(b.doc.vessel));
   if (!add) fleet = [];
   for (const f of good) {
     const at = fleet.findIndex(x => same(x, f));
-    if (at >= 0) { old.push(fleet[at]); fleet[at] = f; twice.push(shipName(f)); }
+    if (at >= 0) { old.push(fleet[at]); fleet[at] = f; twice.push(f); }
     else if (fleet.length < MAX_SHIPS) fleet.push(f);
-    else { renderer.dropShip(f.gpu); bad.push(`Only ${MAX_SHIPS} ships fit, so ${shipName(f)} was left out.`); }
+    else { renderer.dropShip(f.gpu); bad.push(() => t`Only ${MAX_SHIPS} ships fit, so ${shipName(f)} was left out.`); }
   }
   for (const f of old) renderer.dropShip(f.gpu);
   // Out of `Any other port`, a ship among several is taken to be coming in.
@@ -449,30 +450,32 @@ function openMany(list, add) {
   if (!add) fleet.sort((a, b) => a.does - b.does);
   for (let i = 0; i < fleet.length; i++) if (good.includes(fleet[i])) { wake(i); ready(); setMode(); refresh(); stash(); }
   wake(0); last = null; tab = 'ships'; harbour.on = true; harbour.time = 0; play(false); board(); if (fleet.length === 1) { settle(); setHarbour(); } look('port');
-  if (twice.length) bad.push(`${twice.join(', ')} came twice, so the later plan is used.`);
-  banner(bad.join(' '));
+  if (twice.length) bad.push(() => t`${twice.map(shipName).join(', ')} came twice, so the later plan is used.`);
+  banner(bad);
 }
 function addSamples() { openMany([3, 4].map(i => ['Sample', core.sample(i), new Uint8Array(0), [], true]), true); }
 
 // ---- Header and voyage ----
 function drawHeader() {
-  $('name').textContent = doc.vessel || 'Unnamed vessel';
-  $('route').textContent = [isSample && 'Sample data', doc.voyage && 'Voyage ' + doc.voyage, doc.port && (doc.report ? 'Loading at ' + doc.port : `${doc.port} to ${doc.next_port || '?'}`), (doc.report ? '' : 'BAPLIE ') + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : doc.report ? 'Slots from the report' : 'Ship shape estimated from the cargo'].filter(Boolean).join(' · ');
+  $('name').textContent = doc.vessel || t('Unnamed vessel');
+  $('route').textContent = [isSample && t('Sample data'), doc.voyage && t`Voyage ${doc.voyage}`, doc.port && (doc.report ? t`Loading at ${doc.port}` : t`${doc.port} to ${doc.next_port || '?'}`), (doc.report ? '' : 'BAPLIE ') + say(doc.version), doc.ship_plan ? doc.ship_plan === 'Ship plan' ? t(doc.ship_plan) : t`Ship plan: ${doc.ship_plan}` : t(doc.report ? 'Slots from the report' : 'Ship shape estimated from the cargo')].filter(Boolean).join(' · ');
 }
 function drawFigures() {
   const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + u.teu, 0);
-  const f = [[num(us.length), 'units'], [num(teu), doc.layout.slot_count ? `TEU of ${num(doc.layout.slot_count)}` : 'TEU'], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), us.some(u => !u.known) ? 'tonnes known' : 'tonnes'], [num(us.filter(u => u.live).length), 'live reefers'], [num(us.filter(u => u.dg.length).length), 'dangerous']];
+  const f = [[num(us.length), t('units')], [num(teu), doc.layout.slot_count ? t`TEU of ${num(doc.layout.slot_count)}` : t('TEU')], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), t(us.some(u => !u.known) ? 'tonnes known' : 'tonnes')], [num(us.filter(u => u.live).length), t('live reefers')], [num(us.filter(u => u.dg.length).length), t('dangerous')]];
   $('figures').replaceChildren(...f.map(([b, s]) => el('div', {}, el('b', {}, b), el('span', {}, s))));
 }
 function drawVoyage() {
   drawFigures();
   const mk = (i, name, sub) => { const b = el('button', { className: 'stop', onclick: () => { stop = i; marked.clear(); if (selected >= 0 && !aboard(doc.units[selected])) { selected = -1; drawUnit(); } drawVoyage(); drawPanel(); refresh(); } }, el('b', {}, name), el('small', {}, sub)); b.setAttribute('aria-pressed', stop === i); return b; };
-  const swap = (i, d) => el('button', { title: d < 0 ? 'Call earlier' : 'Call later', ariaLabel: `${order[i]}: call ${d < 0 ? 'earlier' : 'later'}`, disabled: i + d < 0 || i + d >= order.length, onclick: () => { [order[i], order[i + d]] = [order[i + d], order[i]]; stop = 0; reload(); } }, d < 0 ? '◀' : '▶');
-  $('voyage').replaceChildren(el('li', {}, mk(0, doc.port || 'Departure', 'As planned')), ...doc.ports.map((p, i) => el('li', {}, mk(i + 1, 'After ' + p.code, `${num(p.units)} off`), el('div', { className: 'shift' }, swap(i, -1), swap(i, 1)))));
+  const swap = (i, d) => el('button', { title: t(d < 0 ? 'Call earlier' : 'Call later'), ariaLabel: t(`{}: call ${d < 0 ? 'earlier' : 'later'}`, order[i]), disabled: i + d < 0 || i + d >= order.length, onclick: () => { [order[i], order[i + d]] = [order[i + d], order[i]]; stop = 0; reload(); } }, d < 0 ? '◀' : '▶');
+  $('voyage').replaceChildren(el('li', {}, mk(0, doc.port || t('Departure'), t('As planned'))), ...doc.ports.map((p, i) => el('li', {}, mk(i + 1, t`After ${p.code}`, t`${num(p.units)} off`), el('div', { className: 'shift' }, swap(i, -1), swap(i, 1)))));
 }
 
 // ---- Loading ----
-function banner(text, bad) { const b = $('banner'); b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : ''; }
+// `notes` are functions giving the text, so what is on show follows the language.
+let onShow = [];
+function banner(notes = [], bad) { const b = $('banner'); onShow = notes; b.hidden = !notes.length; b.textContent = notes.map(f => f()).join(' '); b.className = bad ? 'bad' : ''; }
 // Works out what the ship on screen needs from its plan.
 function ready() {
   const d = doc, own = here().draught; order = d.ports.map(p => p.code); status = [];
@@ -493,13 +496,13 @@ const reload = () => show(core.open(edi, ship, order));
 // `next` replaces the plan, the ship or both. Nothing changes on screen unless it opens.
 function load(next, ports = next.edi ? [] : order) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
-  if (!d.ok) return banner(d.error, true);
-  if (d.ship_error && next.ship) return banner(d.ship_error, true);
+  if (!d.ok) return banner([() => say(d.error)], true);
+  if (d.ship_error && next.ship) return banner([() => say(d.ship_error)], true);
   if (next.edi) { const f = newShip(e, s, isSample, d); for (const x of fleet) renderer.dropShip(x.gpu); fleet = [f]; active = 0; renderer.ship = f.gpu; harbour.on = [d.port, d.next_port].includes('MAAGA'); harbour.time = 0; last = null; play(false); }
   edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
   if ($('mode').value === 'change') $('mode').value = 'pod';
   const other = d.ship_plan && d.vessel && !isSample && norm(d.ship_plan) !== norm(d.vessel);
-  banner(other ? `The ship plan is for ${d.ship_plan}, the bayplan for ${d.vessel}. Check that they are the same ship.` : d.findings.some(f => f.code === 'TRUNCATED') ? 'This file ends early, so units may be missing.' : '');
+  banner(other ? [() => t`The ship plan is for ${d.ship_plan}, the bayplan for ${d.vessel}. Check that they are the same ship.`] : d.findings.some(f => f.code === 'TRUNCATED') ? [() => t('This file ends early, so units may be missing.')] : []);
   show(d); if (harbour.on && fleet.length === 1) { settle(); setHarbour(); } look('iso');
 }
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -512,10 +515,10 @@ async function takeAll(files, kind) {
   if (files.length < 2 && !add) return take(files[0], kind);
   const plans = [], list = [], bad = [];
   for (const f of files) {
-    if (f.size > 64e6) { bad.push(`${f.name} is too big to be a bayplan.`); continue; }
+    if (f.size > 64e6) { bad.push(() => t`${f.name} is too big to be a bayplan.`); continue; }
     const raw = new Uint8Array(await f.arrayBuffer());
     if (!/^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)))) { list.push([f.name, raw, new Uint8Array(0), [], false]); continue; }
-    try { const s = JSON.parse(new TextDecoder().decode(raw)).shipData ?? {}; plans.push({ raw, name: norm(s.shipName || ''), imo: String(s.imoCode || ''), file: f.name }); } catch { bad.push(`${f.name} is not a ship plan.`); }
+    try { const s = JSON.parse(new TextDecoder().decode(raw)).shipData ?? {}; plans.push({ raw, name: norm(s.shipName || ''), imo: String(s.imoCode || ''), file: f.name }); } catch { bad.push(() => t`${f.name} is not a ship plan.`); }
   }
   try {
     const wants = (p, vessel, imo) => p.imo && p.imo === imo || p.name && p.name === norm(vessel), left = [];
@@ -523,42 +526,62 @@ async function takeAll(files, kind) {
     // A load report beside the bayplan of the same ship serves as its ship plan.
     for (let i = list.length - 1; i >= 0; i--) { const to = isPdf(list[i][1]) ? names.findIndex((n, j) => !isPdf(list[j][1]) && !list[j][2].length && (n[1] && n[1] === names[i][1] || n[0] && norm(n[0]) === norm(names[i][0]))) : -1; if (to >= 0) { list[to][2] = list[i][1]; list.splice(i, 1); names.splice(i, 1); } }
     for (const p of plans) { let i = names.findIndex(n => wants(p, ...n)); if (i < 0 && list.length === 1 && plans.length === 1) i = 0; if (i >= 0) list[i][2] = p.raw; else left.push(p); }
-    if (list.length) { openMany(list, add); if (!$('banner').hidden) bad.push($('banner').textContent); }
+    if (list.length) { openMany(list, add); bad.push(...onShow); }
     stash();
     for (const p of left) {
-      const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(`${p.file} names none of these ships.`); continue; }
-      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(d.ship_error); continue; }
+      const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(() => t`${p.file} names none of these ships.`); continue; }
+      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(() => say(d.ship_error)); continue; }
       calm(); stash(); const me = active; wake(i); ship = p.raw; doc = d; ready(); setMode(); refresh(); stash(); wake(me); last = null; board();
     }
-    banner(bad.join(' '), !list.length && !plans.length);
-  } catch (err) { console.error(err); banner(`These files could not be read: ${err.message}`, true); }
+    banner(bad, !list.length && !plans.length);
+  } catch (err) { console.error(err); banner([() => t`These files could not be read: ${say(err.message)}`], true); }
 }
 const isPdf = raw => new TextDecoder('latin1').decode(raw.subarray(0, 24)).includes('%PDF-');
 async function take(file, kind) {
   if (!file) return;
-  if (file.size > 64e6) return banner(`${file.name} is ${num(file.size / 1e6)} MB. A bayplan is far smaller, so this is probably another file.`, true);
+  if (file.size > 64e6) return banner([() => t`${file.name} is ${num(file.size / 1e6)} MB. A bayplan is far smaller, so this is probably another file.`], true);
   try {
     const raw = new Uint8Array(await file.arrayBuffer()), json = /^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)));
     if (kind === 'compare') {
-      const r = core.compare(raw, edi); if (!r.ok) return banner(r.error, true);
-      diff = r; tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? '' : 'The two plans share no containers. Check that they belong to the same voyage.'); setMode(); drawPanel(); refresh();
+      const r = core.compare(raw, edi); if (!r.ok) return banner([() => say(r.error)], true);
+      diff = r; tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? [] : [() => t('The two plans share no containers. Check that they belong to the same voyage.')]); setMode(); drawPanel(); refresh();
     } else if (json) { const was = isSample; isSample = false; load({ ship: raw }); if (doc.ship_plan === '' || !$('banner').hidden && $('banner').className) isSample = was; drawHeader(); }
-    else if (kind === 'plan') { if (isPdf(raw)) load({ ship: raw }); else banner('A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.', true); }
+    else if (kind === 'plan') { if (isPdf(raw)) load({ ship: raw }); else banner([() => t('A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.')], true); }
     // The sample's ship must not be used to judge a real bayplan.
     else { const was = isSample; isSample = false; const before = edi; load(was ? { edi: raw, ship: new Uint8Array(0) } : { edi: raw }); if (edi === before) isSample = was; }
-  } catch (err) { console.error(err); banner(`${file.name} could not be read: ${err.message}`, true); }
+  } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 
 // ---- Light and dark ----
 function setTheme(on) {
-  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = on ? 'Dark mode' : 'Light mode'; renderer.light = on;
+  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = t(on ? 'Dark mode' : 'Light mode'); renderer.light = on;
   if (doc) { repaint(); drawPanel(); }
 }
 // Paints every ship again after a change of colours.
 function repaint() { stash(); const me = active; fleet.forEach((_, i) => { if (i !== me) { wake(i); setMode(); const m = marked, s = selected; marked = new Set(); selected = -1; const iso = isolate; isolate = false; refresh(); marked = m; selected = s; isolate = iso; } }); wake(me); setMode(); refresh(); }
 // A page opened from disk may have no storage; the choice then lasts until it is closed.
-const saved = () => { try { return localStorage.getItem('pistology-theme'); } catch { return null; } };
-$('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pistology-theme', light ? 'light' : 'dark'); } catch {} };
+const saved = what => { try { return localStorage.getItem('pistology-' + what); } catch { return null; } }, keep = (what, v) => { try { localStorage.setItem('pistology-' + what, v); } catch {} };
+$('theme').onclick = () => { setTheme(!light); keep('theme', light ? 'light' : 'dark'); };
+
+// ---- English and French ----
+// What the page itself says, kept in English to go back to.
+const fixed = [];
+{
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  while (walk.nextNode()) {
+    const e = walk.currentNode; if (e.id === 'lang') continue;
+    for (const a of ['aria-label', 'placeholder', 'data-drop']) if (e.hasAttribute(a)) { const text = e.getAttribute(a); fixed.push(() => e.setAttribute(a, t(text))); }
+    if (!e.children.length && Object.hasOwn(FR, e.textContent)) { const text = e.textContent; fixed.push(() => e.textContent = t(text)); }
+  }
+}
+function setLang(to) {
+  lang = to; document.documentElement.lang = to; for (const f of fixed) f();
+  $('lang').textContent = to === 'fr' ? 'English' : 'Français'; $('lang').lang = to === 'fr' ? 'en' : 'fr';
+  $('theme').textContent = t(light ? 'Dark mode' : 'Light mode'); $('play').textContent = t(harbour.playing ? 'Pause' : 'Sail');
+  if (!$('banner').hidden) banner(onShow, $('banner').className === 'bad');
+  if (doc) { repaint(); board(); }
+}
+$('lang').onclick = () => { setLang(lang === 'fr' ? 'en' : 'fr'); keep('lang', lang); };
 
 // ---- Input ----
 $('open').onclick = () => ask('any'); $('plan').onclick = () => ask('plan'); $('compare').onclick = () => ask('compare');
@@ -568,15 +591,15 @@ addEventListener('dragover', e => { e.preventDefault(); document.body.classList.
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); takeAll(e.dataTransfer.files, tab === 'ships' ? 'add' : 'any'); });
 $('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
-$('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; drawPanel(); } };
+$('tabs').onclick = e => { const to = e.target.dataset.tab; if (to) { tab = to; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
 $('agadir').onclick = () => showHarbour(!harbour.on);
 $('play').onclick = () => { if (!harbour.playing && ride && fleet.length > 1) look('port'); play(!harbour.playing); };
 $('when').oninput = () => { play(false); setTime(+$('when').value); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
-$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
-const tipText = u => `${u.known ? u.id || 'Number not given' : 'On board before ' + doc.port}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · no weight' : ''}${u.pod ? ' · ' + u.pod : ''}\nBay ${u.bay} row ${u.row} tier ${u.tier}`;
+$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else { const asked = $('q').value; banner([() => t`${asked} is not in this plan.`]); }; };
+const tipText = u => `${u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · ' + t('no weight') : ''}${u.pod ? ' · ' + u.pod : ''}\n${t`Bay ${u.bay} row ${u.row} tier ${u.tier}`}`;
 const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
 const pickAt = e => { const r = canvas.getBoundingClientRect(); return core.pick(camArray(), boxes, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
@@ -610,6 +633,7 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.delt
 canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
 function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(); t.hidden = i < 0; canvas.style.cursor = i < 0 ? '' : 'pointer'; if (i < 0) return; t.textContent = tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner('The graphics card dropped the 3D view. Reload the page to get it back.', true); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner([() => t('The graphics card dropped the 3D view. Reload the page to get it back.')], true); });
 
-try { core.start(); renderer = new Renderer(canvas); setTheme(saved() === 'light'); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }
+setLang(saved('lang') ?? (navigator.language.startsWith('fr') ? 'fr' : 'en'));
+try { core.start(); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }

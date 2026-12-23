@@ -21,7 +21,7 @@ button:disabled{opacity:.4;cursor:default}
 [aria-pressed=true],[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .main{background:var(--key);color:#171300;border-color:var(--key);font-weight:600}
 header{display:flex;gap:16px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
-#ship{flex:1}
+#ship{flex:1 1 220px}
 h1{font-size:21px;line-height:1.15;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #route{color:var(--soft);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #q{width:190px}
@@ -41,7 +41,9 @@ main{grid-row:3;display:grid;grid-template-columns:minmax(0,1fr) 390px;min-heigh
 #legend b{flex:1;font-weight:400;overflow:hidden;text-overflow:ellipsis}
 #legend small{color:var(--soft);font-size:13px}
 i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
-#tools{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;flex-wrap:wrap}
+#dock{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#dock *{pointer-events:auto}
+#dock #tools{display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
 .set{display:flex}
 .set button{border-radius:0;margin-left:-1px}
 .set button:first-child{border-radius:5px 0 0 5px;margin:0}
@@ -51,7 +53,7 @@ i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
 #berths button[aria-pressed=true]{background:var(--key);border-color:var(--key);color:#171300}
 #berths .vessel{border-color:var(--info);font-weight:600}
 #plots span{position:absolute;left:0;top:0;padding:1px 6px;border-radius:3px;font-size:12px;font-weight:600;background:var(--veil);pointer-events:none;width:max-content;max-width:88px;text-align:center;line-height:1.25}
-#sail{position:absolute;left:12px;bottom:56px;width:min(460px,calc(100% - 24px));display:flex;gap:10px;align-items:center;background:var(--veil);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+#sail{width:min(460px,100%);display:flex;gap:10px;align-items:center;background:var(--veil);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 #when{flex:1;padding:0;border:0;background:none;accent-color:var(--mark);min-height:30px}
 #speed{padding:0 6px}
 .ships{list-style:none}
@@ -126,9 +128,9 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 #voyage .stop[aria-pressed=true]{box-shadow:inset 0 3px var(--mark);background:var(--raise);color:var(--ink)}
 #voyage .shift{display:flex;flex-direction:column;justify-content:center;padding-right:4px}
 #voyage .shift button{min-height:24px;width:26px;padding:0;border:0;background:none;color:var(--soft)}
-.drop #stage::after{content:"Drop BAPLIE files or ship plans";position:absolute;inset:12px;border:2px dashed var(--mark);background:var(--veil);display:grid;place-items:center;font-size:24px;z-index:5}
+.drop #stage::after{content:attr(data-drop);position:absolute;inset:12px;border:2px dashed var(--mark);background:var(--veil);display:grid;place-items:center;font-size:24px;z-index:5}
 @media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) 330px}#figures div:nth-child(n+4){display:none}header{flex-wrap:wrap}}
-@media(max-width:800px){html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#sail{bottom:104px}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
+@media(max-width:800px){html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
 
 </style>
 </head>
@@ -142,11 +144,12 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
     <button id="compare">Compare</button>
     <button id="sample">Sample</button>
     <button id="theme">Light mode</button>
+    <button id="lang" lang="fr">Français</button>
   </nav>
 </header>
 <p id="banner" role="status" hidden></p>
 <main>
-  <section id="stage" aria-label="Ship in 3D">
+  <section id="stage" data-drop="Drop BAPLIE files or ship plans" aria-label="Ship in 3D">
     <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
     <div id="berths"></div>
     <div id="plots" aria-hidden="true"></div>
@@ -163,17 +166,19 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
       </select>
       <div id="legend"></div>
     </div>
-    <div id="tools">
-      <div class="set" role="group" aria-label="View">
-        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button><button data-view="yard" id="park">Yard</button>
+    <div id="dock">
+      <div id="sail" hidden>
+        <button id="play" class="main">Sail</button><input id="when" type="range" min="0" max="1" step="any" value="0" aria-label="Time"><output id="clock">0:00</output>
+        <select id="speed" aria-label="Speed"><option value="30">30×</option><option value="60" selected>60×</option><option value="180">180×</option></select>
       </div>
-      <button id="hull" aria-pressed="false">Solid hull</button>
-      <button id="slots" aria-pressed="false">Free slots</button>
-      <button id="agadir" aria-pressed="false">Agadir</button>
-    </div>
-    <div id="sail" hidden>
-      <button id="play" class="main">Sail</button><input id="when" type="range" min="0" max="1" step="any" value="0" aria-label="Time"><output id="clock">0:00</output>
-      <select id="speed" aria-label="Speed"><option value="30">30×</option><option value="60" selected>60×</option><option value="180">180×</option></select>
+      <div id="tools">
+        <div class="set" role="group" aria-label="View">
+          <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button><button data-view="yard" id="park">Yard</button>
+        </div>
+        <button id="hull" aria-pressed="false">Solid hull</button>
+        <button id="slots" aria-pressed="false">Free slots</button>
+        <button id="agadir" aria-pressed="false">Agadir</button>
+      </div>
     </div>
     <div id="tip" hidden></div>
   </section>
@@ -328,10 +333,114 @@ class Renderer {
   }
 }
 
+// The page's two languages. English is what the code and the Blood core say; French is looked up here.
+// `{}` stands for the values in the English, in order. The French names them {0}, {1}…, and
+// {0|navire|navires} takes the singular or the plural, which in French starts at two.
+let lang = 'en';
+const FR = {
+  // Header, view and tools
+  'Container or cell': 'N° ou cellule', 'Container number or cell': 'Numéro de conteneur ou cellule', 'Open plan': 'Ouvrir un plan', 'Import ship plan': 'Importer le navire', 'Compare': 'Comparer', 'Sample': 'Exemple', 'Light mode': 'Mode clair', 'Dark mode': 'Mode sombre',
+  'Ship in 3D': 'Navire en 3D', '3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details.': 'Navire en 3D. Glisser pour tourner, molette pour zoomer, Maj et glisser pour déplacer, cliquer sur un conteneur pour le détail.',
+  'Colour by': 'Couleur selon', 'Discharge port': 'Déchargement', 'Weight': 'Poids', 'Container type': 'Type de conteneur', 'Carrier': 'Armateur', 'Dangerous goods': 'Dangereux (IMDG)', 'Check result': 'Contrôles', 'Change since earlier plan': 'Plan précédent',
+  'View': 'Vue', '3D': '3D', 'Side': 'Côté', 'Top': 'Dessus', 'Bow': 'Proue', 'Port': 'Port', 'Yard': 'Parc', 'Solid hull': 'Coque pleine', 'Free slots': 'Cellules libres', 'Agadir': 'Agadir', 'Time': 'Heure', 'Speed': 'Vitesse', 'Sail': 'Naviguer', 'Pause': 'Pause',
+  'Checks': 'Contrôles', 'Bay plan': 'Baies', 'Weights': 'Poids', 'Changes': 'Écarts', 'Ships': 'Navires', 'Show or hide': 'Afficher ou masquer', 'Drop BAPLIE files or ship plans': 'Déposez des fichiers BAPLIE ou des plans de navire',
+  // Colour keys
+  'Dry': 'Dry', 'Reefer': 'Frigorifique', 'Open top': 'Open top', 'Flat rack': 'Flat rack', 'Tank': 'Citerne', 'Break-bulk': 'Conventionnel', 'Other': 'Autre', 'high cube': 'high cube', '{} ft': '{0} pieds',
+  'Not given': 'Non indiqué', '{} others': '{0} {0|autre|autres}', 'Under 5 t': 'Moins de 5 t', '5 to 10 t': 'De 5 à 10 t', '10 to 15 t': 'De 10 à 15 t', '15 to 20 t': 'De 15 à 20 t', '20 to 25 t': 'De 20 à 25 t', '25 t and over': '25 t et plus',
+  'Class {}': 'Classe {0}', 'Not dangerous': 'Non dangereux', 'Error': 'Erreur', 'Warning': 'Alerte', 'Note': 'Note', 'No finding': 'Rien à signaler', 'Loaded': 'Chargés', 'Shifted': 'Déplacés', 'Discharged': 'Déchargés', 'Unchanged': 'Inchangés', 'No earlier plan yet': 'Aucun plan', 'On board before': 'Déjà à bord',
+  // Names of the checks
+  'File cut short': 'Fichier tronqué', 'Partial bayplan': 'Plan partiel', 'Slot closed for cargo': 'Cellule fermée', 'More than one message': 'Plusieurs messages', 'Segment count differs': 'Nombre de segments différent', 'No stowage cell': 'Sans cellule', 'No container number': 'Sans numéro de conteneur', 'Container stowed twice': 'Conteneur placé deux fois',
+  'Two units in one cell': 'Deux unités dans une cellule', 'Wrong check digit': 'Chiffre de contrôle faux', 'Weight missing': 'Poids manquant', 'Discharge port missing': 'Port de déchargement manquant', 'Length does not match bay': 'Longueur et baie incompatibles',
+  'Nothing underneath': 'Rien en dessous', 'Supported at one end': 'Posé sur un seul bout', '20 ft on top of 40 ft': '20 pieds posé sur un 40 pieds', 'Stowed on an overheight unit': 'Posé sur une unité hors gabarit', 'Slot not on this ship': 'Cellule absente du navire',
+  'Slot does not take this size': 'Taille refusée par la cellule', 'Reefer without a plug': 'Frigorifique sans prise', 'Stack over its weight limit': 'Pile au-dessus de sa limite', 'Over 5 t heavier than the unit below': 'Plus lourd de 5 t que celui du dessous', 'Blocks an earlier port': 'Bloque un port précédent', 'Dangerous goods too close': 'Marchandises dangereuses trop proches',
+  'Report read in full': 'Rapport lu en entier', 'Report without totals': 'Rapport sans totaux', 'Report does not add up': 'Rapport incohérent', 'On board before this port': 'À bord avant ce port', 'Container numbers left out': 'Numéros absents', 'Empties worked out by weight': 'Vides déduits du poids', 'Stow on raised supports': 'Chargement surélevé', 'Above the stack outline': 'Au-dessus du contour des piles',
+  // The container picked
+  'Cell': 'Cellule', 'Type': 'Type', 'From': 'De', 'To': 'Vers', 'Load': 'Charge', 'Full': 'Plein', 'Empty': 'Vide', 'Onward': 'Destination finale', 'Set at': 'Réglé à', 'With': 'Avec', 'IMDG': 'IMDG', 'Over': 'Dépassement',
+  'height {} cm': 'hauteur {0} cm', 'left {} cm': 'gauche {0} cm', 'right {} cm': 'droite {0} cm', 'fore {} cm': 'avant {0} cm', 'aft {} cm': 'arrière {0} cm', 'Number not given': 'Numéro non indiqué', 'On board before {}': 'À bord avant {0}', 'Close': 'Fermer', 'no weight': 'poids absent', 'Bay {} row {} tier {}': 'Baie {0} rangée {1} niveau {2}',
+  // Checks
+  '{} error': '{0} {0|erreur|erreurs}', '{} errors': '{0} {0|erreur|erreurs}', '{} warning': '{0} {0|alerte|alertes}', '{} warnings': '{0} {0|alerte|alertes}', '{} note': '{0} {0|note|notes}', '{} notes': '{0} {0|note|notes}', 'No findings': 'Rien à signaler', 'Save CSV': 'Enregistrer en CSV',
+  'Checked against the slots drawn in the report, which gives no plugs or stack weights.': 'Contrôlé avec les cellules dessinées dans le rapport, qui ne donne ni les prises ni les limites des piles.', 'Checked against the ship plan.': 'Contrôlé avec le plan du navire.', 'Import a ship plan to also check slots, reefer plugs and stack weights.': 'Importez un plan du navire pour contrôler aussi les cellules, les prises frigorifiques et le poids des piles.',
+  'These are screening checks and do not replace the loading computer or the DG manifest.': 'Ces contrôles servent à repérer les anomalies. Ils ne remplacent ni le calculateur de chargement ni le manifeste des marchandises dangereuses.', 'The first 200 of {} are listed. Save the CSV for all.': 'Les 200 premiers sur {0} sont affichés. Le CSV les contient tous.',
+  'level': 'niveau', 'check': 'contrôle', 'finding': 'constat', 'containers': 'conteneurs', 'cells': 'cellules', 'checks': 'controles',
+  // Bay plan, weights and changes
+  'Bay {}': 'Baie {0}', 'Bay {} ({}) {}': 'Baie {0} ({1}) {2}', 'Isolate': 'Isoler', 'Bay ahead': 'Baie vers l’avant', 'Bay behind': 'Baie vers l’arrière', 'Fore': 'Avant', 'Aft': 'Arrière', 'Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.': 'Vue de l’arrière, bâbord à gauche. Les nombres sont des tonnes. Une croix marque un 40 pieds.', 'Cross-section of bay {}': 'Coupe de la baie {0}',
+  'Cargo is level': 'Cargaison équilibrée', 'Cargo is {} heavier to starboard': '{0} de plus à tribord', 'Cargo is {} heavier to port': '{0} de plus à bâbord', 'No weights known': 'Aucun poids connu',
+  'Port {}, starboard {}.': 'Bâbord {0}, tribord {1}.', 'Moment about the centre line {} tm to starboard.': 'Moment par rapport à l’axe : {0} tm sur tribord.', 'Moment about the centre line {} tm to port.': 'Moment par rapport à l’axe : {0} tm sur bâbord.', 'Cargo only: no ballast, fuel or lightship.': 'Cargaison seule, sans ballast, carburant ni navire lège.',
+  'The {} units on board before {} have no weight in the report and are left out.': '{0|L’unité déjà à bord|Les {0} unités déjà à bord} avant {1} {0|n’a pas de poids dans le rapport et n’est pas comptée|n’ont pas de poids dans le rapport et ne sont pas comptées}.', 'Tonnes by bay, bow first': 'Tonnes par baie, depuis la proue', 'On deck': 'En pontée', 'In the hold': 'En cale', 'Bay {}: deck {}, hold {}': 'Baie {0} : pontée {1}, cale {2}',
+  'Compare with an earlier plan': 'Comparer avec un plan précédent', 'Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.': 'Choisissez le plan du port précédent pour voir ce qui a été chargé, déchargé et déplacé. Les conteneurs sont rapprochés par leur numéro.', 'Choose the earlier plan': 'Choisir le plan précédent',
+  '{} loaded, {} discharged, {} shifted': '{0} {0|chargé|chargés}, {1} {1|déchargé|déchargés}, {2} {2|déplacé|déplacés}', '{} containers kept their cell.': '{0} {0|conteneur a gardé sa cellule|conteneurs ont gardé leur cellule}.', '{} without a number are left out.': '{0} sans numéro {0|n’est pas compté|ne sont pas comptés}.', 'The first 300 are listed.': 'Les 300 premiers sont affichés.', '{} to {}': '{0} vers {1}',
+  // Port
+  'Port of Agadir': 'Port d’Agadir', 'Draw the commercial port around the ship and see which berths can take it.': 'Dessine le port de commerce autour du navire et montre quels postes peuvent le recevoir.', 'Show the port': 'Afficher le port', 'Aground by {} now': 'Échoué de {0} en ce moment', '{} under the keel now': '{0} sous la quille en ce moment', 'Turn the ship': 'Tourner le navire',
+  '{}. Quay {} m, {} deep at chart datum. Ship {} long, {} wide.': '{0}. Quai de {1} m, profondeur {2} au zéro hydrographique. Navire long de {3}, large de {4}.', 'Tide': 'Marée', 'Draught': 'Tirant d’eau', 'A bayplan does not carry the draught. It starts as an estimate, so enter the real one.': 'Un plan de chargement ne donne pas le tirant d’eau. La valeur de départ est estimée : saisissez la vraie.', 'Berths': 'Postes à quai', '{} m long, {} deep': '{0} m de long, {1} de profondeur',
+  'Container yard': 'Parc à conteneurs', 'See the yard': 'Voir le parc', '{} rows': '{0} {0|rangée|rangées}', 'Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.': 'D’après un plan du parc de Marsa Maroc, qui n’a pas d’échelle : il est ajusté ici au terrain derrière le Quai Nord. Les conteneurs pleins sont gerbés sur trois niveaux au plus, les vides sur quatre. Les conteneurs du parc sont fictifs.',
+  'Ships that called in 2026': 'Navires venus en 2026', 'Ship': 'Navire', 'Calls': 'Escales', 'Length': 'Longueur', 'Beam': 'Largeur', 'This ship': 'Ce navire', 'this ship': 'ce navire', 'cruise ship': 'paquebot', 'container ship': 'porte-conteneurs', 'bulk carrier': 'vraquier', 'reefer': 'navire frigorifique', 'dry cargo': 'cargo sec',
+  'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.': 'Plus long que le plus long porte-conteneurs trouvé dans les escales de 2026. Consultez la capitainerie.', 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.': 'Le calcul garde 10 % du tirant d’eau sous la quille. En vive-eau, la marée va de 0,4 à 3,95 m, en morte-eau de 1,45 à 2,94 m.', 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.': 'Les navires gris sont MSC Olia, CMA CGM Dakhla et Pan Topaz, à l’échelle ; leur place est fictive.',
+  'Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©': 'La hauteur des bâtiments, les grues et les conteneurs à terre sont illustratifs. Ne pas utiliser pour la navigation. Contour ©', 'OpenStreetMap contributors': 'contributeurs OpenStreetMap', 'Berths, tides and calls:': 'Postes, marées et escales :',
+  // Ships
+  'Leaves': 'Part', 'Arrives': 'Arrive', 'Stays': 'Reste', 'Alongside, {}': 'À quai, {0}', 'Waiting outside': 'En attente au large', 'At sea': 'En mer', 'Leaving {}': 'Appareille, {0}', 'Sailing out': 'Sort du port', 'Waiting outside for {}': 'En attente au large, {0}', 'Sailing in for {}': 'Entre au port, {0}', 'Berthing, {}': 'Accoste, {0}',
+  'Add ships': 'Ajouter', 'Add two sample ships': 'Ajouter deux exemples', '1 ship': '1 navire', '{} ships': '{0} {0|navire|navires}', 'Show the port to see ships sail in and out.': 'Affichez le port pour voir les navires entrer et sortir.', '{} × {} m, draught {} m, {} units': '{0} × {1} m, tirant d’eau {2} m, {3} {3|unité|unités}', '{}: movement': '{0} : mouvement', '{}: berth': '{0} : poste à quai', 'Any berth': 'Tout poste', '{}: earlier': '{0} : plus tôt', '{}: later': '{0} : plus tard', 'Earlier': 'Plus tôt', 'Later': 'Plus tard', 'Remove {}': 'Retirer {0}', 'Remove': 'Retirer',
+  'Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.': 'Les navires passent dans cet ordre. Comme l’exige le règlement du port, un seul navire à la fois franchit la passe, et un seul accoste ou appareille. Le suivant est déjà en route au large. La marée reste fixe : réglez-la dans l’onglet Port. Les routes, les vitesses et les zones d’attente sont fictives.',
+  // Voyage and figures
+  'Unnamed vessel': 'Navire sans nom', 'Sample data': 'Données d’exemple', 'Voyage {}': 'Voyage {0}', 'Loading at {}': 'Chargement à {0}', 'Ship plan: {}': 'Plan du navire : {0}', 'Ship plan': 'Plan du navire', 'Slots from the report': 'Cellules tirées du rapport', 'Ship shape estimated from the cargo': 'Forme du navire estimée d’après la cargaison',
+  'units': 'unités', 'TEU of {}': 'EVP sur {0}', 'TEU': 'EVP', 'tonnes known': 'tonnes connues', 'tonnes': 'tonnes', 'live reefers': 'frigos branchés', 'dangerous': 'dangereux', 'Call earlier': 'Escale plus tôt', 'Call later': 'Escale plus tard', '{}: call earlier': '{0} : escale plus tôt', '{}: call later': '{0} : escale plus tard', 'Departure': 'Départ', 'As planned': 'Comme prévu', 'After {}': 'Après {0}', '{} off': '{0} {0|déchargé|déchargés}',
+  // Messages while opening files
+  'Only {} ships fit, so {} was left out.': '{0} navires au plus : {1} n’a pas été ajouté.', '{} came twice, so the later plan is used.': '{0} : reçu deux fois, le dernier plan est utilisé.', 'The ship plan is for {}, the bayplan for {}. Check that they are the same ship.': 'Le plan du navire est celui de {0}, le plan de chargement celui de {1}. Vérifiez qu’il s’agit du même navire.', 'This file ends early, so units may be missing.': 'Ce fichier est tronqué : des unités peuvent manquer.',
+  '{} is too big to be a bayplan.': '{0} est trop gros pour un plan de chargement.', '{} is not a ship plan.': '{0} n’est pas un plan de navire.', '{} names none of these ships.': '{0} ne correspond à aucun de ces navires.', 'These files could not be read: {}': 'Ces fichiers n’ont pas pu être lus : {0}', '{} is {} MB. A bayplan is far smaller, so this is probably another file.': '{0} fait {1} Mo. Un plan de chargement est bien plus petit : c’est sans doute un autre fichier.',
+  'The two plans share no containers. Check that they belong to the same voyage.': 'Les deux plans n’ont aucun conteneur en commun. Vérifiez qu’ils sont du même voyage.', 'A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.': 'Un plan de navire est un fichier JSON Open Vessel Definition ou un rapport de chargement MACS3 en PDF. Ce fichier n’est ni l’un ni l’autre.', '{} could not be read: {}': '{0} n’a pas pu être lu : {1}', '{} is not in this plan.': '{0} n’est pas dans ce plan.', 'The graphics card dropped the 3D view. Reload the page to get it back.': 'La carte graphique a perdu la vue 3D. Rechargez la page pour la retrouver.',
+};
+// What the Blood core says. Its values may be sentences of their own, so they are looked up in turn.
+const FR_CORE = {
+  'MACS3 load report': 'Rapport de chargement MACS3', '{} to {} °C': '{0} à {1} °C', '{} to {} °F': '{0} à {1} °F', 'The unit in {}': 'L’unité en {0}',
+  'Out of memory.': 'Mémoire insuffisante.', 'This browser has no WebGL 2, which the 3D view needs.': 'Ce navigateur n’a pas WebGL 2, nécessaire à la vue 3D.',
+  // Reading a BAPLIE
+  'This is a {} message, not BAPLIE.': 'Ce message est un {0}, pas un BAPLIE.', 'No BAPLIE message header (UNH) in this file.': 'Ce fichier n’a pas d’en-tête de message BAPLIE (UNH).', 'This BAPLIE holds no stowed units.': 'Ce BAPLIE ne contient aucune unité placée.', 'This is a partial bayplan. Other units are on board': 'Ce plan est partiel. D’autres unités sont à bord',
+  '{}: no stowage cell, not drawn': '{0} : sans cellule, non dessiné', '{}: unreadable stowage cell {}, not drawn': '{0} : cellule {1} illisible, non dessiné', 'Trailer says {} segments, the message has {}': 'La fin du message annonce {0} segments, il en contient {1}', 'The message has no trailer (UNT): the file was cut short, and units may be missing': 'Le message n’a pas de fin (UNT) : le fichier est tronqué et des unités peuvent manquer', 'The file holds more than one message. Only the first is shown': 'Le fichier contient plusieurs messages. Seul le premier est affiché',
+  'Slot {} is {}': 'Cellule {0} : {1}', 'taken by cargo in {}': 'occupée par la cargaison en {0}', 'lost to oversize cargo beside it': 'perdue à cause d’une charge hors gabarit voisine', 'reserved for a later port': 'réservée pour un port suivant', 'contaminated': 'contaminée', 'damaged': 'endommagée', 'kept clear for access': 'laissée libre pour l’accès', 'closed for cargo': 'fermée à la cargaison',
+  // Stow checks
+  'Cell {} has a unit without a number': 'La cellule {0} contient une unité sans numéro', '{} is stowed twice: {} and {}': '{0} est placé deux fois : {1} et {2}', '{} and {} share cell {}': '{0} et {1} occupent la même cellule {2}', '{} is {} ft but sits in 20 ft bay {}': '{0} mesure {1} pieds mais se trouve dans la baie de 20 pieds {2}', '{} is {} ft but sits in 40 ft bay {}': '{0} mesure {1} pieds mais se trouve dans la baie de 40 pieds {2}', '{} has no port of discharge': '{0} n’a pas de port de déchargement',
+  '{} fails the ISO 6346 check digit': '{0} : le chiffre de contrôle ISO 6346 est faux', '{} units have no gross weight': '{0} {0|unité n’a|unités n’ont} pas de poids brut', '{} is stowed on {}, which is {} cm over height': '{0} est posé sur {1}, qui dépasse de {2} cm en hauteur', '{} has nothing under it at {}': '{0} n’a rien en dessous en {1}', '{} rests on one end only at {}': '{0} ne repose que sur un bout en {1}', '{} (20 ft) is stowed on a 40 ft unit at {}': '{0} (20 pieds) est posé sur un 40 pieds en {1}',
+  '{} is at {}, which the ship does not have': '{0} est en {1}, une cellule que le navire n’a pas', '{} is {} ft, a size {} does not take': '{0} mesure {1} pieds, une taille que {2} n’accepte pas', '{} is a running reefer but {} has no reefer plug': '{0} est un frigorifique branché mais {1} n’a pas de prise', '{} ({}) stands on {} ({})': '{0} ({1}) est posé sur {2} ({3})',
+  'on deck': 'en pontée', 'in the hold': 'en cale', 'Bay {} row {} {}: 20 ft stack of {}, limit {}': 'Baie {0} rangée {1} {2} : pile de 20 pieds de {3}, limite {4}', 'Bay {} row {} {}: 40 ft stack of {}, limit {}': 'Baie {0} rangée {1} {2} : pile de 40 pieds de {3}, limite {4}', '{} for {} is on top of {} for {}': '{0} pour {1} est au-dessus de {2} pour {3}',
+  '{} and {}: classes {} must be {} each other': (a, b, pair, rule) => `${a} et ${b} : les classes ${pair.replace(' and ', ' et ')} doivent être ${rule}`, 'separated from': 'séparées l’une de l’autre', 'separated by a complete compartment from': 'séparées par un compartiment complet', 'separated longitudinally by a compartment from': 'séparées longitudinalement par un compartiment complet',
+  // Load reports
+  'A load report gives few container numbers, so it cannot be compared. Use two BAPLIE files.': 'Un rapport de chargement donne peu de numéros de conteneurs et ne peut pas être comparé. Utilisez deux fichiers BAPLIE.', 'This PDF has no bay plan the viewer can read. It reads the load report of the MACS3 loading computer, saved as a PDF and not scanned.': 'Ce PDF ne contient pas de plan de baies lisible ici. Il faut le rapport du calculateur de chargement MACS3, enregistré en PDF et non numérisé.', 'The bay plan in this report has no containers.': 'Le plan de baies de ce rapport ne contient aucun conteneur.',
+  'The report does not add up: {}': 'Le rapport est incohérent : {0}', '{} is coloured for {} and marked {}': '{0} a la couleur de {1} mais porte {2}', 'bay {} says {}, read {}/{}': 'la baie {0} annonce {1}, lu {2}/{3}', 'the summary has {} units of 20 ft and {} of 40 ft, read {} and {}': 'le résumé compte {0} unités de 20 pieds et {1} de 40 pieds, lu {2} et {3}', 'the summary has {} reefers, read {}': 'le résumé compte {0} frigorifiques, lu {1}', 'the summary has {}, the boxes add up to {}': 'le résumé donne {0}, la somme des conteneurs fait {1}', 'the lists name cell {}, which is empty in the drawing': 'les listes citent la cellule {0}, vide sur le dessin',
+  'The report\'s summary page is missing, so what was read from the drawing could not be checked against its totals': 'La page de résumé du rapport manque : ce qui a été lu sur le dessin n’a pas pu être comparé à ses totaux', 'Read {} units loaded at {} from the drawing. The report\'s own counts of sizes and reefers and its total weight agree': '{0} {0|unité chargée|unités chargées} à {1} {0|lue|lues} sur le dessin. Le nombre par taille, le nombre de frigorifiques et le poids total du rapport concordent',
+  '{} units were on board before {}. The report draws them without weight, port or number, so no weight or restow check covers them': '{0} {0|unité était|unités étaient} à bord avant {1}. Le rapport n’en donne ni le poids, ni le port, ni le numéro : les contrôles de poids et de blocage ne les couvrent pas', 'The report gives no container number for {} of the {} units loaded at {}': 'Le rapport ne donne pas le numéro de {0} des {1} unités chargées à {2}', 'The {} lightest units are taken to be the empties: the report counts them but does not mark them': 'Les {0} unités les plus légères sont prises pour les vides : le rapport les compte sans les marquer',
+  '{} units stand above the stack outline the report draws, the first at {}. Check the stack height and the view from the bridge': '{0} {0|unité dépasse|unités dépassent} le contour des piles dessiné dans le rapport, la première en {1}. Vérifiez la hauteur des piles et la visibilité depuis la passerelle', 'The deck stow of bays {} starts one tier up, with every slot under it empty. It is taken to stand on raised supports': 'En pontée, les baies {0} commencent un niveau plus haut, sans rien en dessous. Le chargement est supposé reposer sur des supports surélevés',
+  'This PDF is packed in a way the viewer does not read.': 'La compression de ce PDF n’est pas prise en charge.', 'This PDF is damaged: a page is cut short.': 'Ce PDF est endommagé : une page est tronquée.', 'This PDF is damaged: a page cannot be unpacked.': 'Ce PDF est endommagé : une page ne peut pas être décompressée.', 'This PDF is locked. Save it again without protection.': 'Ce PDF est verrouillé. Enregistrez-le à nouveau sans protection.', 'No pages could be read in this PDF. It is cut short, or packed in a newer way: try printing it to PDF again.': 'Aucune page n’a pu être lue dans ce PDF. Il est tronqué ou compressé autrement : essayez de le réimprimer en PDF.',
+  // Ship plans
+  'This is not an Open Vessel Definition file: baysData is missing or the JSON is broken.': 'Ce n’est pas un fichier Open Vessel Definition : baysData manque ou le JSON est invalide.', 'The ship plan has no container slots (perSlotInfo).': 'Le plan du navire n’a aucune cellule de conteneur (perSlotInfo).',
+  // Berths and tides
+  'Quai Nord': 'Quai Nord', 'Berths 12 to 14': 'Postes 12 à 14', 'Ro-Ro berth': 'Poste Ro-Ro', 'Berths 17 and 18': 'Postes 17 et 18', 'West terminal': 'Terminal ouest', 'Containers, citrus, cruise ships': 'Conteneurs, agrumes, croisière', 'Coal, citrus, general cargo, cruise ships': 'Charbon, agrumes, marchandises diverses, croisière', 'Ro-Ro, citrus, general cargo, cruise ships': 'Ro-Ro, agrumes, marchandises diverses, croisière', 'Cereals, ores, liquid food bulk, cruise ships': 'Céréales, minerais, vrac liquide alimentaire, croisière', 'New multipurpose quay': 'Nouveau quai polyvalent',
+  'Fits at any tide': 'Accepté à toute marée', 'Too long by {}': 'Trop long de {0}', 'Too deep: wants {} of tide': 'Trop profond : il faut {0} de marée', 'Spring tides only: needs {}': 'En vive-eau seulement : il faut {0}', 'Needs {} of tide': 'Il faut {0} de marée', 'Only {} to spare for lines': 'Seulement {0} de reste pour les amarres',
+  'No free berth': 'Aucun poste libre', 'No room at the berth': 'Pas de place au poste', 'Too long for every berth': 'Trop long pour tous les postes', 'Too long for the berth': 'Trop long pour le poste', 'No berth': 'Aucun poste', 'No room to swing in the basin': 'Pas la place d’éviter dans le bassin',
+  // Yard
+  '40 ft reefers': 'TC frigorifiques 40 pieds', '20 ft reefers': 'TC frigorifiques 20 pieds', '40 ft dry': 'TC 40 pieds dry', '20 ft dry': 'TC 20 pieds dry', 'Stuffing and stripping': 'Empotage et dépotage', 'Truck interchange': 'Interchange des camions', 'Customs inspection': 'Visite douanière', 'Empties depot': 'Dépôt des TC vides', 'Empties repair': 'Réparation des TC vides', 'Cold store': 'Stockage sous froid', 'Carton store': 'Magasin des cartons', 'Maintenance workshop': 'Atelier de maintenance', 'Operations office': 'Bureau d’exploitation',
+};
+const fill = (text, args) => { let i = 0; return text.replaceAll('{}', () => args[i++]); };
+const french = (to, args) => {
+  if (typeof to === 'function') to = to(...args);
+  const many = v => Math.abs(parseFloat(String(v).replace(/[\s\u202f\u00a0]/g, '').replace(',', '.'))) >= 2;
+  // A choice may hold a value of its own, so values go in last.
+  return to.replace(/\{(\d)\|((?:[^|{}]|\{\d\})*)\|((?:[^|{}]|\{\d\})*)\}/g, (_, i, one, more) => many(args[i]) ? more : one).replace(/ (?=[:;?!%»])/g, '\u00a0').replace(/\{(\d)\}/g, (_, i) => args[i]);
+};
+// The page's own text: t('Close'), t('Bay {}', 12) or t`Bay ${12}`.
+function t(text, ...args) { const key = typeof text === 'string' ? text : text.join('{}'); return lang === 'fr' && Object.hasOwn(FR, key) ? french(FR[key], args) : fill(key, args); }
+const patterns = Object.keys(FR_CORE).filter(k => k.includes('{}')).map(k => [new RegExp('^' + k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replaceAll('{}', '(.+?)') + '$'), FR_CORE[k]]);
+// Text from the core, already filled in.
+function say(text) {
+  if (lang !== 'fr' || !text) return text;
+  if (Object.hasOwn(FR_CORE, text)) return french(FR_CORE[text], []);
+  if (/^\d+(\.\d+)? [mt]$/.test(text)) return text.replace('.', ',');
+  for (const [from, to] of patterns) { const m = from.exec(text); if (m) return french(to, m.slice(1).map(say)); }
+  return text;
+}
+
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 const svg = (tag, at, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
-const num = (v, d = 0) => v.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+const num = (v, d = 0) => v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
 const tonnes = kg => num(kg / 1000, 1) + ' t';
 
 // ---- The Blood core ----
@@ -403,7 +512,7 @@ const MAX_SHIPS = 12, OWN = {
 const stash = () => { if (fleet[active]) for (const k in OWN) fleet[active][k] = OWN[k][0](); };
 const wake = i => { active = i; for (const k in OWN) OWN[k][1](fleet[i][k]); renderer.ship = fleet[i].gpu; };
 const here = () => fleet[active], sailing = () => harbour.plan?.ships[active];
-const shipName = f => f.doc.vessel || 'Unnamed vessel';
+const shipName = f => f.doc.vessel || t('Unnamed vessel');
 // Ships in the port authority's list of authorised movements at Agadir, 14 February to 23 December 2026.
 const CALLED = [['Costa Fortuna', 'cruise ship', 1, 272, 36], ['MSC Alabama III', 'container ship', 1, 243, 32], ['MSC Nederland III', 'container ship', 1, 237, 32], ['MSC Olia', 'container ship', 1, 231, 32], ['Pan Topaz', 'bulk carrier', 1, 230, 32], ['MSC Cordelia III', 'container ship', 2, 222, 30], ['Songa Panther', 'container ship', 4, 172, 29], ['Ghana Express', 'reefer', 4, 158, 25], ['CMA CGM Dakhla', 'container ship', 6, 152, 24], ['Rix Onyx', 'dry cargo', 15, 90, 15]];
 
@@ -414,17 +523,17 @@ const top8 = f => { const n = new Map(); for (const u of doc.units) if (u.known)
 function setMode() {
   const mode = $('mode').value, given = doc.units.filter(u => u.known), set = (f, keys) => { keyOf = f; legend = keys; };
   // Colour follows the name, so a new rotation does not repaint the ports.
-  const named = (f, names, label = x => x || 'Not given') => { const m = new Map(names.map((k, i) => [k, i < 8 ? k : '\0'])); const rows = names.slice(0, 8).map((k, i) => ({ k, label: label(k), c: SERIES[i] })); if (names.length > 8) rows.push({ k: '\0', label: `${names.length - 8} others`, c: REST }); set(u => m.get(f(u)), rows); };
+  const named = (f, names, label = x => x || t('Not given')) => { const m = new Map(names.map((k, i) => [k, i < 8 ? k : '\0'])); const rows = names.slice(0, 8).map((k, i) => ({ k, label: label(k), c: SERIES[i] })); if (names.length > 8) rows.push({ k: '\0', label: t`${names.length - 8} others`, c: REST }); set(u => m.get(f(u)), rows); };
   if (mode === 'pod') { named(u => u.pod, [...new Set(given.map(u => u.pod))].sort()); const at = l => l.k === '\0' ? 1e9 : order.indexOf(l.k); legend.sort((a, b) => at(a) - at(b)); }
   if (mode === 'carrier') named(u => u.carrier, top8(u => u.carrier));
-  if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => given.some(u => u.kind === k)), k => KIND[k]);
-  if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label, c: BLUES[i] })), { k: 'x', label: 'Not given', c: REST }]);
-  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
-  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: QUIET[light ? 1 : 0] }]);
-  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: QUIET[light ? 1 : 0] }]); }
+  if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => given.some(u => u.kind === k)), k => t(KIND[k]));
+  if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label: t(label), c: BLUES[i] })), { k: 'x', label: t('Not given'), c: REST }]);
+  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => t`Class ${k}`); legend.push({ k: '-', label: t('Not dangerous'), c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
+  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: t('Error'), c: '#dc3c3d' }, { k: 'warn', label: t('Warning'), c: '#fbb315' }, { k: 'info', label: t('Note'), c: '#84b9f3' }, { k: 'ok', label: t('No finding'), c: QUIET[light ? 1 : 0] }]);
+  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: t('Loaded'), c: SERIES[2] }, { k: 'moved', label: t('Shifted'), c: SERIES[1] }, { k: 'same', label: t(diff ? 'Unchanged' : 'No earlier plan yet'), c: QUIET[light ? 1 : 0] }]); }
   // A load report shows where the earlier cargo stands and nothing else about it.
   const blank = given.length < doc.units.length && mode !== 'check';
-  if (blank) legend.push({ k: '\1', label: 'On board before', c: QUIET[light ? 1 : 0] });
+  if (blank) legend.push({ k: '\1', label: t('On board before'), c: QUIET[light ? 1 : 0] });
   const tone = new Map(legend.map(l => [l.k, l]));
   for (const l of legend) l.n = 0;
   doc.units.forEach((u, i) => { u.i = i; u.key = mode === 'check' ? status[i] || 'ok' : blank && !u.known ? '\1' : keyOf(u); const l = tone.get(u.key); u.hex = l.c; u.c = rgb(l.c); l.n++; });
@@ -433,7 +542,7 @@ function setMode() {
 }
 function drawLegend() {
   $('legend').replaceChildren(...legend.map(l => {
-    const b = el('button', { title: 'Show or hide', onclick: () => { hidden.has(l.k) ? hidden.delete(l.k) : hidden.add(l.k); drawLegend(); refresh(); } }, el('i', { className: 'sw' }), el('b', {}, l.label), el('small', {}, num(l.n)));
+    const b = el('button', { title: t('Show or hide'), onclick: () => { hidden.has(l.k) ? hidden.delete(l.k) : hidden.add(l.k); drawLegend(); refresh(); } }, el('i', { className: 'sw' }), el('b', {}, l.label), el('small', {}, num(l.n)));
     b.firstChild.style.background = l.c; b.setAttribute('aria-pressed', !hidden.has(l.k)); return b;
   }));
 }
@@ -496,7 +605,7 @@ function keepInView(at, me, t) {
   const P = harbour.plan.ships, all = fleet.map((_, i) => i), busy = all.filter(i => t >= P[i].start && t <= P[i].end && P[i].end > P[i].start || moored(P[i], t)), pts = [];
   for (const i of busy.length ? busy : all) { const [x, z, q] = at[i], half = fleet[i].doc.layout.loa / 2; for (const d of [-half, half]) for (const y of [0, 75]) pts.push([x + Math.cos(q) * d, y, z + Math.sin(q) * d]); }
   // The free part of the picture: beside or under the colour key, over the time bar, with room for a name tag.
-  const key = $('colours'), band = key.offsetWidth > w * .7, l = band ? 0 : key.offsetWidth + 12, top = band ? key.offsetHeight : 0, low = Math.max(top + 80, $('sail').offsetTop), cx = l / w, cy = 1 - (top + low) / h, rx = (w - l) / w * .8, ry = (low - top) / h * .8;
+  const key = $('colours'), band = key.offsetWidth > w * .7, l = band ? 0 : key.offsetWidth + 12, top = band ? key.offsetHeight : 0, low = Math.max(top + 80, $('dock').offsetTop), cx = l / w, cy = 1 - (top + low) / h, rx = (w - l) / w * .8, ry = (low - top) / h * .8;
   let x = pts[0][0], z = pts[0][2], dist = 3000;
   for (let n = 0; n < 14; n++) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -519,7 +628,7 @@ function setHarbour() {
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
   if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map(p => el('span', {}, p.code))); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
-  $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, l.name), i === sailing().berth)),
+  $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
   setTime(Math.min(harbour.time, harbour.plan.length));
 }
@@ -532,7 +641,7 @@ function setTime(t) {
 }
 let clock = 0;
 function play(on) {
-  harbour.playing = on; $('play').textContent = on ? 'Pause' : 'Sail'; if (!on) return;
+  harbour.playing = on; $('play').textContent = t(on ? 'Pause' : 'Sail'); if (!on) return;
   if (harbour.time >= harbour.plan.length) harbour.time = 0;
   clock = performance.now();
   const step = now => {
@@ -602,18 +711,18 @@ function select(i, mark = []) {
   drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
 const bayIndex = u => { const b = doc.layout.bays; let i = b.findIndex(x => x.bay === unitBays(u)[0]); if (i > 0 && b[i - 1].joined) i--; return Math.max(0, i); };
-const typeText = u => u.kind === 'bulk' ? 'Break-bulk' : [u.iso, `${u.feet} ft`, !u.iso && u.h > 2.8 && 'high cube', !u.iso && u.kind !== 'dry' && KIND[u.kind].toLowerCase()].filter(Boolean).join(', ');
+const typeText = u => u.kind === 'bulk' ? t('Break-bulk') : [u.iso, t`${u.feet} ft`, !u.iso && u.h > 2.8 && t('high cube'), !u.iso && u.kind !== 'dry' && t(KIND[u.kind]).toLowerCase()].filter(Boolean).join(', ');
 function drawUnit() {
   const box = $('unit'), u = doc.units[selected]; box.hidden = !u; if (!u) return;
   const cell = [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ');
-  const rows = [['Cell', cell], ['Type', typeText(u)], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : 'Not given'], ['Carrier', u.carrier], ['Load', !u.known ? '' : u.full ? 'Full' : 'Empty'], ['Onward', u.dest !== u.pod ? u.dest : '']];
-  if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : u.range || 'Not given']);
+  const rows = [['Cell', cell], ['Type', typeText(u)], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : t('Not given')], ['Carrier', u.carrier], ['Load', !u.known ? '' : t(u.full ? 'Full' : 'Empty')], ['Onward', u.dest !== u.pod ? u.dest : '']];
+  if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : say(u.range) || t('Not given')]);
   if (u.attached.length) rows.push(['With', u.attached.join(', ')]);
   if (u.dg.length) rows.push(['IMDG', u.dg.map(d => `${d.class} UN${d.un}`).join(', ')]);
   const o = u.oog, over = [['height', o.height], ['left', o.left], ['right', o.right], ['fore', o.fore], ['aft', o.aft]].filter(x => x[1] > 0);
-  if (over.length) rows.push(['Over', over.map(x => `${x[0]} ${num(x[1])} cm`).join(', ')]);
-  box.replaceChildren(el('h2', {}, u.known ? u.id || 'Number not given' : `On board before ${doc.port}`, el('button', { onclick: () => select(-1) }, 'Close')), el('dl', {}, ...rows.filter(r => r[1]).flatMap(r => [el('dt', {}, r[0]), el('dd', {}, r[1])])),
-    ...doc.findings.filter(f => f.units.includes(selected)).slice(0, 5).map(f => el('p', { className: f.level }, `${LEVEL[f.level]}: ${CHECKS[f.code] || f.code}`)));
+  if (over.length) rows.push(['Over', over.map(x => t(x[0] + ' {} cm', num(x[1]))).join(', ')]);
+  box.replaceChildren(el('h2', {}, u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`, el('button', { onclick: () => select(-1) }, t('Close'))), el('dl', {}, ...rows.filter(r => r[1]).flatMap(r => [el('dt', {}, t(r[0])), el('dd', {}, r[1])])),
+    ...doc.findings.filter(f => f.units.includes(selected)).slice(0, 5).map(f => el('p', { className: f.level }, `${t(LEVEL[f.level])}${lang === 'fr' ? '\u00a0' : ''}: ${t(CHECKS[f.code] || f.code)}`)));
 }
 
 // ---- Panels ----
@@ -624,20 +733,21 @@ function drawPanel() {
 const openGroups = new Set();
 function checksPanel() {
   const n = l => doc.findings.filter(f => f.level === l).length, groups = Map.groupBy ? Map.groupBy(doc.findings, f => f.code) : doc.findings.reduce((m, f) => m.set(f.code, [...(m.get(f.code) || []), f]), new Map());
-  const head = el('div', { className: 'bar' }, el('h2', {}, doc.findings.length ? [['error', 'error'], ['warn', 'warning'], ['info', 'note']].map(([l, t]) => `${n(l)} ${t}${n(l) === 1 ? '' : 's'}`).join(', ') : 'No findings'), el('button', { onclick: saveChecks, disabled: !doc.findings.length }, 'Save CSV'));
-  const about = el('p', { className: 'note' }, doc.report ? 'Checked against the slots drawn in the report, which gives no plugs or stack weights. These are screening checks and do not replace the loading computer or the DG manifest.' : doc.ship_plan ? 'Checked against the ship plan. These are screening checks and do not replace the loading computer or the DG manifest.' : 'Import a ship plan to also check slots, reefer plugs and stack weights. These are screening checks and do not replace the loading computer or the DG manifest.');
+  const head = el('div', { className: 'bar' }, el('h2', {}, doc.findings.length ? [['error', 'error'], ['warn', 'warning'], ['info', 'note']].map(([l, word]) => t(`{} ${word}${n(l) === 1 ? '' : 's'}`, n(l))).join(', ') : t('No findings')), el('button', { onclick: saveChecks, disabled: !doc.findings.length }, t('Save CSV')));
+  const about = el('p', { className: 'note' }, t(doc.report ? 'Checked against the slots drawn in the report, which gives no plugs or stack weights.' : doc.ship_plan ? 'Checked against the ship plan.' : 'Import a ship plan to also check slots, reefer plugs and stack weights.') + ' ' + t('These are screening checks and do not replace the loading computer or the DG manifest.'));
   return [head, about, ...[...groups].map(([code, list]) => {
-    const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, CHECKS[code] || code), el('span', { className: 'tag ' + list[0].level }, `${LEVEL[list[0].level]} ${list.length}`)),
-      ...list.slice(0, 200).map(f => el('button', { className: 'row' + (f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)) ? ' on' : ''), disabled: !f.units.length, onclick: () => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); } }, f.text)));
-    if (list.length > 200) d.append(el('p', { className: 'note' }, `The first 200 of ${num(list.length)} are listed. Save the CSV for all.`));
+    const d = el('details', { open: openGroups.has(code), ontoggle: () => d.open ? openGroups.add(code) : openGroups.delete(code) }, el('summary', {}, el('b', {}, t(CHECKS[code] || code)), el('span', { className: 'tag ' + list[0].level }, `${t(LEVEL[list[0].level])} ${list.length}`)),
+      ...list.slice(0, 200).map(f => el('button', { className: 'row' + (f.units[0] === selected && f.units.every(i => i === selected || marked.has(i)) ? ' on' : ''), disabled: !f.units.length, onclick: () => { hidden.clear(); drawLegend(); isolate = false; flyTo(f.units); select(f.units[0], f.units); } }, say(f.text))));
+    if (list.length > 200) d.append(el('p', { className: 'note' }, t`The first 200 of ${num(list.length)} are listed. Save the CSV for all.`));
     return d;
   })];
 }
 function saveChecks() {
   // A leading =, +, - or @ would run as a formula in a spreadsheet.
   const q = s => `"${String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const rows = [['level', 'check', 'finding', 'containers', 'cells'], ...doc.findings.map(f => [f.level, f.code, f.text, f.units.map(i => doc.units[i].id).filter(Boolean).join(' '), f.units.map(i => { const u = doc.units[i]; return String(u.bay).padStart(3, '0') + String(u.row).padStart(2, '0') + String(u.tier).padStart(2, '0'); }).join(' ')])];
-  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' })), download: `checks-${doc.voyage || 'plan'}.csv`.replace(/[^\w.-]/g, '_') });
+  const rows = [['level', 'check', 'finding', 'containers', 'cells'].map(h => t(h)), ...doc.findings.map(f => [lang === 'fr' ? t(LEVEL[f.level]).toLowerCase() : f.level, f.code, say(f.text), f.units.map(i => doc.units[i].id).filter(Boolean).join(' '), f.units.map(i => { const u = doc.units[i]; return String(u.bay).padStart(3, '0') + String(u.row).padStart(2, '0') + String(u.tier).padStart(2, '0'); }).join(' ')])];
+  // A French spreadsheet splits columns at semicolons.
+  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(lang === 'fr' ? ';' : ',')).join('\r\n')], { type: 'text/csv' })), download: `${t('checks')}-${doc.voyage || 'plan'}.csv`.replace(/[^\w.-]/g, '_') });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function bayPanel() {
@@ -645,20 +755,20 @@ function bayPanel() {
   if (bay < 0) bay = starts[Math.floor(starts.length / 2)];
   const at = Math.max(0, starts.indexOf(bay)), go = d => { bay = starts[at + d]; if (isolate) flyBay(); drawPanel(); refresh(); };
   const pair = bayPair(), names = pair.map(b => String(b.bay).padStart(2, '0'));
-  const title = pair.length > 1 ? `Bay ${names[0]} (${String(pair[0].bay + 1).padStart(2, '0')}) ${names[1]}` : `Bay ${names[0]}`;
+  const title = pair.length > 1 ? t`Bay ${names[0]} (${String(pair[0].bay + 1).padStart(2, '0')}) ${names[1]}` : t`Bay ${names[0]}`;
   const flyBay = () => { follow = null; ride = true; const p = bayPair(); Object.assign(cam, { yaw: 2.6, pitch: .25, dist: 88, x: (p[0].x + p.at(-1).x) / 2, y: 20, z: 0 }); };
-  const iso = el('button', { onclick: () => { isolate = !isolate; isolate ? flyBay() : look('iso'); drawPanel(); refresh(); } }, 'Isolate'); iso.setAttribute('aria-pressed', isolate);
-  return [el('div', { className: 'bar' }, el('h2', {}, title), el('button', { ariaLabel: 'Bay ahead', disabled: at === 0, onclick: () => go(-1) }, 'Fore'), el('button', { ariaLabel: 'Bay behind', disabled: at === starts.length - 1, onclick: () => go(1) }, 'Aft'), iso), ...pair.map(b => bayDrawing(b.bay)), el('p', { className: 'note' }, 'Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.')];
+  const iso = el('button', { onclick: () => { isolate = !isolate; isolate ? flyBay() : look('iso'); drawPanel(); refresh(); } }, t('Isolate')); iso.setAttribute('aria-pressed', isolate);
+  return [el('div', { className: 'bar' }, el('h2', {}, title), el('button', { ariaLabel: t('Bay ahead'), disabled: at === 0, onclick: () => go(-1) }, t('Fore')), el('button', { ariaLabel: t('Bay behind'), disabled: at === starts.length - 1, onclick: () => go(1) }, t('Aft')), iso), ...pair.map(b => bayDrawing(b.bay)), el('p', { className: 'note' }, t('Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.'))];
 }
 function bayDrawing(b) {
   const cells = new Map(), key = (r, t) => r * 100 + t;
   const E = doc.layout.empty; for (let i = 0; i < E.length; i += 7) if (E[i] === b) cells.set(key(E[i + 1], E[i + 2]), { r: E[i + 1], t: E[i + 2], z: E[i + 5], plug: E[i + 6] });
   for (const u of doc.units) if (unitBays(u).includes(b)) cells.set(key(u.row, u.tier), { r: u.row, t: u.tier, z: u.z, u: aboard(u) ? u : null });
-  const all = [...cells.values()], box = el('div', {}, el('h3', {}, `Bay ${String(b).padStart(2, '0')}`)); if (!all.length) { box.append(el('p', { className: 'note' }, 'Empty')); return box; }
+  const all = [...cells.values()], box = el('div', {}, el('h3', {}, t`Bay ${String(b).padStart(2, '0')}`)); if (!all.length) { box.append(el('p', { className: 'note' }, t('Empty'))); return box; }
   const wide = doc.layout.across.includes(b) ? 2.4 : 1, maxZ = Math.max(...all.map(c => Math.abs(c.z)), 7.5) + 1.25 * wide, W = 360, k = (W - 34) / (2 * maxZ), cw = 2.5 * k * wide, ch = Math.min(cw / wide * .92, 21), x = z => 26 + (z + maxZ) * k - cw / 2;
   const deck = [...new Set(all.filter(c => c.t >= 70).map(c => c.t))], hold = [...new Set(all.filter(c => c.t < 70).map(c => c.t))], dLo = Math.min(...deck, 82), dHi = deck.length ? Math.max(...deck) : 80, hHi = hold.length ? Math.max(...hold) : 0;
   const deckRows = deck.length ? (dHi - dLo) / 2 + 1 : 0, y = t => 14 + (t >= 70 ? (dHi - t) / 2 * ch : deckRows * ch + 22 + (hHi - t) / 2 * ch), H = 14 + deckRows * ch + 22 + Math.ceil(hHi / 2) * ch + 14;
-  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Cross-section of bay ${b}` });
+  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t`Cross-section of bay ${b}` });
   for (const lvl of [true, false]) { const rows = new Map(all.filter(c => (c.t >= 70) === lvl).map(c => [c.r, c.z])); for (const [r, z] of rows) s.append(svg('text', { x: x(z) + cw / 2, y: lvl ? 10 : H - 3 }, String(r).padStart(2, '0'))); }
   for (const t of [...deck, ...hold]) s.append(svg('text', { x: 11, y: y(t) + ch / 2 + 4 }, String(t).padStart(2, '0')));
   s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: 'var(--cover)' }));
@@ -679,42 +789,42 @@ function weightsPanel() {
   const us = doc.units.filter(aboard), at = new Map(doc.layout.bays.map(b => [b.bay, { deck: 0, hold: 0 }]));
   let port = 0, star = 0, moment = 0;
   for (const u of us) { const bs = unitBays(u).filter(b => at.has(b)); for (const b of bs) at.get(b)[u.tier >= 70 ? 'deck' : 'hold'] += u.kg / bs.length; if (u.z > 0) star += u.kg; if (u.z < 0) port += u.kg; moment += u.kg / 1000 * u.z; }
-  const max = Math.max(...[...at.values()].map(l => l.deck + l.hold), 1), key = (c, t) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, t); };
-  const side = port === star ? 'level' : `${tonnes(Math.abs(star - port))} heavier to ${star > port ? 'starboard' : 'port'}`;
-  return [el('h2', {}, us.some(u => u.kg) ? `Cargo is ${side}` : 'No weights known'), el('p', { className: 'note' }, `Port ${tonnes(port)}, starboard ${tonnes(star)}. Moment about the centre line ${num(Math.abs(moment))} tm to ${moment >= 0 ? 'starboard' : 'port'}. Cargo only: no ballast, fuel or lightship.${us.some(u => !u.known) ? ` The ${num(us.filter(u => !u.known).length)} units on board before ${doc.port} have no weight in the report and are left out.` : ''}`),
-    el('h3', {}, 'Tonnes by bay, bow first'), el('div', { className: 'keys' }, key(SERIES[0], 'On deck'), key(SERIES[1], 'In the hold')),
-    ...[...at].map(([b, l]) => { const mk = (v, c) => { const i = el('i'); i.style.cssText = `width:${v / max * 100}%;background:${c}`; return v ? i : null; }; return el('div', { className: 'load', title: `Bay ${b}: deck ${tonnes(l.deck)}, hold ${tonnes(l.hold)}` }, el('span', {}, String(b).padStart(2, '0')), el('div', {}, mk(l.deck, SERIES[0]), mk(l.hold, SERIES[1])), el('span', {}, num((l.deck + l.hold) / 1000))); })];
+  const max = Math.max(...[...at.values()].map(l => l.deck + l.hold), 1), key = (c, name) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, t(name)); };
+  const side = port === star ? t('Cargo is level') : t(`Cargo is {} heavier to ${star > port ? 'starboard' : 'port'}`, tonnes(Math.abs(star - port)));
+  return [el('h2', {}, us.some(u => u.kg) ? side : t('No weights known')), el('p', { className: 'note' }, [t`Port ${tonnes(port)}, starboard ${tonnes(star)}.`, t(`Moment about the centre line {} tm to ${moment >= 0 ? 'starboard' : 'port'}.`, num(Math.abs(moment))), t('Cargo only: no ballast, fuel or lightship.'), us.some(u => !u.known) && t`The ${num(us.filter(u => !u.known).length)} units on board before ${doc.port} have no weight in the report and are left out.`].filter(Boolean).join(' ')),
+    el('h3', {}, t('Tonnes by bay, bow first')), el('div', { className: 'keys' }, key(SERIES[0], 'On deck'), key(SERIES[1], 'In the hold')),
+    ...[...at].map(([b, l]) => { const mk = (v, c) => { const i = el('i'); i.style.cssText = `width:${v / max * 100}%;background:${c}`; return v ? i : null; }; return el('div', { className: 'load', title: t`Bay ${b}: deck ${tonnes(l.deck)}, hold ${tonnes(l.hold)}` }, el('span', {}, String(b).padStart(2, '0')), el('div', {}, mk(l.deck, SERIES[0]), mk(l.hold, SERIES[1])), el('span', {}, num((l.deck + l.hold) / 1000))); })];
 }
 function changesPanel() {
-  if (!diff) return [el('h2', {}, 'Compare with an earlier plan'), el('p', { className: 'note' }, 'Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.'), el('button', { className: 'main', onclick: () => ask('compare') }, 'Choose the earlier plan')];
+  if (!diff) return [el('h2', {}, t('Compare with an earlier plan')), el('p', { className: 'note' }, t('Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.')), el('button', { className: 'main', onclick: () => ask('compare') }, t('Choose the earlier plan'))];
   const byId = new Map(doc.units.map(u => [u.id, u.i])), item = (id, text) => el('button', { className: 'row' + (byId.get(id) === selected ? ' on' : ''), disabled: !byId.has(id), onclick: () => { flyTo([byId.get(id)]); select(byId.get(id), [byId.get(id)]); } }, text);
-  const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, 'The first 300 are listed.') : null);
-  return [el('h2', {}, `${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, `${num(diff.stayed)} containers kept their cell.${diff.unnumbered ? ` ${num(diff.unnumbered)} without a number are left out.` : ''}`),
-    group('Shifted', diff.shifted.map(m => item(m.id, `${m.id}  ${m.from} to ${m.to}`))), group('Loaded', diff.loaded.map(i => item(i, i))), group('Discharged', diff.discharged.map(i => item(i, i)))];
+  const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null);
+  return [el('h2', {}, t`${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, t`${num(diff.stayed)} containers kept their cell.` + (diff.unnumbered ? ' ' + t`${num(diff.unnumbered)} without a number are left out.` : '')),
+    group(t('Shifted'), diff.shifted.map(m => item(m.id, `${m.id}  ${t`${m.from} to ${m.to}`}`))), group(t('Loaded'), diff.loaded.map(i => item(i, i))), group(t('Discharged'), diff.discharged.map(i => item(i, i)))];
 }
 
 function portPanel() {
   const L = doc.layout, m = v => num(v, 1) + ' m';
-  if (!harbour.on) return [el('h2', {}, 'Port of Agadir'), el('p', { className: 'note' }, 'Draw the commercial port around the ship and see which berths can take it.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  if (!harbour.on) return [el('h2', {}, t('Port of Agadir')), el('p', { className: 'note' }, t('Draw the commercial port around the ship and see which berths can take it.')), el('button', { className: 'main', onclick: () => showHarbour(true) }, t('Show the port'))];
   const at = sailing().berth >= 0 ? sailing().berth : Math.max(0, here().berth), fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[at], why = sailing().why;
   const keel = el('p', { className: 'keel' });
-  const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
+  const under = v => { keel.textContent = v < 0 ? t`Aground by ${m(-v)} now` : t`${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
   under(f.under_keel);
   const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[at].under_keel); setHarbour(); }, onchange: () => { if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } });
-  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = here().draught = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
-  const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, 'Turn the ship');
+  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: (L.depth - 1).toFixed(1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = here().draught = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
+  const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, t('Turn the ship'));
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
-  return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), why && why !== f.verdict ? el('p', { className: 'warn' }, why) : null, keel,
-    el('p', { className: 'note' }, `${f.cargo}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
-    el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
-    el('p', { className: 'note' }, 'A bayplan does not carry the draught. It starts as an estimate, so enter the real one.'),
-    el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
-    el('div', { className: 'bar' }, el('h3', {}, 'Container yard'), el('button', { onclick: () => look('yard') }, 'See the yard')),
-    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, z.use), el('td', {}, z.rows ? `${z.rows} rows` : '')))),
-    el('p', { className: 'note' }, 'Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.'),
-    el('h3', {}, 'Ships that called in 2026'), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || 'This ship', 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, r[1])), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, c)))))),
-    L.loa > 243.5 ? el('p', { className: 'note warn' }, 'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.') : null,
-    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. ' + (fleet.length === 1 ? 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up. ' : '') + 'Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
+  return [el('div', { className: 'bar' }, el('h2', {}, say(f.name)), turn), el('p', { className: 'fit ' + f.level }, say(f.verdict)), why && why !== f.verdict ? el('p', { className: 'warn' }, say(why)) : null, keel,
+    el('p', { className: 'note' }, t`${say(f.cargo)}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
+    el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, t('Tide')), tide, out, el('label', { htmlFor: 'draught' }, t('Draught')), draught, el('span', {}, 'm')),
+    el('p', { className: 'note' }, t('A bayplan does not carry the draught. It starts as an estimate, so enter the real one.')),
+    el('h3', {}, t('Berths')), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, say(b.name)), el('span', { className: b.level }, say(b.verdict)), el('small', {}, t`${num(b.length)} m long, ${m(b.depth)} deep`))),
+    el('div', { className: 'bar' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard'))),
+    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, say(z.use)), el('td', {}, z.rows ? t`${z.rows} rows` : '')))),
+    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.')),
+    el('h3', {}, t('Ships that called in 2026')), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || t('This ship'), 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, t(r[1]))), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, t(c))))))),
+    L.loa > 243.5 ? el('p', { className: 'note warn' }, t('Longer than the longest container ship found in the 2026 calls. Ask the harbour master.')) : null,
+    el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
 function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
 
@@ -722,29 +832,29 @@ function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab 
 const DOES = ['Leaves', 'Arrives', 'Stays'];
 let states = [];
 function stateOf(i) {
-  const s = harbour.plan.ships[i], t = harbour.time, does = fleet[i].does, b = s.berth >= 0 ? harbour.scene.labels[s.berth].name : '';
-  if (s.why) return [`${b ? 'Alongside, ' + b : 'Waiting outside'}. ${s.why}`, 'warn'];
-  if (does === 2 || does === 0 && t < s.start || does === 1 && t >= s.end) return [`Alongside, ${b}`, 'good'];
-  if (does === 0) return t >= s.end ? ['At sea', ''] : [t < s.pass ? `Leaving ${b}` : 'Sailing out', 'info'];
-  return t < s.start ? [`Waiting outside for ${b}`, ''] : [t < s.pass ? `Sailing in for ${b}` : `Berthing, ${b}`, 'info'];
+  const s = harbour.plan.ships[i], at = harbour.time, does = fleet[i].does, b = s.berth >= 0 ? say(harbour.scene.labels[s.berth].name) : '';
+  if (s.why) return [`${b ? t`Alongside, ${b}` : t('Waiting outside')}. ${say(s.why)}`, 'warn'];
+  if (does === 2 || does === 0 && at < s.start || does === 1 && at >= s.end) return [t`Alongside, ${b}`, 'good'];
+  if (does === 0) return at >= s.end ? [t('At sea'), ''] : [at < s.pass ? t`Leaving ${b}` : t('Sailing out'), 'info'];
+  return at < s.start ? [t`Waiting outside for ${b}`, ''] : [at < s.pass ? t`Sailing in for ${b}` : t`Berthing, ${b}`, 'info'];
 }
 function shipStates() { if (tab === 'ships' && harbour.on) states.forEach((e, i) => { if (!fleet[i]) return; const [text, cls] = stateOf(i); if (e.textContent !== text) { e.textContent = text; e.className = cls; } }); }
 function shipsPanel() {
-  const add = el('button', { onclick: () => ask('add'), disabled: fleet.length >= MAX_SHIPS }, 'Add ships'), only = fleet.length === 1;
-  const sample = only && isSample ? el('button', { onclick: addSamples }, 'Add two sample ships') : null;
-  const head = el('div', { className: 'bar' }, el('h2', {}, only ? '1 ship' : `${fleet.length} ships`), sample, add);
-  if (!harbour.on) return [head, el('p', { className: 'note' }, 'Show the port to see ships sail in and out.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  const add = el('button', { onclick: () => ask('add'), disabled: fleet.length >= MAX_SHIPS }, t('Add ships')), only = fleet.length === 1;
+  const sample = only && isSample ? el('button', { onclick: addSamples }, t('Add two sample ships')) : null;
+  const head = el('div', { className: 'bar' }, el('h2', {}, only ? t('1 ship') : t`${fleet.length} ships`), sample, add);
+  if (!harbour.on) return [head, el('p', { className: 'note' }, t('Show the port to see ships sail in and out.')), el('button', { className: 'main', onclick: () => showHarbour(true) }, t('Show the port'))];
   states = fleet.map(() => el('span', {}));
-  const pick = (label, options, value, set) => { const e = el('select', { ariaLabel: label, onchange: () => { set(+e.value); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } }, ...options.map(([v, t]) => el('option', { value: v }, t))); e.value = value; return e; };
+  const pick = (label, options, value, set) => { const e = el('select', { ariaLabel: label, onchange: () => { set(+e.value); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } }, ...options.map(([v, name]) => el('option', { value: v }, name))); e.value = value; return e; };
   const swap = (i, d) => { stash(); const me = here();[fleet[i], fleet[i + d]] = [fleet[i + d], fleet[i]]; active = fleet.indexOf(me); last = null; setHarbour(); drawPanel(); };
   const cards = fleet.map((f, i) => {
     const L = f.doc.layout, n = shipName(f);
-    return el('li', { className: i === active ? 'on' : '' }, el('button', { className: 'row', onclick: () => goAboard(i) }, el('b', {}, n), el('small', {}, `${num(L.loa)} × ${num(L.beam)} m, draught ${num(L.draft, 1)} m, ${num(f.doc.units.length)} units`)), states[i],
-      el('div', { className: 'bar' }, pick(`${n}: movement`, DOES.map((t, v) => [v, t]), f.does, v => f.does = v), pick(`${n}: berth`, [[-1, 'Any berth'], ...harbour.scene.labels.map((l, v) => [v, l.name])], f.berth, v => f.berth = v),
-        ...(only ? [] : [el('button', { ariaLabel: `${n}: earlier`, title: 'Earlier', disabled: !i, onclick: () => swap(i, -1) }, '▲'), el('button', { ariaLabel: `${n}: later`, title: 'Later', disabled: i === fleet.length - 1, onclick: () => swap(i, 1) }, '▼'), el('button', { ariaLabel: `Remove ${n}`, title: 'Remove', onclick: () => remove(i) }, '✕')])));
+    return el('li', { className: i === active ? 'on' : '' }, el('button', { className: 'row', onclick: () => goAboard(i) }, el('b', {}, n), el('small', {}, t`${num(L.loa)} × ${num(L.beam)} m, draught ${num(L.draft, 1)} m, ${num(f.doc.units.length)} units`)), states[i],
+      el('div', { className: 'bar' }, pick(t`${n}: movement`, DOES.map((name, v) => [v, t(name)]), f.does, v => f.does = v), pick(t`${n}: berth`, [[-1, t('Any berth')], ...harbour.scene.labels.map((l, v) => [v, say(l.name)])], f.berth, v => f.berth = v),
+        ...(only ? [] : [el('button', { ariaLabel: t`${n}: earlier`, title: t('Earlier'), disabled: !i, onclick: () => swap(i, -1) }, '▲'), el('button', { ariaLabel: t`${n}: later`, title: t('Later'), disabled: i === fleet.length - 1, onclick: () => swap(i, 1) }, '▼'), el('button', { ariaLabel: t`Remove ${n}`, title: t('Remove'), onclick: () => remove(i) }, '✕')])));
   });
   queueMicrotask(shipStates);
-  return [head, el('ol', { className: 'ships' }, ...cards), el('p', { className: 'note' }, 'Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.')];
+  return [head, el('ol', { className: 'ships' }, ...cards), el('p', { className: 'note' }, t('Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.'))];
 }
 // Puts another ship on screen. From far off, the view stays put.
 function goAboard(i) {
@@ -761,16 +871,16 @@ const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: 
 // Opens plans beside the ones there, or in their place. `list` holds [file name, BAPLIE, ship plan, rotation, sample].
 function openMany(list, add) {
   const good = [], bad = [];
-  for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(`${name}: ${d.error}`); }
-  if (!good.length) return banner(bad.join(' '), true);
+  for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(() => `${sample ? t(name) : name}: ${say(d.error)}`); }
+  if (!good.length) return banner(bad, true);
   stash(); if (doc) calm();
   const old = add ? [] : fleet, twice = [], same = (a, b) => (a.doc.imo && a.doc.imo === b.doc.imo) || (a.doc.vessel && norm(a.doc.vessel) === norm(b.doc.vessel));
   if (!add) fleet = [];
   for (const f of good) {
     const at = fleet.findIndex(x => same(x, f));
-    if (at >= 0) { old.push(fleet[at]); fleet[at] = f; twice.push(shipName(f)); }
+    if (at >= 0) { old.push(fleet[at]); fleet[at] = f; twice.push(f); }
     else if (fleet.length < MAX_SHIPS) fleet.push(f);
-    else { renderer.dropShip(f.gpu); bad.push(`Only ${MAX_SHIPS} ships fit, so ${shipName(f)} was left out.`); }
+    else { renderer.dropShip(f.gpu); bad.push(() => t`Only ${MAX_SHIPS} ships fit, so ${shipName(f)} was left out.`); }
   }
   for (const f of old) renderer.dropShip(f.gpu);
   // Out of `Any other port`, a ship among several is taken to be coming in.
@@ -779,30 +889,32 @@ function openMany(list, add) {
   if (!add) fleet.sort((a, b) => a.does - b.does);
   for (let i = 0; i < fleet.length; i++) if (good.includes(fleet[i])) { wake(i); ready(); setMode(); refresh(); stash(); }
   wake(0); last = null; tab = 'ships'; harbour.on = true; harbour.time = 0; play(false); board(); if (fleet.length === 1) { settle(); setHarbour(); } look('port');
-  if (twice.length) bad.push(`${twice.join(', ')} came twice, so the later plan is used.`);
-  banner(bad.join(' '));
+  if (twice.length) bad.push(() => t`${twice.map(shipName).join(', ')} came twice, so the later plan is used.`);
+  banner(bad);
 }
 function addSamples() { openMany([3, 4].map(i => ['Sample', core.sample(i), new Uint8Array(0), [], true]), true); }
 
 // ---- Header and voyage ----
 function drawHeader() {
-  $('name').textContent = doc.vessel || 'Unnamed vessel';
-  $('route').textContent = [isSample && 'Sample data', doc.voyage && 'Voyage ' + doc.voyage, doc.port && (doc.report ? 'Loading at ' + doc.port : `${doc.port} to ${doc.next_port || '?'}`), (doc.report ? '' : 'BAPLIE ') + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : doc.report ? 'Slots from the report' : 'Ship shape estimated from the cargo'].filter(Boolean).join(' · ');
+  $('name').textContent = doc.vessel || t('Unnamed vessel');
+  $('route').textContent = [isSample && t('Sample data'), doc.voyage && t`Voyage ${doc.voyage}`, doc.port && (doc.report ? t`Loading at ${doc.port}` : t`${doc.port} to ${doc.next_port || '?'}`), (doc.report ? '' : 'BAPLIE ') + say(doc.version), doc.ship_plan ? doc.ship_plan === 'Ship plan' ? t(doc.ship_plan) : t`Ship plan: ${doc.ship_plan}` : t(doc.report ? 'Slots from the report' : 'Ship shape estimated from the cargo')].filter(Boolean).join(' · ');
 }
 function drawFigures() {
   const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + u.teu, 0);
-  const f = [[num(us.length), 'units'], [num(teu), doc.layout.slot_count ? `TEU of ${num(doc.layout.slot_count)}` : 'TEU'], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), us.some(u => !u.known) ? 'tonnes known' : 'tonnes'], [num(us.filter(u => u.live).length), 'live reefers'], [num(us.filter(u => u.dg.length).length), 'dangerous']];
+  const f = [[num(us.length), t('units')], [num(teu), doc.layout.slot_count ? t`TEU of ${num(doc.layout.slot_count)}` : t('TEU')], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), t(us.some(u => !u.known) ? 'tonnes known' : 'tonnes')], [num(us.filter(u => u.live).length), t('live reefers')], [num(us.filter(u => u.dg.length).length), t('dangerous')]];
   $('figures').replaceChildren(...f.map(([b, s]) => el('div', {}, el('b', {}, b), el('span', {}, s))));
 }
 function drawVoyage() {
   drawFigures();
   const mk = (i, name, sub) => { const b = el('button', { className: 'stop', onclick: () => { stop = i; marked.clear(); if (selected >= 0 && !aboard(doc.units[selected])) { selected = -1; drawUnit(); } drawVoyage(); drawPanel(); refresh(); } }, el('b', {}, name), el('small', {}, sub)); b.setAttribute('aria-pressed', stop === i); return b; };
-  const swap = (i, d) => el('button', { title: d < 0 ? 'Call earlier' : 'Call later', ariaLabel: `${order[i]}: call ${d < 0 ? 'earlier' : 'later'}`, disabled: i + d < 0 || i + d >= order.length, onclick: () => { [order[i], order[i + d]] = [order[i + d], order[i]]; stop = 0; reload(); } }, d < 0 ? '◀' : '▶');
-  $('voyage').replaceChildren(el('li', {}, mk(0, doc.port || 'Departure', 'As planned')), ...doc.ports.map((p, i) => el('li', {}, mk(i + 1, 'After ' + p.code, `${num(p.units)} off`), el('div', { className: 'shift' }, swap(i, -1), swap(i, 1)))));
+  const swap = (i, d) => el('button', { title: t(d < 0 ? 'Call earlier' : 'Call later'), ariaLabel: t(`{}: call ${d < 0 ? 'earlier' : 'later'}`, order[i]), disabled: i + d < 0 || i + d >= order.length, onclick: () => { [order[i], order[i + d]] = [order[i + d], order[i]]; stop = 0; reload(); } }, d < 0 ? '◀' : '▶');
+  $('voyage').replaceChildren(el('li', {}, mk(0, doc.port || t('Departure'), t('As planned'))), ...doc.ports.map((p, i) => el('li', {}, mk(i + 1, t`After ${p.code}`, t`${num(p.units)} off`), el('div', { className: 'shift' }, swap(i, -1), swap(i, 1)))));
 }
 
 // ---- Loading ----
-function banner(text, bad) { const b = $('banner'); b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : ''; }
+// `notes` are functions giving the text, so what is on show follows the language.
+let onShow = [];
+function banner(notes = [], bad) { const b = $('banner'); onShow = notes; b.hidden = !notes.length; b.textContent = notes.map(f => f()).join(' '); b.className = bad ? 'bad' : ''; }
 // Works out what the ship on screen needs from its plan.
 function ready() {
   const d = doc, own = here().draught; order = d.ports.map(p => p.code); status = [];
@@ -823,13 +935,13 @@ const reload = () => show(core.open(edi, ship, order));
 // `next` replaces the plan, the ship or both. Nothing changes on screen unless it opens.
 function load(next, ports = next.edi ? [] : order) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
-  if (!d.ok) return banner(d.error, true);
-  if (d.ship_error && next.ship) return banner(d.ship_error, true);
+  if (!d.ok) return banner([() => say(d.error)], true);
+  if (d.ship_error && next.ship) return banner([() => say(d.ship_error)], true);
   if (next.edi) { const f = newShip(e, s, isSample, d); for (const x of fleet) renderer.dropShip(x.gpu); fleet = [f]; active = 0; renderer.ship = f.gpu; harbour.on = [d.port, d.next_port].includes('MAAGA'); harbour.time = 0; last = null; play(false); }
   edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
   if ($('mode').value === 'change') $('mode').value = 'pod';
   const other = d.ship_plan && d.vessel && !isSample && norm(d.ship_plan) !== norm(d.vessel);
-  banner(other ? `The ship plan is for ${d.ship_plan}, the bayplan for ${d.vessel}. Check that they are the same ship.` : d.findings.some(f => f.code === 'TRUNCATED') ? 'This file ends early, so units may be missing.' : '');
+  banner(other ? [() => t`The ship plan is for ${d.ship_plan}, the bayplan for ${d.vessel}. Check that they are the same ship.`] : d.findings.some(f => f.code === 'TRUNCATED') ? [() => t('This file ends early, so units may be missing.')] : []);
   show(d); if (harbour.on && fleet.length === 1) { settle(); setHarbour(); } look('iso');
 }
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -842,10 +954,10 @@ async function takeAll(files, kind) {
   if (files.length < 2 && !add) return take(files[0], kind);
   const plans = [], list = [], bad = [];
   for (const f of files) {
-    if (f.size > 64e6) { bad.push(`${f.name} is too big to be a bayplan.`); continue; }
+    if (f.size > 64e6) { bad.push(() => t`${f.name} is too big to be a bayplan.`); continue; }
     const raw = new Uint8Array(await f.arrayBuffer());
     if (!/^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)))) { list.push([f.name, raw, new Uint8Array(0), [], false]); continue; }
-    try { const s = JSON.parse(new TextDecoder().decode(raw)).shipData ?? {}; plans.push({ raw, name: norm(s.shipName || ''), imo: String(s.imoCode || ''), file: f.name }); } catch { bad.push(`${f.name} is not a ship plan.`); }
+    try { const s = JSON.parse(new TextDecoder().decode(raw)).shipData ?? {}; plans.push({ raw, name: norm(s.shipName || ''), imo: String(s.imoCode || ''), file: f.name }); } catch { bad.push(() => t`${f.name} is not a ship plan.`); }
   }
   try {
     const wants = (p, vessel, imo) => p.imo && p.imo === imo || p.name && p.name === norm(vessel), left = [];
@@ -853,42 +965,62 @@ async function takeAll(files, kind) {
     // A load report beside the bayplan of the same ship serves as its ship plan.
     for (let i = list.length - 1; i >= 0; i--) { const to = isPdf(list[i][1]) ? names.findIndex((n, j) => !isPdf(list[j][1]) && !list[j][2].length && (n[1] && n[1] === names[i][1] || n[0] && norm(n[0]) === norm(names[i][0]))) : -1; if (to >= 0) { list[to][2] = list[i][1]; list.splice(i, 1); names.splice(i, 1); } }
     for (const p of plans) { let i = names.findIndex(n => wants(p, ...n)); if (i < 0 && list.length === 1 && plans.length === 1) i = 0; if (i >= 0) list[i][2] = p.raw; else left.push(p); }
-    if (list.length) { openMany(list, add); if (!$('banner').hidden) bad.push($('banner').textContent); }
+    if (list.length) { openMany(list, add); bad.push(...onShow); }
     stash();
     for (const p of left) {
-      const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(`${p.file} names none of these ships.`); continue; }
-      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(d.ship_error); continue; }
+      const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(() => t`${p.file} names none of these ships.`); continue; }
+      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(() => say(d.ship_error)); continue; }
       calm(); stash(); const me = active; wake(i); ship = p.raw; doc = d; ready(); setMode(); refresh(); stash(); wake(me); last = null; board();
     }
-    banner(bad.join(' '), !list.length && !plans.length);
-  } catch (err) { console.error(err); banner(`These files could not be read: ${err.message}`, true); }
+    banner(bad, !list.length && !plans.length);
+  } catch (err) { console.error(err); banner([() => t`These files could not be read: ${say(err.message)}`], true); }
 }
 const isPdf = raw => new TextDecoder('latin1').decode(raw.subarray(0, 24)).includes('%PDF-');
 async function take(file, kind) {
   if (!file) return;
-  if (file.size > 64e6) return banner(`${file.name} is ${num(file.size / 1e6)} MB. A bayplan is far smaller, so this is probably another file.`, true);
+  if (file.size > 64e6) return banner([() => t`${file.name} is ${num(file.size / 1e6)} MB. A bayplan is far smaller, so this is probably another file.`], true);
   try {
     const raw = new Uint8Array(await file.arrayBuffer()), json = /^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)));
     if (kind === 'compare') {
-      const r = core.compare(raw, edi); if (!r.ok) return banner(r.error, true);
-      diff = r; tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? '' : 'The two plans share no containers. Check that they belong to the same voyage.'); setMode(); drawPanel(); refresh();
+      const r = core.compare(raw, edi); if (!r.ok) return banner([() => say(r.error)], true);
+      diff = r; tab = 'changes'; $('mode').value = 'change'; hidden.clear(); banner(r.stayed + r.shifted.length ? [] : [() => t('The two plans share no containers. Check that they belong to the same voyage.')]); setMode(); drawPanel(); refresh();
     } else if (json) { const was = isSample; isSample = false; load({ ship: raw }); if (doc.ship_plan === '' || !$('banner').hidden && $('banner').className) isSample = was; drawHeader(); }
-    else if (kind === 'plan') { if (isPdf(raw)) load({ ship: raw }); else banner('A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.', true); }
+    else if (kind === 'plan') { if (isPdf(raw)) load({ ship: raw }); else banner([() => t('A ship plan is an Open Vessel Definition JSON file or a MACS3 load report in PDF. This file is neither.')], true); }
     // The sample's ship must not be used to judge a real bayplan.
     else { const was = isSample; isSample = false; const before = edi; load(was ? { edi: raw, ship: new Uint8Array(0) } : { edi: raw }); if (edi === before) isSample = was; }
-  } catch (err) { console.error(err); banner(`${file.name} could not be read: ${err.message}`, true); }
+  } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 
 // ---- Light and dark ----
 function setTheme(on) {
-  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = on ? 'Dark mode' : 'Light mode'; renderer.light = on;
+  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = t(on ? 'Dark mode' : 'Light mode'); renderer.light = on;
   if (doc) { repaint(); drawPanel(); }
 }
 // Paints every ship again after a change of colours.
 function repaint() { stash(); const me = active; fleet.forEach((_, i) => { if (i !== me) { wake(i); setMode(); const m = marked, s = selected; marked = new Set(); selected = -1; const iso = isolate; isolate = false; refresh(); marked = m; selected = s; isolate = iso; } }); wake(me); setMode(); refresh(); }
 // A page opened from disk may have no storage; the choice then lasts until it is closed.
-const saved = () => { try { return localStorage.getItem('pistology-theme'); } catch { return null; } };
-$('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pistology-theme', light ? 'light' : 'dark'); } catch {} };
+const saved = what => { try { return localStorage.getItem('pistology-' + what); } catch { return null; } }, keep = (what, v) => { try { localStorage.setItem('pistology-' + what, v); } catch {} };
+$('theme').onclick = () => { setTheme(!light); keep('theme', light ? 'light' : 'dark'); };
+
+// ---- English and French ----
+// What the page itself says, kept in English to go back to.
+const fixed = [];
+{
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  while (walk.nextNode()) {
+    const e = walk.currentNode; if (e.id === 'lang') continue;
+    for (const a of ['aria-label', 'placeholder', 'data-drop']) if (e.hasAttribute(a)) { const text = e.getAttribute(a); fixed.push(() => e.setAttribute(a, t(text))); }
+    if (!e.children.length && Object.hasOwn(FR, e.textContent)) { const text = e.textContent; fixed.push(() => e.textContent = t(text)); }
+  }
+}
+function setLang(to) {
+  lang = to; document.documentElement.lang = to; for (const f of fixed) f();
+  $('lang').textContent = to === 'fr' ? 'English' : 'Français'; $('lang').lang = to === 'fr' ? 'en' : 'fr';
+  $('theme').textContent = t(light ? 'Dark mode' : 'Light mode'); $('play').textContent = t(harbour.playing ? 'Pause' : 'Sail');
+  if (!$('banner').hidden) banner(onShow, $('banner').className === 'bad');
+  if (doc) { repaint(); board(); }
+}
+$('lang').onclick = () => { setLang(lang === 'fr' ? 'en' : 'fr'); keep('lang', lang); };
 
 // ---- Input ----
 $('open').onclick = () => ask('any'); $('plan').onclick = () => ask('plan'); $('compare').onclick = () => ask('compare');
@@ -898,15 +1030,15 @@ addEventListener('dragover', e => { e.preventDefault(); document.body.classList.
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); takeAll(e.dataTransfer.files, tab === 'ships' ? 'add' : 'any'); });
 $('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
-$('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; drawPanel(); } };
+$('tabs').onclick = e => { const to = e.target.dataset.tab; if (to) { tab = to; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
 $('agadir').onclick = () => showHarbour(!harbour.on);
 $('play').onclick = () => { if (!harbour.playing && ride && fleet.length > 1) look('port'); play(!harbour.playing); };
 $('when').oninput = () => { play(false); setTime(+$('when').value); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
-$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
-const tipText = u => `${u.known ? u.id || 'Number not given' : 'On board before ' + doc.port}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · no weight' : ''}${u.pod ? ' · ' + u.pod : ''}\nBay ${u.bay} row ${u.row} tier ${u.tier}`;
+$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else { const asked = $('q').value; banner([() => t`${asked} is not in this plan.`]); }; };
+const tipText = u => `${u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · ' + t('no weight') : ''}${u.pod ? ' · ' + u.pod : ''}\n${t`Bay ${u.bay} row ${u.row} tier ${u.tier}`}`;
 const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
 const pickAt = e => { const r = canvas.getBoundingClientRect(); return core.pick(camArray(), boxes, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
@@ -940,9 +1072,10 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.delt
 canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
 function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(); t.hidden = i < 0; canvas.style.cursor = i < 0 ? '' : 'pointer'; if (i < 0) return; t.textContent = tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner('The graphics card dropped the 3D view. Reload the page to get it back.', true); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner([() => t('The graphics card dropped the 3D view. Reload the page to get it back.')], true); });
 
-try { core.start(); renderer = new Renderer(canvas); setTheme(saved() === 'light'); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }
+setLang(saved('lang') ?? (navigator.language.startsWith('fr') ? 'fr' : 'en'));
+try { core.start(); renderer = new Renderer(canvas); setTheme(saved('theme') === 'light'); loadSample(); } catch (err) { console.error(err); banner([() => say(err.message)], true); }
 
 }
 </script>

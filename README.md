@@ -36,6 +36,7 @@ It was built against one report, version 1.1.76. Other versions or layouts may r
 - Shows bay plans, free slots, and weight by side and by bay.
 - Steps through the voyage: pick a port to see what is left on board, or reorder the ports and see which units then block others.
 - Has a dark and a light mode, and remembers the choice.
+- Speaks English and French. It starts in the browser's language, and the button at the top right switches without losing anything. Checks, berths and messages are translated too, and the CSV uses semicolons in French. The command line stays in English. The French is in `web/fr.js`.
 - Puts the ship in the port of Agadir, to scale, and shows which berths can take it.
 - Opens several plans at once and sails the ships in and out of the port together.
 - Compares with the plan from the previous port: loaded, discharged and shifted.

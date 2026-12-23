@@ -19,11 +19,12 @@
     <button id="compare">Compare</button>
     <button id="sample">Sample</button>
     <button id="theme">Light mode</button>
+    <button id="lang" lang="fr">Français</button>
   </nav>
 </header>
 <p id="banner" role="status" hidden></p>
 <main>
-  <section id="stage" aria-label="Ship in 3D">
+  <section id="stage" data-drop="Drop BAPLIE files or ship plans" aria-label="Ship in 3D">
     <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
     <div id="berths"></div>
     <div id="plots" aria-hidden="true"></div>
@@ -40,17 +41,19 @@
       </select>
       <div id="legend"></div>
     </div>
-    <div id="tools">
-      <div class="set" role="group" aria-label="View">
-        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button><button data-view="yard" id="park">Yard</button>
+    <div id="dock">
+      <div id="sail" hidden>
+        <button id="play" class="main">Sail</button><input id="when" type="range" min="0" max="1" step="any" value="0" aria-label="Time"><output id="clock">0:00</output>
+        <select id="speed" aria-label="Speed"><option value="30">30×</option><option value="60" selected>60×</option><option value="180">180×</option></select>
       </div>
-      <button id="hull" aria-pressed="false">Solid hull</button>
-      <button id="slots" aria-pressed="false">Free slots</button>
-      <button id="agadir" aria-pressed="false">Agadir</button>
-    </div>
-    <div id="sail" hidden>
-      <button id="play" class="main">Sail</button><input id="when" type="range" min="0" max="1" step="any" value="0" aria-label="Time"><output id="clock">0:00</output>
-      <select id="speed" aria-label="Speed"><option value="30">30×</option><option value="60" selected>60×</option><option value="180">180×</option></select>
+      <div id="tools">
+        <div class="set" role="group" aria-label="View">
+          <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button><button data-view="yard" id="park">Yard</button>
+        </div>
+        <button id="hull" aria-pressed="false">Solid hull</button>
+        <button id="slots" aria-pressed="false">Free slots</button>
+        <button id="agadir" aria-pressed="false">Agadir</button>
+      </div>
     </div>
     <div id="tip" hidden></div>
   </section>
@@ -71,6 +74,7 @@
 <script>
 {
 /*GL*/
+/*FR*/
 /*APP*/
 }
 </script>
