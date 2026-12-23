@@ -15,12 +15,12 @@ const PORTS: [str; 5] = ["NLRTM", "DEHAM", "BEANR", "GBLGP", "FRLEH"]
 priv struct Trip { seed: u64, first: u64, bays: u64, rows: u64, deck_top: u64, hold_top: u64, port: str, next: str, ports: [str; 5], vessel: str, imo: str, voyage: str }
 
 priv fn main_trip() -> Trip {
-    Trip { seed: 20261223, first: 200417, bays: PAIRS, rows: 12, deck_top: DECK_TOP, hold_top: HOLD_TOP, port: "MAAGA", next: "NLRTM", ports: PORTS, vessel: "PISTOLOGY ONE", imo: "9990001", voyage: "2651W" }
+    Trip { seed: 20261223, first: 200417, bays: PAIRS, rows: 12, deck_top: DECK_TOP, hold_top: HOLD_TOP, port: "MAAGA", next: "NLRTM", ports: PORTS, vessel: "ATLAS ARGANIA", imo: "9990001", voyage: "2651W" }
 }
 
 priv fn visitor_trip(which: u64) -> Trip {
-    if which == 0 { Trip { seed: 41, first: 310233, bays: 9, rows: 10, deck_top: 86, hold_top: 10, port: "ESALG", next: "MAAGA", ports: ["MAAGA", "MACAS", "SNDKR", "ESLPA", "ESSCT"], vessel: "PISTOLOGY TWO", imo: "9990013", voyage: "2652S" } }
-    else { Trip { seed: 97, first: 520871, bays: 8, rows: 8, deck_top: 86, hold_top: 8, port: "PTLIS", next: "MAAGA", ports: ["MAAGA", "MACAS", "MAPTM", "ESLPA", "MRNKC"], vessel: "PISTOLOGY THREE", imo: "9990025", voyage: "0147S" } }
+    if which == 0 { Trip { seed: 41, first: 310233, bays: 9, rows: 10, deck_top: 86, hold_top: 10, port: "ESALG", next: "MAAGA", ports: ["MAAGA", "MACAS", "SNDKR", "ESLPA", "ESSCT"], vessel: "TAGHAZOUT BAY", imo: "9990013", voyage: "2652S" } }
+    else { Trip { seed: 97, first: 520871, bays: 8, rows: 8, deck_top: 86, hold_top: 8, port: "PTLIS", next: "MAAGA", ports: ["MAAGA", "MACAS", "MAPTM", "ESLPA", "MRNKC"], vessel: "TAFRAOUT STAR", imo: "9990025", voyage: "0147S" } }
 }
 const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
 const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
@@ -249,7 +249,7 @@ priv fn put_level(mut b: std.bytes.Bytes, pair: u64, aft: u64, deck: bool) {
 pub fn ship_plan() -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("{\"$$schema\":\"https://raw.githubusercontent.com/tedivo/OpenVesselDefinition/master/schema.json\",\"$$schemaId\":\"OpenVesselDefinition\",\"version\":\"2.0.0\",")
-    b.push_str("\"shipData\":{\"shipName\":\"PISTOLOGY ONE\",\"imoCode\":\"9990001\",\"shipClass\":\"PISTOLOGY\",\"loa\":222000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
+    b.push_str("\"shipData\":{\"shipName\":\"ATLAS ARGANIA\",\"imoCode\":\"9990001\",\"shipClass\":\"ARGANIA\",\"loa\":222000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
     for pair in 0..PAIRS {
         for aft in 0..2 {
             for deck in [true, false] {
