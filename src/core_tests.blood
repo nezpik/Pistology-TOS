@@ -440,6 +440,35 @@ test "the container yard keeps to its plan, on land and behind the cranes" {
     assert rows == 108
 }
 
+test "addresses in the yard follow the report's pattern and match what is drawn" {
+    let zones = pistology.yard.zones()
+    // Base B holds 20 ft containers, base C 40 ft ones, which go by the even pile.
+    assert pistology.yard.address(zones[1], 11, 0, 6) == "B012A07"
+    assert pistology.yard.address(zones[2], 0, 2, 0) == "C001C02"
+    let s = pistology.port.scene(9)
+    for i in 0..s.yard.len() {
+        let p = s.yard[i].clone()
+        if p.places == 0 {
+            assert p.addresses.is_empty()
+            continue
+        }
+        let level = p.rows * p.places
+        assert p.addresses.len() == level * 3 && p.stock.len() == level * 3
+        for k in 0..p.stock.len() {
+            if p.feet == 40 { assert p.addresses[k].ends_with("2") || p.addresses[k].ends_with("4") || p.addresses[k].ends_with("6") || p.addresses[k].ends_with("8") || p.addresses[k].ends_with("0") }
+            if p.stock[k] < 0 { continue }
+            // Nothing floats, and the box stands where its address says.
+            if k >= level { assert p.stock[k - level] >= 0 }
+            let at = p.stock[k].to_u64() * 10
+            let row = (k % level / p.places).to_f64() + 0.5
+            let place = (k % p.places).to_f64() + 0.5
+            assert std.f64.abs(s.boxes[at] - (p.x + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
+            assert std.f64.abs(s.boxes[at + 2] - (p.z + p.wide / 2.0 - place * p.wide / p.places.to_f64())) < 0.03
+            assert std.f64.abs(s.boxes[at + 1] - (6.35 + (k / level).to_f64() * p.tall + s.boxes[at + 4] / 2.0)) < 0.03
+        }
+    }
+}
+
 test "ships sail one at a time through the entrance and never touch each other or the land" {
     let ships: Vec<pistology.traffic.Vessel> = [
         vessel(222.0, 30.0, 10.3, .Leaves), vessel(243.0, 32.0, 10.0, .Arrives), vessel(172.0, 29.0, 9.0, .Leaves),

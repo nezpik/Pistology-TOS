@@ -71,3 +71,19 @@ pub fn places(z: Zone) -> u64 {
     let r = rect(z)
     ((r.to - r.from + 0.3) / (z.box + 0.3)).to_u64()
 }
+
+/// Two or three digits, as addresses are written.
+priv fn padded(n: u64, wide: u64) -> str {
+    let s = "$n"
+    while s.len() < wide { s = "0$s" }
+    s
+}
+
+/// The address of a full container in a base, such as B012A07: the base, the row on three digits, the
+/// level from A at the bottom, the pile on two. `row`, `level` and `place` count from 0. A 40 ft
+/// container takes two piles and goes by the second, so its number is always even.
+pub fn address(z: Zone, row: u64, level: u64, place: u64) -> str {
+    let levels = ["A", "B", "C"]
+    let pile = if z.box > TEU + 1.0 { place * 2 + 2 } else { place + 1 }
+    "${z.code}${padded(row + 1, 3)}${levels[level]}${padded(pile, 2)}"
+}

@@ -187,7 +187,7 @@ function setHarbour() {
   harbour.plan = core.sail(harbour.tide, fleet.map(f => { const L = f.doc.layout; return [L.loa, L.beam, L.draft, (L.bow + L.stern) / 2, L.depth - L.draft, f.does, f.berth, f.turned ? 1 : 0]; }));
   harbour.plan.ships.forEach((s, i) => renderer.setMesh(fleet[i].gpu.lines, s.vertices, s.indexes));
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
-  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map(p => el('span', {}, p.code))); }
+  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); paintYard(); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
   $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
@@ -213,7 +213,7 @@ function play(on) {
   };
   requestAnimationFrame(step);
 }
-function berthAt(i) { here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
+function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 function placeNames(m) {
   const box = $('berths'), on = harbour.on && !isolate, show = on && cam.dist > 420; box.hidden = !show; $('plots').hidden = !on; if (!on) return;
   const w = $('gl').clientWidth, h = $('gl').clientHeight, P = renderer.port.pose, n = harbour.scene.labels.length;
@@ -240,13 +240,8 @@ function placeNames(m) {
 function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
   ride = view !== 'port' && view !== 'yard'; follow = null;
-  if (view === 'yard') {
-    // As on its plan: from above, with the quay along the foot.
-    // It fills what the colour key leaves free beside it.
-    const w = $('gl').clientWidth, key = $('colours').offsetWidth + 12, l = key > w * .7 ? 0 : key, tan = Math.tan(.35), dist = Math.max(235 / (tan * a) * w / (w - l), 165 / tan);
-    const P = renderer.port.pose, [x, z] = turnBy(465, 109 - l / w * dist * tan * a, P[3]);
-    Object.assign(cam, { yaw: Math.PI + P[3], pitch: 1.3, dist, x: x + P[0], y: 0, z: z + P[2] }); return redraw();
-  }
+  // As on its plan: from above, with the quay along the foot.
+  if (view === 'yard') return overYard(465, 109, 235, 165, 1.3);
   if (!ride) {
     if (harbour.plan.length > 0) { follow = {}; return place(); }
     const P = renderer.port.pose, [x, z] = turnBy(-67, -6, P[3]);
@@ -258,6 +253,74 @@ function look(view) {
   if (harbour.on && here().turned && view !== 'top') to[0] = -to[0];
   Object.assign(cam, { yaw: to[0], pitch: to[1], dist: to[2], x: (L.bow + L.stern) / 2, y: to[3], z: 0 }); redraw();
 }
+// Looks down on a part of the yard, `wide` and `deep` metres each way from the middle, in what the colour key leaves free beside it.
+function overYard(x, z, wide, deep, pitch) {
+  ride = false; follow = null;
+  const w = $('gl').clientWidth, a = w / $('gl').clientHeight, key = $('colours').offsetWidth + 12, l = key > w * .7 ? 0 : key, tan = Math.tan(.35), dist = Math.max(wide / (tan * a) * w / (w - l), deep / tan);
+  const P = renderer.port.pose, [u, v] = turnBy(x, z - l / w * dist * tan * a, P[3]);
+  Object.assign(cam, { yaw: Math.PI + P[3], pitch, dist, x: u + P[0], y: 0, z: v + P[2] }); redraw();
+}
+
+// ---- The yard ----
+// The zone looked at, the level shown and the place picked, as a number in the zone's `addresses`.
+const park = { zone: -1, level: 0, at: -1 };
+const FULL = [.78, .16, .16];
+// Shows the picked zone up to its level, that level in red as in its grid, and rings the picked place.
+function paintYard() {
+  const s = harbour.scene, z = s.yard[park.zone]; let boxes = s.boxes;
+  if (z?.places) {
+    boxes = Float32Array.from(s.boxes); const n = z.rows * z.places;
+    z.stock.forEach((b, k) => { const l = Math.floor(k / n); if (b < 0 || l < park.level) return; if (l > park.level) boxes.fill(0, b * 10 + 3, b * 10 + 6); else boxes.set([...FULL, k === park.at ? 2 : 1], b * 10 + 6); });
+    if (park.at >= 0 && z.stock[park.at] < 0) {
+      const k = park.at % n, h = z.tall - .04, row = Math.floor(k / z.places), i = k % z.places;
+      boxes = Float32Array.from([...boxes, z.x + z.deep / 2 - (row + .5) * z.deep / z.rows, 6.35 + park.level * z.tall + h / 2, z.z + z.wide / 2 - (i + .5) * z.wide / z.places, 2.44, h, z.feet === 40 ? 12.19 : 6.06, 1, .69, .07, .9]);
+    }
+  }
+  renderer.setInstances(renderer.gear, boxes);
+  [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === park.zone));
+}
+function zoneAt(i, at = -1) {
+  const far = i !== park.zone, z = harbour.scene.yard[i], n = z.rows * z.places;
+  park.zone = i; park.at = at; if (at >= 0) park.level = Math.floor(at / n); else if (far) park.level = 0;
+  tab = 'port'; paintYard(); drawPanel(); if (far) { $('panel').scrollTop = 0; overYard(z.x, z.z, z.wide / 2 + 12, z.deep / 2 + 12, 1.1); } else redraw();
+}
+function leaveZone() { if (park.zone < 0) return; park.zone = park.at = -1; paintYard(); redraw(); }
+// `B012A07`, also typed with the letter O as in the terminal's own screens. Null when `q` is no address.
+function findPlace(q) {
+  const m = /^([A-F])([0O]\d\d)([A-C])(\d\d)$/.exec(q); if (!m) return null;
+  if (!harbour.on) showHarbour(true);
+  const code = m[1] + m[2].replace('O', '0') + m[3] + m[4], i = harbour.scene.yard.findIndex(z => z.code === m[1]); return [i, harbour.scene.yard[i].addresses.indexOf(code)];
+}
+function zonePanel() {
+  const z = harbour.scene.yard[park.zone], back = el('button', { onclick: () => { leaveZone(); drawPanel(); } }, t('Back to the port'));
+  const head = el('div', { className: 'bar' }, el('h2', {}, z.places ? t`Base ${z.code}` : z.code), back);
+  if (!z.places) return [head, el('p', {}, say(z.use)), z.rows ? el('p', { className: 'note' }, t`${z.rows} rows`) : null, el('p', { className: 'note' }, t('Only full containers in bases A to F have an address. This zone has none.'))].filter(Boolean);
+  const n = z.rows * z.places, from = park.level * n, stock = z.stock.slice(from, from + n), full = stock.filter(b => b >= 0).length, sw = (c, text) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, text); };
+  const levels = el('div', { className: 'set', role: 'group' }, ...['A', 'B', 'C'].map((l, i) => { const b = el('button', { onclick: () => { park.level = i; if (park.at >= 0) park.at = park.at % n + i * n; paintYard(); drawPanel(); redraw(); } }, t`Level ${l}`); b.setAttribute('aria-pressed', i === park.level); return b; }));
+  const code = z.addresses[park.at], picked = code ? el('dl', { id: 'address' }, ...[['Address', code], ['State', t(z.stock[park.at] < 0 ? 'Empty' : 'Full')], ['Base', code[0]], ['Row', code.slice(1, 4)], ['Level', code[4]], ['Pile', code.slice(5)]].flatMap(([a, b]) => [el('dt', {}, t(a)), el('dd', {}, b)])) : el('p', { className: 'note' }, t('Click a place to read its address, or type an address in the search box.'));
+  return [head, el('p', {}, say(z.use) + ' · ' + t`${z.rows} rows`), picked, el('div', { className: 'levels' }, levels, el('div', { className: 'keys' }, sw('#c62828', t`Full: ${num(full)}`), sw('#ffb300', t`Empty spaces: ${num(n - full)}`))), placesDrawing(z, from),
+    el('p', { className: 'note' }, t('An address is the base, the row on three digits, the level (A at the bottom, C on top) and the pile on two.') + (z.feet === 40 ? ' ' + t('A 40 ft container takes two piles and goes by the even one.') : '')),
+    el('p', { className: 'note' }, t('In 3D the levels above are hidden. The containers are made up, and so is the number of piles in a row, which the report does not give. Row 1 is taken to be inland and pile 1 at the right.'))];
+}
+// One level from above, as on the terminal's screen: piles across from the right, rows down.
+function placesDrawing(z, from) {
+  const step = z.feet / 20, piles = z.places * step, L = 28, T = 16, W = 360, cw = (W - L - 2) / z.places, ch = z.feet === 40 ? 22 : 28, H = T + z.rows * ch + 2;
+  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': t`Base ${z.code}` });
+  for (let p = 0; p < piles; p++) s.append(svg('text', { x: W - 2 - (p + .5) * cw / step, y: 11 }, p + 1));
+  for (let r = 0; r < z.rows; r++) {
+    const y = T + r * ch; s.append(svg('text', { x: 12, y: y + ch / 2 + 4 }, r + 1));
+    for (let i = 0; i < z.places; i++) {
+      const k = from + r * z.places + i, code = z.addresses[k], full = z.stock[k] >= 0, x = W - 2 - (i + 1) * cw, on = k === park.at;
+      const g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': `${code}, ${t(full ? 'Full' : 'Empty').toLowerCase()}` }), ink = { style: `fill:${full ? '#fff' : '#171300'};font-size:11px;font-weight:600` };
+      g.append(svg('rect', { x: x + 1, y: y + 1, width: cw - 2, height: ch - 2, rx: 1.5, fill: full ? '#c62828' : '#ffb300', ...(on ? { stroke: 'var(--ink)', 'stroke-width': 2.5 } : {}) }));
+      if (full || on) for (const [j, part] of (z.feet === 40 ? [code] : [code.slice(0, 4), code.slice(4)]).entries()) g.append(svg('text', { x: x + cw / 2, y: z.feet === 40 ? y + 15 : y + 12 + j * 11, ...ink }, part));
+      const pick = () => { zoneAt(park.zone, k); $('panel').querySelectorAll('.cell')[r * z.places + i].focus({ preventScroll: true }); };
+      g.addEventListener('click', pick); g.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); }); g.append(svg('title', {}, code)); s.append(g);
+    }
+  }
+  return s;
+}
+
 function flyTo(list) {
   if (!list.length) return;
   follow = null; ride = true;
@@ -365,6 +428,7 @@ function changesPanel() {
 }
 
 function portPanel() {
+  if (harbour.on && park.zone >= 0) return zonePanel();
   const L = doc.layout, m = v => num(v, 1) + ' m';
   if (!harbour.on) return [el('h2', {}, t('Port of Agadir')), el('p', { className: 'note' }, t('Draw the commercial port around the ship and see which berths can take it.')), el('button', { className: 'main', onclick: () => showHarbour(true) }, t('Show the port'))];
   const at = sailing().berth >= 0 ? sailing().berth : Math.max(0, here().berth), fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[at], why = sailing().why;
@@ -381,13 +445,13 @@ function portPanel() {
     el('p', { className: 'note' }, t('A bayplan does not carry the draught. It starts as an estimate, so enter the real one.')),
     el('h3', {}, t('Berths')), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, say(b.name)), el('span', { className: b.level }, say(b.verdict)), el('small', {}, t`${num(b.length)} m long, ${m(b.depth)} deep`))),
     el('div', { className: 'bar' }, el('h3', {}, t('Container yard')), el('button', { onclick: () => look('yard') }, t('See the yard'))),
-    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, say(z.use)), el('td', {}, z.rows ? t`${z.rows} rows` : '')))),
+    ...harbour.scene.yard.map((z, i) => el('button', { className: 'row plot', onclick: () => zoneAt(i) }, el('b', {}, z.code), el('span', {}, say(z.use)), el('small', {}, z.rows ? t`${z.rows} rows` : ''))),
     el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.')),
     el('h3', {}, t('Ships that called in 2026')), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || t('This ship'), 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, t(r[1]))), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, t(c))))))),
     L.loa > 243.5 ? el('p', { className: 'note warn' }, t('Longer than the longest container ship found in the 2026 calls. Ask the harbour master.')) : null,
     el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
-function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
+function showHarbour(on) { if (!on && harbour.scene) leaveZone(); harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
 
 // ---- Ships ----
 const DOES = ['Leaves', 'Arrives', 'Stays'];
@@ -434,7 +498,7 @@ function openMany(list, add) {
   const good = [], bad = [];
   for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(() => `${sample ? t(name) : name}: ${say(d.error)}`); }
   if (!good.length) return banner(bad, true);
-  stash(); if (doc) calm();
+  stash(); if (doc) calm(); if (harbour.scene) leaveZone();
   const old = add ? [] : fleet, twice = [], same = (a, b) => (a.doc.imo && a.doc.imo === b.doc.imo) || (a.doc.vessel && norm(a.doc.vessel) === norm(b.doc.vessel));
   if (!add) fleet = [];
   for (const f of good) {
@@ -498,6 +562,7 @@ function load(next, ports = next.edi ? [] : order) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
   if (!d.ok) return banner([() => say(d.error)], true);
   if (d.ship_error && next.ship) return banner([() => say(d.ship_error)], true);
+  if (harbour.scene) leaveZone();
   if (next.edi) { const f = newShip(e, s, isSample, d); for (const x of fleet) renderer.dropShip(x.gpu); fleet = [f]; active = 0; renderer.ship = f.gpu; harbour.on = [d.port, d.next_port].includes('MAAGA'); harbour.time = 0; last = null; play(false); }
   edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
   if ($('mode').value === 'change') $('mode').value = 'pod';
@@ -598,7 +663,7 @@ $('play').onclick = () => { if (!harbour.playing && ride && fleet.length > 1) lo
 $('when').oninput = () => { play(false); setTime(+$('when').value); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
-$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else { const asked = $('q').value; banner([() => t`${asked} is not in this plan.`]); }; };
+$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const place = findPlace(q); if (place) { if (place[1] >= 0) { banner(); return zoneAt(...place); } const asked = $('q').value; return banner([() => t`${asked} is not an address in this yard.`]); } const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (u) { banner(); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else { const asked = $('q').value; banner([() => t`${asked} is not in this plan.`]); }; };
 const tipText = u => `${u.known ? u.id || t('Number not given') : t`On board before ${doc.port}`}\n${typeText(u)}${u.kg ? ' · ' + tonnes(u.kg) : u.known ? ' · ' + t('no weight') : ''}${u.pod ? ' · ' + u.pod : ''}\n${t`Bay ${u.bay} row ${u.row} tier ${u.tier}`}`;
 const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
@@ -615,6 +680,17 @@ function shipAt(e) {
   });
   return best;
 }
+// The yard container under the pointer as [zone, address number], or null. `i` is the unit found aboard, which wins when it is nearer.
+function placeUnder(e, i = -1) {
+  if (!harbour.on || isolate) return null;
+  const r = canvas.getBoundingClientRect(), P = renderer.port.pose, c = camArray(), S = harbour.scene, seen = [], who = []; let n = 0;
+  const [u, w] = turnBy(cam.x - P[0], cam.z - P[2], -P[3]); c[0] -= P[3]; c[3] = u; c[4] -= P[1]; c[5] = w;
+  S.yard.forEach((z, a) => z.stock.forEach((b, k) => { if (b < 0 || a === park.zone && k >= (park.level + 1) * z.rows * z.places) return; const B = S.boxes; seen.push(...B.slice(b * 10, b * 10 + 6), 1); who.push([a, k]); }));
+  const hit = core.pick(c, new Float32Array(seen), (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); if (hit < 0) return null;
+  const eye = q => [q[3] + Math.cos(q[1]) * Math.cos(q[0]) * q[2], q[4] + Math.sin(q[1]) * q[2], q[5] + Math.cos(q[1]) * Math.sin(q[0]) * q[2]], away = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  if (i >= 0) { const b = doc.units[i]; if (away([b.x, b.y, b.z], eye(camArray())) < away(seen.slice(hit * 7, hit * 7 + 3), eye(c))) return null; }
+  return who[hit];
+}
 const zoom = f => { follow = null; cam.dist = Math.min(harbour.on ? 6000 : 1200, Math.max(12, cam.dist * f)); };
 canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (pointers.size === 1) moved = 0; spread = 0; $('tip').hidden = true; };
 canvas.onpointermove = e => {
@@ -626,12 +702,12 @@ canvas.onpointermove = e => {
   else { cam.yaw += dx * .006; cam.pitch = Math.min(1.5, Math.max(-.35, cam.pitch + dy * .006)); }
   redraw();
 };
-const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), other = i < 0 ? shipAt(e) : -1; if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
+const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), place = placeUnder(e, i), other = i < 0 ? shipAt(e) : -1; if (place) zoneAt(...place); else if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
 canvas.onpointerup = lift; canvas.onpointercancel = lift; canvas.onpointerleave = () => { hover = null; $('tip').hidden = true; };
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * (e.deltaMode ? .04 : .0012))); redraw(); }, { passive: false });
 canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
-function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(); t.hidden = i < 0; canvas.style.cursor = i < 0 ? '' : 'pointer'; if (i < 0) return; t.textContent = tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
+function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(), place = placeUnder(e, i), any = i >= 0 || place; t.hidden = !any; canvas.style.cursor = any ? 'pointer' : ''; if (!any) return; t.textContent = place ? harbour.scene.yard[place[0]].addresses[place[1]] : tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner([() => t('The graphics card dropped the 3D view. Reload the page to get it back.')], true); });
 

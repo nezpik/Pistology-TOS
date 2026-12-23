@@ -122,7 +122,25 @@ pub struct Label { pub id: str, pub name: str, pub x: f64, pub y: f64, pub z: f6
 
 /// A part of the container yard: its code, what it is for, and where its name goes.
 @derive(std.Json)
-pub struct Plot { pub code: str, pub use: str, pub rows: u64, pub x: f64, pub y: f64, pub z: f64 }
+pub struct Plot {
+    pub code: str
+    pub use: str
+    pub rows: u64
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    /// Along the quay and inland, in metres.
+    pub wide: f64
+    pub deep: f64
+    /// For a base: container places in a row, their length in feet, and how high a level is.
+    pub places: u64 = 0
+    pub feet: u64 = 0
+    pub tall: f64 = 0.0
+    /// Every address, level by level from the bottom, row by row from the inland side, place by place
+    /// from the east, and for each the number of its box in `boxes`, or -1 where it is empty.
+    pub addresses: Vec<str> = []
+    pub stock: Vec<i64> = []
+}
 
 @derive(std.Json)
 pub struct Scene {
@@ -480,6 +498,7 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
         let wide = r.to - r.from
         let deep = r.far - r.near
         let high: f64 = 0.0
+        let plot = Plot { code: z.code.clone(), use: z.use.clone(), rows: z.rows, x: 0.0, y: 0.0, z: 0.0, wide, deep }
         match z.kind {
             .Base => {
                 s.paint(q, r, 0.2, if z.code == "E" || z.code == "F" { PLAN_GREEN } else { PLAN_BLUE })
@@ -488,6 +507,17 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
                 let step = wide / n.to_f64()
                 let cold = z.code == "A" || z.code == "B"
                 let tall: f64 = if cold { 2.9 } else { 2.59 }
+                plot.places = n
+                plot.feet = if z.box > pistology.yard.TEU + 1.0 { 40 } else { 20 }
+                plot.tall = tall
+                for level in 0..pistology.yard.FULL_HIGH {
+                    for row in 0..z.rows {
+                        for i in 0..n {
+                            plot.addresses.push(pistology.yard.address(z, row, level, i))
+                            plot.stock.push(-1)
+                        }
+                    }
+                }
                 for row in 0..z.rows {
                     let t = r.near + (row.to_f64() + 0.5) * pitch
                     if row > 0 { s.paint(q, pistology.yard.Rect { from: r.from, to: r.to, near: t - pitch / 2.0 - 0.35, far: t - pitch / 2.0 + 0.35 }, 0.35, ROAD) }
@@ -495,6 +525,7 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
                     for i in 0..n {
                         let stack = if busy == 0 { 0 } else { d.roll(pistology.yard.FULL_HIGH + 1) }
                         for k in 0..stack {
+                            plot.stock[(k * z.rows + z.rows - 1 - row) * n + i] = (s.boxes.len() / 10).to_i64()
                             s.stow(q, r.from + (i.to_f64() + 0.5) * step, t, y + 0.2 + k.to_f64() * tall, [z.box, tall - 0.04, pistology.yard.WIDE], if cold { REEFER } else { TINTS[d.roll(5)] })
                         }
                     }
@@ -571,7 +602,10 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
             }
         }
         let at = q.put(on.spot(mid, inland))
-        s.yard.push(Plot { code: z.code.clone(), use: z.use.clone(), rows: z.rows, x: pistology.round2(at.x), y: pistology.round2(y + high), z: pistology.round2(at.y) })
+        plot.x = pistology.round2(at.x)
+        plot.y = pistology.round2(y + high)
+        plot.z = pistology.round2(at.y)
+        s.yard.push(plot)
     }
     for c in [(0u64, 9u64, 0.0f64), (2, 4, 8.8), (4, 6, 0.0)] {
         let z = pistology.yard.zones()[c.0].clone()

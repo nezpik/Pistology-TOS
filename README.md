@@ -80,8 +80,10 @@ Where the figures come from:
 
 The cold store, Magasin C, the workshop (Atelier) and the operations office (EXP) are there too. Full containers stand up to three high and empty ones up to four; straddle carriers move them.
 
+Click a zone's label, or its line in the Port tab, to go to it. Bases A to F then show every address, one level at a time, with full and empty places counted. Click a place in the grid or a container in 3D to read its address, or type an address in the search box. An address such as `B012A07` is base B, row 012, level A (the lowest of three) and pile 07. A 40 ft container takes two piles and goes by the even one.
+
 - **Fitted:** the plan has no scale. Its widths are drawn at 0.3 m a unit and its depths adjusted to the ground between the crane tracks, the main road and the back road. Service roads on OpenStreetMap that cross a zone are left out.
-- **Made up:** what stands in each row, the number of places in a row, the fence and where the machines are.
+- **Made up:** what stands in each row, the number of places in a row, which end of a base rows and piles are counted from, the fence and where the machines are.
 
 ### Several ships
 
