@@ -120,6 +120,10 @@ pub fn fits(loa: f64, draft: f64, tide: f64) -> Vec<Fit> {
 @derive(std.Json)
 pub struct Label { pub id: str, pub name: str, pub x: f64, pub y: f64, pub z: f64 }
 
+/// A part of the container yard: its code, what it is for, and where its name goes.
+@derive(std.Json)
+pub struct Plot { pub code: str, pub use: str, pub rows: u64, pub x: f64, pub y: f64, pub z: f64 }
+
 @derive(std.Json)
 pub struct Scene {
     /// x, y, z, nx, ny, nz, paint per vertex. A paint of 100 or more marks what floats with the tide.
@@ -131,6 +135,7 @@ pub struct Scene {
     pub up: Vec<f64> = []
     pub down: Vec<f64> = []
     pub labels: Vec<Label> = []
+    pub yard: Vec<Plot> = []
 }
 
 const LAND_TOP: f64 = 0.0
@@ -146,6 +151,13 @@ const LINE_ASHORE: f64 = 9.0
 const LINE_ABOARD: f64 = 109.0
 const CRANE: f64 = 10.0
 const BED: f64 = 11.0
+/// The colours of the yard's plan.
+const PLAN_BLUE: f64 = 12.0
+const PLAN_GREEN: f64 = 13.0
+const PLAN_AMBER: f64 = 14.0
+const PLAN_GREY: f64 = 15.0
+const PLAN_SLATE: f64 = 16.0
+const PLAN_WHITE: f64 = 17.0
 
 /// From the map to the scene: `o` is the scene's origin, `ahead` its x axis.
 @derive(Copy)
@@ -322,6 +334,24 @@ priv fn Scene.land(mut s: Scene, q: Pose) {
     }
 }
 
+/// Whether a line on the map runs over any of these parts of the yard.
+priv fn crosses(line: Vec<P>, yard: Vec<pistology.yard.Rect>) -> bool {
+    let on = quay(1)
+    for i in 0..line.len() - 1 {
+        let d = less(line[i + 1], line[i])
+        let long = std.f64.sqrt(dot(d, d))
+        let m: f64 = 0.0
+        while m <= long {
+            let p = less(go(line[i], unit(d), m), on.at)
+            let s = dot(p, on.dir)
+            let t = dot(p, right(on.dir))
+            for r in yard { if s > r.from && s < r.to && t > r.near && t < r.far { return true } }
+            m += 2.0
+        }
+    }
+    false
+}
+
 priv fn Scene.town(mut s: Scene, q: Pose) {
     let at: u64 = 0
     while at < pistology.agadir.BLOCKS.len() {
@@ -342,12 +372,16 @@ priv fn Scene.town(mut s: Scene, q: Pose) {
         let h: f64 = if tank { 18.0 } else if area > 1500.0 { 12.0 } else { 7.0 }
         s.raise(q, ring, QUAY_TOP, QUAY_TOP + h, if tank { TANK } else { WALL }, if tank { TANK } else { ROOF })
     }
+    let yard: Vec<pistology.yard.Rect> = []
+    for z in pistology.yard.zones() { yard.push(pistology.yard.rect(z)) }
     at = 0
     while at < pistology.agadir.ROADS.len() {
         let n = pistology.agadir.ROADS[at].to_u64()
         let half = pistology.agadir.ROADS[at + 1].to_f64() / 2.0
         let line = ring_at(pistology.agadir.ROADS, at + 2, n)
         at += 2 + n * 2
+        // The map's service roads through the yard give way to the yard's own plan.
+        if crosses(line, yard) { continue }
         let y = QUAY_TOP + 0.15
         for i in 0..n - 1 {
             let r = right(unit(less(line[i + 1], line[i])))
@@ -369,8 +403,7 @@ const STEEL: [f64; 3] = [0.78, 0.83, 0.85]
 const BLUE: [f64; 3] = [0.2, 0.42, 0.62]
 const DARK: [f64; 3] = [0.1, 0.11, 0.12]
 
-/// Quay cranes, yard cranes and stacks at the container terminal. Marsa Maroc lists two 40 t gantries
-/// and three yard gantries; where they stand and what is in the yard is made up.
+/// Two quay cranes. Marsa Maroc lists two 40 t gantries; where they stand is made up.
 priv fn Scene.terminal(mut s: Scene, q: Pose) {
     let on = quay(1)
     let y = QUAY_TOP
@@ -400,28 +433,167 @@ priv fn Scene.terminal(mut s: Scene, q: Pose) {
     for i in still..raised { s.up.push(s.boxes[i]) }
     for i in raised..s.boxes.len() { s.down.push(s.boxes[i]) }
     while s.boxes.len() > still { let _ = s.boxes.pop() ?? 0.0 }
+}
+
+const TINTS: [[f64; 3]; 5] = [[0.52, 0.35, 0.29], [0.32, 0.43, 0.54], [0.58, 0.59, 0.56], [0.35, 0.48, 0.41], [0.56, 0.49, 0.33]]
+const REEFER: [f64; 3] = [0.8, 0.82, 0.82]
+const AMBER: [f64; 3] = [0.86, 0.6, 0.12]
+
+/// A container in the yard, drawn with ribs like those aboard.
+priv fn Scene.stow(mut s: Scene, q: Pose, s0: f64, t: f64, low: f64, size: [f64; 3], tint: [f64; 3]) {
+    s.block(q, quay(1), s0, t, low, size, tint)
+    let _ = s.boxes.pop() ?? 0.0
+    s.boxes.push(1.0)
+}
+
+/// Paint on the ground `from` to `to` along Quai Nord and `near` to `far` inland.
+priv fn Scene.paint(mut s: Scene, q: Pose, r: pistology.yard.Rect, up: f64, colour: f64) {
+    let on = quay(1)
+    let y = QUAY_TOP + up
+    s.quad(q, [on.spot(r.from, r.near), on.spot(r.to, r.near), on.spot(r.to, r.far), on.spot(r.from, r.far)], [y, y, y, y], P { x: 0.0, y: 0.0 }, 1.0, colour)
+}
+
+/// A straddle carrier over a row, 13 m high to pass a box over two others.
+priv fn Scene.straddle(mut s: Scene, q: Pose, c: f64, t: f64, lifts: f64) {
+    let on = quay(1)
+    let y = QUAY_TOP
+    for side in [-1.8f64, 1.8] {
+        s.block(q, on, c, t + side, y, [9.4, 1.3, 0.8], DARK)
+        for along in [-4.0f64, 4.0] { s.block(q, on, c + along, t + side, y + 1.3, [0.7, 11.0, 0.7], AMBER) }
+        s.block(q, on, c, t + side, y + 12.3, [9.4, 0.9, 0.7], AMBER)
+    }
+    for along in [-4.0f64, 4.0] { s.block(q, on, c + along, t, y + 12.3, [0.7, 0.9, 3.6], AMBER) }
+    s.block(q, on, c + 3.6, t - 1.2, y + 10.0, [1.8, 2.2, 1.5], STEEL)
+    if lifts > 0.0 { s.stow(q, c, t, y + lifts, [pistology.yard.FEU, 2.59, pistology.yard.WIDE], TINTS[0]) }
+}
+
+/// The container yard, laid out like Marsa Maroc's plan. What stands in it, the building heights, the
+/// fence and the machines are made up; no stack is higher than the yard allows.
+priv fn Scene.yard(mut s: Scene, q: Pose) {
+    let on = quay(1)
+    let y = QUAY_TOP
     let d = Dice { s: 30422596 }
-    let tints: [[f64; 3]; 5] = [[0.38, 0.27, 0.23], [0.24, 0.32, 0.4], [0.44, 0.45, 0.43], [0.27, 0.36, 0.31], [0.42, 0.37, 0.26]]
-    for lane in 0..4 {
-        for bay in 0..32 {
-            if bay % 11 == 10 { continue }
-            let busy = d.roll(5)
-            for row in 0..6 {
-                let high = if busy == 0 { 0 } else { d.roll(5) }
-                for k in 0..high {
-                    s.block(q, on, 50.0 + bay.to_f64() * 12.9, 56.0 + lane.to_f64() * 30.0 + row.to_f64() * 2.75, y + k.to_f64() * 2.59, [12.19, 2.55, 2.44], tints[d.roll(5)])
+    for z in pistology.yard.zones() {
+        let r = pistology.yard.rect(z)
+        let mid = (r.from + r.to) / 2.0
+        let inland = (r.near + r.far) / 2.0
+        let wide = r.to - r.from
+        let deep = r.far - r.near
+        let high: f64 = 0.0
+        match z.kind {
+            .Base => {
+                s.paint(q, r, 0.2, if z.code == "E" || z.code == "F" { PLAN_GREEN } else { PLAN_BLUE })
+                let pitch = deep / z.rows.to_f64()
+                let n = pistology.yard.places(z)
+                let step = wide / n.to_f64()
+                let cold = z.code == "A" || z.code == "B"
+                let tall: f64 = if cold { 2.9 } else { 2.59 }
+                for row in 0..z.rows {
+                    let t = r.near + (row.to_f64() + 0.5) * pitch
+                    if row > 0 { s.paint(q, pistology.yard.Rect { from: r.from, to: r.to, near: t - pitch / 2.0 - 0.35, far: t - pitch / 2.0 + 0.35 }, 0.35, ROAD) }
+                    let busy = d.roll(5)
+                    for i in 0..n {
+                        let stack = if busy == 0 { 0 } else { d.roll(pistology.yard.FULL_HIGH + 1) }
+                        for k in 0..stack {
+                            s.stow(q, r.from + (i.to_f64() + 0.5) * step, t, y + 0.2 + k.to_f64() * tall, [z.box, tall - 0.04, pistology.yard.WIDE], if cold { REEFER } else { TINTS[d.roll(5)] })
+                        }
+                    }
                 }
+                high = 3.0 * tall
+            }
+            .Packing => {
+                s.paint(q, r, 0.2, PLAN_BLUE)
+                let n = (deep / (z.box + 1.0)).to_u64()
+                for row in 0..z.rows {
+                    let c = r.from + (row.to_f64() + 0.5) * wide / z.rows.to_f64()
+                    for i in 0..n {
+                        if d.roll(3) == 0 { continue }
+                        s.stow(q, c, r.near + (i.to_f64() + 0.5) * deep / n.to_f64(), y + 0.2, [pistology.yard.WIDE, 2.55, z.box], TINTS[d.roll(5)])
+                    }
+                }
+                high = 3.0
+            }
+            .Depot => {
+                s.paint(q, r, 0.2, PLAN_SLATE)
+                // Empties stand block to block, six rows to a lane.
+                let n = pistology.yard.places(z)
+                let step = wide / n.to_f64()
+                let row: u64 = 0
+                let t = r.near + 1.6
+                while t + 1.3 < r.far {
+                    for i in 0..n {
+                        for k in 0..d.roll(pistology.yard.EMPTY_HIGH) + 1 {
+                            s.stow(q, r.from + (i.to_f64() + 0.5) * step, t, y + 0.2 + k.to_f64() * 2.59, [z.box, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)])
+                        }
+                    }
+                    row += 1
+                    t += if row % 6 == 0 { 10.0 } else { 2.6 }
+                }
+                high = 4.0 * 2.59
+            }
+            .Repair => {
+                s.paint(q, r, 0.2, PLAN_GREY)
+                let c = r.from + 9.0
+                while c + 7.0 < r.to {
+                    if d.roll(3) != 0 { s.stow(q, c, r.near + 4.0 + d.roll(3).to_f64() * (deep - 8.0) / 2.0, y + 0.2, [pistology.yard.FEU, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)]) }
+                    c += 15.5
+                }
+                high = 3.0
+            }
+            .Building => {
+                high = if z.code == "EXP" { 7.0 } else if z.code == "Magasin C" { 9.0 } else { 11.0 }
+                s.raise(q, [on.spot(r.from, r.near), on.spot(r.from, r.far), on.spot(r.to, r.far), on.spot(r.to, r.near)], y, y + high, WALL, PLAN_AMBER)
+                // Loading doors on the side of the main road.
+                let doors = if z.code == "EXP" { 0u64 } else { (wide / 12.0).to_u64() }
+                for i in 0..doors { s.block(q, on, r.from + (i.to_f64() + 0.5) * wide / doors.to_f64(), r.near - 0.1, y, [4.0, 4.5, 0.3], DARK) }
+            }
+            .Exchange => {
+                s.paint(q, r, 0.2, PLAN_WHITE)
+                s.paint(q, pistology.yard.Rect { from: r.from + 0.4, to: r.to - 0.4, near: r.near + 0.4, far: r.far - 0.4 }, 0.35, ROAD)
+                // Trucks waiting for the straddle carriers.
+                for i in 0..2 {
+                    let c = r.from + (i.to_f64() + 0.5) * wide / 2.0
+                    s.block(q, on, c, inland + 1.5, y + 0.9, [2.4, 0.4, 13.0], DARK)
+                    s.block(q, on, c, inland - 7.0, y + 0.5, [2.5, 2.9, 2.4], if i == 0 { STEEL } else { BLUE })
+                    if i == 0 { s.stow(q, c, inland + 1.8, y + 1.3, [pistology.yard.WIDE, 2.55, pistology.yard.FEU], TINTS[d.roll(5)]) }
+                }
+                high = 4.0
+            }
+            .Customs => {
+                s.paint(q, r, 0.2, PLAN_WHITE)
+                let m = r.from + 1.2
+                while m + 1.2 < r.to {
+                    s.paint(q, pistology.yard.Rect { from: m, to: m + 1.2, near: r.near, far: r.far }, 0.35, ROAD)
+                    m += 2.4
+                }
+                for i in 0..2 { s.stow(q, r.from + 7.0 + i.to_f64() * 20.0, inland, y + 0.35, [pistology.yard.FEU, 2.55, pistology.yard.WIDE], TINTS[d.roll(5)]) }
+                high = 3.0
             }
         }
+        let at = q.put(on.spot(mid, inland))
+        s.yard.push(Plot { code: z.code.clone(), use: z.use.clone(), rows: z.rows, x: pistology.round2(at.x), y: pistology.round2(y + high), z: pistology.round2(at.y) })
     }
-    for g in 0..3 {
-        let c = 120.0 + g.to_f64() * 130.0
-        let t = 53.0 + g.to_f64() * 30.0
-        for along in [-3.5f64, 3.5] {
-            for side in [0.0f64, 23.0] { s.block(q, on, c + along, t + side, y, [0.9, 17.0, 0.9], STEEL) }
-            s.block(q, on, c + along, t + 11.5, y + 17.0, [1.0, 1.6, 25.0], STEEL)
+    for c in [(0u64, 9u64, 0.0f64), (2, 4, 8.8), (4, 6, 0.0)] {
+        let z = pistology.yard.zones()[c.0].clone()
+        let r = pistology.yard.rect(z)
+        s.straddle(q, r.from + 1.5 * (r.to - r.from) / pistology.yard.places(z).to_f64(), r.near + (c.1.to_f64() + 0.5) * (r.far - r.near) / z.rows.to_f64(), c.2)
+    }
+    s.straddle(q, 180.0, 44.0, 3.0)
+    // The yard is closed: a fence along the back and both ends, open at the quay and at the main road.
+    let fence: [(f64, f64, f64, f64); 6] = [
+        (357.0, 34.0, 357.0, 137.0), (357.0, 149.0, 357.0, 204.8), (357.0, 204.8, -13.0, 294.5),
+        (-26.0, 294.0, -75.0, 243.0), (-75.0, 243.0, -75.0, 150.5), (-15.2, 137.0, -15.2, 34.0),
+    ]
+    for f in fence {
+        let a = on.spot(f.0, f.1)
+        let b = on.spot(f.2, f.3)
+        for h in [0.7f64, 1.6, 2.5] { s.beam(q, a, y + h, b, y + h, 0.14, WALL, WALL) }
+        let run = less(b, a)
+        let n = (std.f64.sqrt(dot(run, run)) / 8.0).to_u64() + 1
+        for i in 0..n + 1 {
+            let k = i.to_f64() / n.to_f64()
+            s.block(q, on, f.0 + (f.2 - f.0) * k, f.1 + (f.3 - f.1) * k, y, [0.18, 2.7, 0.18], STEEL)
         }
-        s.block(q, on, c, t + 8.0, y + 16.0, [6.0, 1.6, 3.0], BLUE)
     }
 }
 
@@ -503,6 +675,7 @@ pub fn scene(alone: u64) -> Scene {
     s.town(q)
     s.furniture(q)
     s.terminal(q)
+    s.yard(q)
     // MSC Olia, CMA CGM Dakhla and Pan Topaz.
     if alone < all.len() {
         if alone != 0 { s.neighbour(q, quay(1), 249.0, 231.0, 32.0, true) }

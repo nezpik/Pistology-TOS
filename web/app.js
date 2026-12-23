@@ -136,7 +136,7 @@ function refresh() {
 }
 let queued = false;
 const camArray = () => new Float64Array([cam.yaw, cam.pitch, cam.dist, cam.x, cam.y, cam.z, $('gl').clientWidth / Math.max(1, $('gl').clientHeight)]);
-function redraw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (doc) { const m = core.camera(camArray()); renderer.draw(m, !isolate); placeBerths(m); } }); }
+function redraw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (doc) { const m = core.camera(camArray()); renderer.draw(m, !isolate); placeNames(m); } }); }
 // ---- Port and sailing ----
 // The view is drawn from the ship on screen, so the port and the other ships are placed against it.
 const turnBy = (x, z, a) => [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
@@ -182,12 +182,12 @@ function keepInView(at, me, t) {
 }
 function moveCam(a, b) { const [x, z] = turnBy(cam.x, cam.z, a[2]), [u, w] = turnBy(x + a[0] - b[0], z + a[1] - b[1], -b[2]); cam.x = u; cam.z = w; cam.yaw += a[2] - b[2]; }
 function setHarbour() {
-  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = $('sail').hidden = !harbour.on; renderer.ships = fleet.map(f => f.gpu);
+  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = $('park').hidden = $('sail').hidden = !harbour.on; renderer.ships = fleet.map(f => f.gpu);
   if (!harbour.on) { play(false); return place(); }
   harbour.plan = core.sail(harbour.tide, fleet.map(f => { const L = f.doc.layout; return [L.loa, L.beam, L.draft, (L.bow + L.stern) / 2, L.depth - L.draft, f.does, f.berth, f.turned ? 1 : 0]; }));
   harbour.plan.ships.forEach((s, i) => renderer.setMesh(fleet[i].gpu.lines, s.vertices, s.indexes));
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
-  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); }
+  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map(p => el('span', {}, p.code))); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
   $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, l.name), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
@@ -214,13 +214,18 @@ function play(on) {
   requestAnimationFrame(step);
 }
 function berthAt(i) { here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
-function placeBerths(m) {
-  const box = $('berths'), show = harbour.on && !isolate && cam.dist > 420; box.hidden = !show; if (!show) return;
+function placeNames(m) {
+  const box = $('berths'), on = harbour.on && !isolate, show = on && cam.dist > 420; box.hidden = !show; $('plots').hidden = !on; if (!on) return;
   const w = $('gl').clientWidth, h = $('gl').clientHeight, P = renderer.port.pose, n = harbour.scene.labels.length;
   const put = (b, p) => {
     const at = r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r], d = at(3), x = (at(0) / d + 1) / 2 * w, y = (1 - at(1) / d) / 2 * h;
     b.hidden = d <= 0 || x < 0 || x > w || y < 20 || y > h; b.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; return [x, y];
   };
+  // The yard's names show from near enough to tell its parts apart.
+  const plots = harbour.scene.yard.map(p => { const [x, z] = turnBy(p.x, p.z, P[3]); return [x + P[0], p.y + P[1], z + P[2]]; });
+  $('plots').hidden = plots.some(p => m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15] > 900);
+  if (!$('plots').hidden) plots.forEach((p, i) => put($('plots').children[i], p));
+  if (!show) return;
   // Ships close together get their names stacked.
   const seen = [];
   for (let i = n; i < box.children.length; i++) {
@@ -234,7 +239,14 @@ function placeBerths(m) {
 }
 function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
-  ride = view !== 'port'; follow = null;
+  ride = view !== 'port' && view !== 'yard'; follow = null;
+  if (view === 'yard') {
+    // As on its plan: from above, with the quay along the foot.
+    // It fills what the colour key leaves free beside it.
+    const w = $('gl').clientWidth, key = $('colours').offsetWidth + 12, l = key > w * .7 ? 0 : key, tan = Math.tan(.35), dist = Math.max(235 / (tan * a) * w / (w - l), 165 / tan);
+    const P = renderer.port.pose, [x, z] = turnBy(465, 109 - l / w * dist * tan * a, P[3]);
+    Object.assign(cam, { yaw: Math.PI + P[3], pitch: 1.3, dist, x: x + P[0], y: 0, z: z + P[2] }); return redraw();
+  }
   if (!ride) {
     if (harbour.plan.length > 0) { follow = {}; return place(); }
     const P = renderer.port.pose, [x, z] = turnBy(-67, -6, P[3]);
@@ -367,9 +379,12 @@ function portPanel() {
     el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
     el('p', { className: 'note' }, 'A bayplan does not carry the draught. It starts as an estimate, so enter the real one.'),
     el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
+    el('div', { className: 'bar' }, el('h3', {}, 'Container yard'), el('button', { onclick: () => look('yard') }, 'See the yard')),
+    el('table', {}, ...harbour.scene.yard.map(z => el('tr', {}, el('td', {}, z.code), el('td', {}, z.use), el('td', {}, z.rows ? `${z.rows} rows` : '')))),
+    el('p', { className: 'note' }, 'Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four. What stands in the yard is made up.'),
     el('h3', {}, 'Ships that called in 2026'), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || 'This ship', 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, r[1])), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, c)))))),
     L.loa > 243.5 ? el('p', { className: 'note warn' }, 'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.') : null,
-    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. ' + (fleet.length === 1 ? 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up. ' : '') + 'Building heights, cranes and yard stacks are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
+    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. ' + (fleet.length === 1 ? 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up. ' : '') + 'Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
 function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
 

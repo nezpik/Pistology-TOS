@@ -26,6 +26,7 @@
   <section id="stage" aria-label="Ship in 3D">
     <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
     <div id="berths"></div>
+    <div id="plots" aria-hidden="true"></div>
     <div id="colours">
       <label for="mode">Colour by</label>
       <select id="mode">
@@ -41,7 +42,7 @@
     </div>
     <div id="tools">
       <div class="set" role="group" aria-label="View">
-        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button>
+        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button><button data-view="yard" id="park">Yard</button>
       </div>
       <button id="hull" aria-pressed="false">Solid hull</button>
       <button id="slots" aria-pressed="false">Free slots</button>

@@ -43,7 +43,7 @@ uniform mat4 m; uniform vec4 pose; uniform float tide,sun; out vec3 nn; out vec3
 void main(){ nn=turn(n,pose.w-sun); q=p; w=turn(p,pose.w)+pose.xyz; w.y+=paint>=100.?tide:0.; k=int(mod(paint,100.)+.5); gl_Position=m*vec4(w,1.); }`;
 const PORT_FS = `#version 300 es
 precision highp float; in vec3 nn; in vec3 w; in vec3 q; flat in int k; uniform vec3 eye,sky; uniform float day; out vec4 o;
-const vec3 T[12]=vec3[12](vec3(.36,.36,.34),vec3(.47,.46,.43),vec3(.3,.29,.28),vec3(.5,.52,.52),vec3(.66,.66,.62),vec3(.2,.21,.22),vec3(.24,.28,.31),vec3(.56,.58,.58),vec3(.36,.4,.42),vec3(.8,.76,.6),vec3(.74,.6,.24),vec3(.46,.4,.28));
+const vec3 T[18]=vec3[18](vec3(.36,.36,.34),vec3(.47,.46,.43),vec3(.3,.29,.28),vec3(.5,.52,.52),vec3(.66,.66,.62),vec3(.2,.21,.22),vec3(.24,.28,.31),vec3(.56,.58,.58),vec3(.36,.4,.42),vec3(.8,.76,.6),vec3(.74,.6,.24),vec3(.46,.4,.28),vec3(.1,.3,.62),vec3(.06,.42,.27),vec3(.74,.52,.12),vec3(.5,.52,.55),vec3(.3,.37,.43),vec3(.72,.73,.72));
 void main(){
   vec3 n=normalize(nn), c=T[k]; float far=length(eye-w), l=.55+.42*max(dot(n,normalize(vec3(.35,.85,.5))),0.)+.12*max(dot(n,normalize(vec3(-.5,.2,-.8))),0.);
   if(k==2) c*=.86+.14*step(.5,fract(sin(dot(floor(q.xz/2.6),vec2(12.99,78.23)))*43758.5));

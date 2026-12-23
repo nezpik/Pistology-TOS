@@ -1,0 +1,73 @@
+/// The container yard behind Quai Nord, from a plan of Marsa Maroc's yard. The plan has no scale and is
+/// drawn with the quay along its foot, so `rect` fits it to the ground between the quay and the back road.
+namespace pistology.yard
+
+@derive(Copy)
+pub enum Kind { Base, Depot, Repair, Building, Exchange, Customs, Packing }
+
+/// One piece of the plan. `left`, `top`, `right` and `foot` are where it is drawn, in the plan's own units.
+pub struct Zone {
+    pub code: str
+    pub use: str
+    pub kind: Kind
+    pub left: f64
+    pub top: f64
+    pub right: f64
+    pub foot: f64
+    /// Rows of container places, where the zone has them, and the length of what stands there.
+    pub rows: u64 = 0
+    pub box: f64 = 0.0
+}
+
+/// Metres along the quay and inland of its face.
+@derive(Copy)
+pub struct Rect { pub from: f64, pub to: f64, pub near: f64, pub far: f64 }
+
+pub const TEU: f64 = 6.06
+pub const FEU: f64 = 12.19
+pub const WIDE: f64 = 2.44
+/// Full containers stand up to three high, levels A to C, and empty ones up to four.
+pub const FULL_HIGH: u64 = 3
+pub const EMPTY_HIGH: u64 = 4
+
+/// Row counts and contents are Marsa Maroc's.
+pub fn zones() -> Vec<Zone> {
+    [
+        Zone { code: "A", use: "40 ft reefers", kind: .Base, left: 358.0, top: 804.0, right: 524.0, foot: 984.0, rows: 23, box: FEU },
+        Zone { code: "B", use: "20 ft reefers", kind: .Base, left: 546.0, top: 804.0, right: 737.0, foot: 954.0, rows: 19, box: TEU },
+        Zone { code: "C", use: "40 ft dry", kind: .Base, left: 780.0, top: 804.0, right: 1016.0, foot: 954.0, rows: 20, box: FEU },
+        Zone { code: "D", use: "40 ft dry", kind: .Base, left: 1038.0, top: 804.0, right: 1251.0, foot: 954.0, rows: 19, box: FEU },
+        Zone { code: "E", use: "40 ft dry", kind: .Base, left: 1281.0, top: 804.0, right: 1479.0, foot: 954.0, rows: 14, box: FEU },
+        Zone { code: "F", use: "20 ft dry", kind: .Base, left: 1282.0, top: 664.0, right: 1417.0, foot: 765.0, rows: 11, box: TEU },
+        Zone { code: "ZE", use: "Stuffing and stripping", kind: .Packing, left: 319.0, top: 804.0, right: 345.0, foot: 957.0, rows: 2, box: FEU },
+        Zone { code: "ZI1", use: "Truck interchange", kind: .Exchange, left: 788.0, top: 686.0, right: 824.0, foot: 764.0 },
+        Zone { code: "ZI2", use: "Truck interchange", kind: .Exchange, left: 1200.0, top: 686.0, right: 1241.0, foot: 764.0 },
+        Zone { code: "VD", use: "Customs inspection", kind: .Customs, left: 1136.0, top: 505.0, right: 1260.0, foot: 549.0 },
+        Zone { code: "DV1", use: "Empties depot", kind: .Depot, left: 1298.0, top: 499.0, right: 1479.0, foot: 649.0, box: FEU },
+        Zone { code: "DV2", use: "Empties depot", kind: .Depot, left: 1572.0, top: 499.0, right: 1669.0, foot: 649.0, box: FEU },
+        Zone { code: "RV1", use: "Empties repair", kind: .Repair, left: 265.0, top: 507.0, right: 642.0, foot: 604.0 },
+        Zone { code: "RV2", use: "Empties repair", kind: .Repair, left: 842.0, top: 667.0, right: 1168.0, foot: 764.0 },
+        Zone { code: "RV3", use: "Empties repair", kind: .Repair, left: 788.0, top: 590.0, right: 880.0, foot: 649.0 },
+        Zone { code: "Entrepôt frigorifique", use: "Cold store", kind: .Building, left: 265.0, top: 658.0, right: 478.0, foot: 764.0 },
+        Zone { code: "Magasin C", use: "Carton store", kind: .Building, left: 500.0, top: 658.0, right: 732.0, foot: 764.0 },
+        Zone { code: "Atelier", use: "Maintenance workshop", kind: .Building, left: 898.0, top: 507.0, right: 1098.0, foot: 649.0 },
+        Zone { code: "EXP", use: "Operations office", kind: .Building, left: 788.0, top: 505.0, right: 880.0, foot: 565.0 },
+    ]
+}
+
+/// Where a zone stands. 0.3 m a unit along the quay puts the plan between the cross roads at both ends.
+/// Inland, the bases reach from the main road to the crane tracks. Behind the main road the back road
+/// closes in to the west, so what is drawn there gets less depth.
+pub fn rect(z: Zone) -> Rect {
+    let from = -13.0 + (1479.0 - z.right) * 0.3
+    let to = -13.0 + (1479.0 - z.left) * 0.3
+    if z.top > 800.0 { return Rect { from, to, near: 134.0 - (z.foot - 804.0) * 0.45, far: 134.0 - (z.top - 804.0) * 0.45 } }
+    let deep = if z.right < 760.0 { 0.205 } else if z.right < 1270.0 { 0.33 } else { 0.36 }
+    Rect { from, to, near: 152.0 + (765.0 - z.foot) * deep, far: 152.0 + (765.0 - z.top) * deep }
+}
+
+/// Container places end to end in one row.
+pub fn places(z: Zone) -> u64 {
+    let r = rect(z)
+    ((r.to - r.from + 0.3) / (z.box + 0.3)).to_u64()
+}

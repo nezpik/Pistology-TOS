@@ -411,6 +411,35 @@ priv fn apart(p: pistology.traffic.Passage, a: u64, v: pistology.traffic.Vessel,
     true
 }
 
+test "the container yard keeps to its plan, on land and behind the cranes" {
+    let s = pistology.port.scene(9)
+    let zones = pistology.yard.zones()
+    let quay = pistology.port.quay(1)
+    let inland = pistology.port.right(quay.dir)
+    let rows: u64 = 0
+    assert s.yard.len() == 19
+    for i in 0..zones.len() {
+        let r = pistology.yard.rect(zones[i])
+        rows += zones[i].rows
+        // Clear of the crane tracks and the main road.
+        assert r.near > 33.5
+        assert r.far < 139.5 || r.near > 147.5
+        if zones[i].kind is .Base {
+            assert (r.far - r.near) / zones[i].rows.to_f64() > pistology.yard.WIDE + 0.8
+        }
+        for c in [(r.from, r.near), (r.to, r.near), (r.to, r.far), (r.from, r.far)] {
+            let p = pistology.port.frame().put(pistology.port.go(pistology.port.go(quay.at, quay.dir, c.0), inland, c.1))
+            assert ashore(s, p.x, p.y)
+        }
+        for k in 0..i {
+            let o = pistology.yard.rect(zones[k])
+            assert r.to < o.from || o.to < r.from || r.far < o.near || o.far < r.near
+        }
+    }
+    // 23, 19, 20, 19, 14 and 11 rows in the bases and 2 for stuffing.
+    assert rows == 108
+}
+
 test "ships sail one at a time through the entrance and never touch each other or the land" {
     let ships: Vec<pistology.traffic.Vessel> = [
         vessel(222.0, 30.0, 10.3, .Leaves), vessel(243.0, 32.0, 10.0, .Arrives), vessel(172.0, 29.0, 9.0, .Leaves),

@@ -42,6 +42,7 @@ i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
 #berths button{position:absolute;left:0;top:0;min-height:28px;padding:0 9px;font-size:13px;background:var(--veil);border-color:var(--soft)}
 #berths button[aria-pressed=true]{background:var(--key);border-color:var(--key);color:#171300}
 #berths .vessel{border-color:var(--info);font-weight:600}
+#plots span{position:absolute;left:0;top:0;padding:1px 6px;border-radius:3px;font-size:12px;font-weight:600;background:var(--veil);pointer-events:none;width:max-content;max-width:88px;text-align:center;line-height:1.25}
 #sail{position:absolute;left:12px;bottom:56px;width:min(460px,calc(100% - 24px));display:flex;gap:10px;align-items:center;background:var(--veil);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 #when{flex:1;padding:0;border:0;background:none;accent-color:var(--mark);min-height:30px}
 #speed{padding:0 6px}

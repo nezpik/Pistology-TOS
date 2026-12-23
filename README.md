@@ -60,7 +60,27 @@ Where the figures come from:
 - **Outline:** shores, breakwaters, buildings and roads from OpenStreetMap, simplified to about 2 m. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), through [OpenMapTiles](https://openmaptiles.org/) and [OpenFreeMap](https://openfreemap.org/). Its quays agree with the berth list: 667 m against 660 on the east side, 655 m against 656 on the west, 498 m against 462 on the north.
 - **Quay height:** 6.15 m above datum, from [a history of the port](http://mfd.agadir.free.fr/portdagadir/Construction%20du%20port/partie3/troisiemepartie.html) for one quay, and assumed for the rest.
 - **Inferred:** which berth is where, from the order of the list and those lengths.
-- **Made up:** building heights, crane positions, yard stacks and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+- **Made up:** building heights, crane positions, the containers ashore and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+
+### The container yard
+
+**Yard** shows the ground behind Quai Nord from above, with the quay along the foot. It follows a plan of Marsa Maroc's yard and the description that goes with it:
+
+| Zone | Use | Rows |
+| --- | --- | --- |
+| A, B | 40 ft and 20 ft reefers | 23, 19 |
+| C, D, E | 40 ft dry | 20, 19, 14 |
+| F | 20 ft dry | 11 |
+| ZE | Stuffing and stripping | 2 |
+| ZI1, ZI2 | Truck interchange | |
+| VD | Customs inspection | |
+| DV1, DV2 | Empties depots | |
+| RV1, RV2, RV3 | Empties repair | |
+
+The cold store, Magasin C, the workshop (Atelier) and the operations office (EXP) are there too. Full containers stand up to three high and empty ones up to four; straddle carriers move them.
+
+- **Fitted:** the plan has no scale. Its widths are drawn at 0.3 m a unit and its depths adjusted to the ground between the crane tracks, the main road and the back road. Service roads on OpenStreetMap that cross a zone are left out.
+- **Made up:** what stands in each row, the number of places in a row, the fence and where the machines are.
 
 ### Several ships
 
