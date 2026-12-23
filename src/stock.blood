@@ -231,12 +231,16 @@ pub fn minutes_of(at: str) -> i64 {
     day_number(digits(at, 0, 4).to_i64(), digits(at, 5, 7).to_i64(), digits(at, 8, 10).to_i64()) * 1440 + digits(at, 11, 13).to_i64() * 60 + digits(at, 14, 16).to_i64()
 }
 
-/// A day number as Excel keeps dates, or text: `08/07/2024 12:22`, day first, or `2024-07-08T12:22`.
+/// An hour of the 12-hour clock on the 24-hour one. `half` is am, pm or "".
+pub fn of_day(h: i64, half: str) -> i64 { if half == "pm" && h < 12 { h + 12 } else if half == "am" && h == 12 { 0 } else { h } }
+
+/// A day number as Excel keeps dates, from 1980 on, or text: `08/07/2024 12:22`, day first, or `2024-07-08T12:22`.
 pub fn when(s: str, from_1904: bool) -> Option<str> {
     let t = s.trim()
     let serial = pistology.baplie.number(t) ?? 0.0
     if serial >= 1.0 && serial < 80000.0 {
-        return .Some(stamp((serial * 1440.0 + 0.5).to_i64() + (if from_1904 { 1462 } else { 0 }) * 1440 - 25569 * 1440))
+        let at = (serial * 1440.0 + 0.5).to_i64() + (if from_1904 { 1462 } else { 0 }) * 1440 - 25569 * 1440
+        return if at < 3652 * 1440 { .None } else { .Some(stamp(at)) }
     }
     let parts: Vec<i64> = []
     let inside = false
@@ -263,7 +267,8 @@ pub fn when(s: str, from_1904: bool) -> Option<str> {
         m = d
         d = was
     }
-    let h = if parts.len() > 3 { parts[3] } else { 0 }
+    let words = fold(t)
+    let h = of_day(if parts.len() > 3 { parts[3] } else { 0 }, if words.ends_with("pm") { "pm" } else if words.ends_with("am") { "am" } else { "" })
     let min = if parts.len() > 4 { parts[4] } else { 0 }
     if y < 1980 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 || h > 23 || min > 59 { return .None }
     let out = stamp(day_number(y, m, d) * 1440 + h * 60 + min)

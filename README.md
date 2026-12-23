@@ -113,7 +113,7 @@ The **Trucks** tab holds the day's truck appointments (rendez-vous). It starts w
 | --- | --- | --- |
 | Rendez-vous | truck and container | **Date**, **Heure**, **Matricule Camion**, Numéro Conducteur, Transporteur, **Numéro Conteneur**, **Opération**, Terminal, Stationnement (min), Urgent, Numéro Bon, Statut |
 
-The plate number is needed and the driver's number is optional. **Livraison** is a truck that collects a container, **Réception** one that brings it. Two rows with the same plate and time are one truck. Appointments are read, not edited: change the workbook and open it again. A file with only the yard or only the appointments joins the other one already open.
+The plate number is needed and the driver's number is optional. **Livraison** is a truck that collects a container, **Réception** one that brings it. Two rows with the same plate and time are one truck. The letter of a plate may be Arabic. An hour may be typed as `10:35`, `10h35` or `2:30 PM`, or as a slot such as `10h-11h`, which counts from its start. Appointments are read, not edited: change the workbook and open it again. A file with only the yard or only the appointments joins the other one already open.
 
 Every truck follows the terminal's order: it joins the line on the road, settles its papers at the taxation office and gets its bon, is checked in by the police and an agent at the entrance of the restricted zone, waits near ZI1 or ZI2 if they are busy, shows its bon to the park agent there, is loaded or unloaded, and leaves. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. Click one, or type a plate number in the search box, for its times and its container.
 

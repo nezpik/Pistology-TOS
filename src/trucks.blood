@@ -1,8 +1,8 @@
 /// Truck appointments (rendez-vous), from the workbook that also lists the yard. Each truck joins the
 /// line on the road, settles its papers at the taxation office there and gets its bon, is checked in at
-/// the entrance of the restricted zone, waits by the interchange zones if they are busy, shows its bon there, is loaded or unloaded
-/// and leaves. The times are measured averages from the terminal; where a truck stands is worked out
-/// from them, not tracked.
+/// the entrance of the restricted zone, waits by the interchange zones if they are busy, shows its bon
+/// there, is loaded or unloaded and leaves. The times are measured averages from the terminal; where a
+/// truck stands is worked out from them, not tracked.
 namespace pistology.trucks
 
 @derive(std.Json)
@@ -61,8 +61,8 @@ const BON: u64 = 10
 const STATUS: u64 = 11
 
 const HEADINGS: [str; 12] = [
-    "date daterdv daterendezvous datedurendezvous datedurdv jour dateheure datetime rendezvous rdv appointment appointmentdate appointmenttime",
-    "heure heurerdv heurerendezvous heuredurendezvous heuredurdv time hour creneau slot",
+    "date daterdv datederdv daterendezvous datederendezvous datedurendezvous datedurdv jour dateheure datetime rendezvous rdv appointment appointmentdate appointmenttime",
+    "heure heurerdv heurederdv heurerendezvous heurederendezvous heuredurendezvous heuredurdv time hour creneau slot",
     "matriculecamion matriculeducamion matricule numerocamion numeroducamion ncamion camion immatriculation plaque truck truckplate trucknumber plate platenumber licenseplate",
     "numeroconducteur numeroduconducteur nconducteur conducteur chauffeur numerochauffeur numeroduchauffeur matriculeconducteur matriculechauffeur driver drivernumber driverid",
     "transporteur societe societedetransport haulier carrier truckingcompany transportcompany",
@@ -95,36 +95,91 @@ pub fn headings(sheet: str, r: pistology.xlsx.Row) -> Vec<i64> {
     if found >= 3 && (out[DATE] >= 0 || out[TIME] >= 0) && (named || shaped) { move out } else { [] }
 }
 
-/// Minutes into the day: `10:35`, `10h35`, `10h`, or the fraction of a day Excel keeps.
+priv fn digit(s: str, i: u64) -> bool { i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' }
+
+/// Minutes into the day: `10:35`, `10h35`, `10h`, `2:30 PM`, the start of `10h-11h`, or the fraction of
+/// a day Excel keeps. What could mean two things, such as `10.30`, is not taken.
 pub fn time_of(s: str) -> Option<i64> {
     let t = s.trim()
     if t.is_empty() { return .None }
     if pistology.baplie.number(t) is .Some(n) {
         if n < 0.0 { return .None }
         let whole = n.to_i64()
-        if n > whole.to_f64() || whole == 0 || whole > 23 {
-            if whole > 23 && n == whole.to_f64() { return .None }
-            return .Some(((n - whole.to_f64()) * 1440.0 + 0.5).to_i64() % 1440)
-        }
-        return .Some(whole * 60)
+        if n == whole.to_f64() { return if whole > 23 { .None } else { .Some(whole * 60) } }
+        if whole >= 1 && whole < 20000 { return .None }
+        return .Some(std.num.min(((n - whole.to_f64()) * 1440.0 + 0.5).to_i64(), 1439))
     }
-    let parts: Vec<i64> = []
-    let inside = false
+    // The date may stand before the hour.
+    if t.contains("/") || (t.len() > 10 && digit(t, 3) && t.byte(4) == '-') {
+        return if pistology.stock.when(t, false) is .Some(d) { .Some(pistology.stock.minutes_of(d) % 1440) } else { .None }
+    }
+    let i: u64 = 0
+    while i < t.len() && !digit(t, i) { i += 1 }
+    let got: [i64; 2] = [0, 0]
+    let read: u64 = 0
+    while read < 2 {
+        let from = i
+        while digit(t, i) {
+            if i - from == 2 { return .None }
+            got[read] = got[read] * 10 + (t.byte(i) - '0').to_i64()
+            i += 1
+        }
+        if i == from { break }
+        read += 1
+        if read == 2 { break }
+        let k = i
+        while k < t.len() && t.byte(k) == ' ' { k += 1 }
+        if k >= t.len() { break }
+        let mark = t.byte(k)
+        if mark != ':' && mark != 'h' && mark != 'H' { break }
+        k += 1
+        if mark != ':' { while k < t.len() && ((t.byte(k) >= 'a' && t.byte(k) <= 'z') || (t.byte(k) >= 'A' && t.byte(k) <= 'Z')) { k += 1 } }
+        while k < t.len() && t.byte(k) == ' ' { k += 1 }
+        i = k
+    }
+    if read == 0 || got[0] > 23 || got[1] > 59 { return .None }
+    let rest = pistology.stock.fold(t[i..t.len()])
+    // `10 35` and `10-35` are neither an hour nor a range.
+    if read == 1 && digit(rest, 0) {
+        let next = (rest.byte(0) - '0').to_i64()
+        if digit(rest, 1) { next = next * 10 + (rest.byte(1) - '0').to_i64() }
+        if next > 24 || t.byte(i) == ' ' && digit(t, i + 1) { return .None }
+    }
+    let half = if rest.starts_with("pm") { "pm" } else if rest.starts_with("am") { "am" } else { "" }
+    if half.is_empty() && (rest.ends_with("pm") || rest.ends_with("am")) { return .None }
+    .Some(pistology.stock.of_day(got[0], half) * 60 + got[1])
+}
+
+/// Minutes of parking: `15`, `15 min`, `1h`, `0:20` or a fraction of a day.
+priv fn parking_of(s: str) -> Option<i64> {
+    if pistology.stock.figure(s) is .Some(n) {
+        if n < 0.0 || n > 99999.0 { return .None }
+        return .Some(((if n > 0.0 && n < 1.0 { n * 1440.0 } else { n }) + 0.5).to_i64())
+    }
+    if s.contains(":") { return time_of(s) }
+    let f = pistology.stock.fold(s)
+    let n: i64 = 0
+    let i: u64 = 0
+    while digit(f, i) && i < 5 {
+        n = n * 10 + (f.byte(i) - '0').to_i64()
+        i += 1
+    }
+    let unit = f[i..f.len()].clone()
+    if i == 0 { return .None }
+    if unit.is_empty() || pistology.stock.one_of(unit, "m mn min mins minute minutes") { .Some(n) } else if pistology.stock.one_of(unit, "h heure heures hour hours") { .Some(n * 60) } else { .None }
+}
+
+/// A plate without its spaces and dashes. The letter in the middle may be Arabic, written with or
+/// without its hamza or a long stroke.
+pub fn plate_of(s: str) -> str {
+    let t = std.text.ascii_upper_str(s)
+    for p in [("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ـ", ""), ("\u{200e}", ""), ("\u{200f}", ""), ("\u{a0}", ""), ("\u{202f}", "")] { t = t.replace(p.0, p.1) }
+    let b = std.bytes.Bytes.new()
     for i in 0..t.len() {
         let c = t.byte(i)
-        if c < '0' || c > '9' {
-            inside = false
-            continue
-        }
-        if !inside { parts.push(0) }
-        inside = true
-        let k = parts.len() - 1
-        if parts[k] > 99 { return .None }
-        parts[k] = parts[k] * 10 + (c - '0').to_i64()
+        if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 128 { b.push_byte(c) }
     }
-    if parts.is_empty() { return .None }
-    let m = if parts.len() > 1 { parts[1] } else { 0 }
-    if parts[0] > 23 || m > 59 { .None } else { .Some(parts[0] * 60 + m) }
+    b.to_str() ?? ""
 }
 
 /// A container is delivered to a truck that loads, and received from one that unloads.
@@ -161,6 +216,8 @@ pub fn read(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, fro
         // A date on its own is no appointment.
         if hour.trim().is_empty() { if !d.ends_with(" 00:00") { v.at = d } } else if time_of(hour) is .Some(m) { v.at = pistology.stock.stamp(pistology.stock.minutes_of("${d[0..10].clone()} 00:00") + m) }
     }
+    // The hour's column may hold the date too.
+    if v.at.is_empty() && day.trim().is_empty() { if pistology.stock.when(hour, from_1904) is .Some(d) { if !d.ends_with(" 00:00") { v.at = d } } }
     if v.at.is_empty() { add(mut y, "RDV_DATE", "error", "$name has no date and time that can be read", [n]) }
     if plate.is_empty() { add(mut y, "RDV_PLATE", "error", if id.is_empty() { "Row ${r.number} has no plate number" } else { "The truck for $id has no plate number" }, [n]) }
     let does = pistology.stock.cell(r, h, DOES)
@@ -175,9 +232,11 @@ pub fn read(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, fro
     if v.status.is_empty() { add(mut y, "RDV_STATUS", "warn", "$name has a status that is not known: $status", [n]) }
     if v.does.is_empty() { add(mut y, "RDV_DOES", "warn", "$name does not say whether it collects or brings a container", [n]) }
     let parking = pistology.stock.cell(r, h, MINUTES)
-    let minutes = pistology.stock.figure(parking.replace("min", "")) ?? 0.0
-    v.minutes = if minutes >= 1.0 && minutes < 1441.0 { minutes.to_u64() } else { 30 }
-    if !parking.is_empty() && (minutes < 5.0 || minutes > 30.0) { add(mut y, "RDV_MINUTES", "warn", "$name asks for $parking minutes of parking, and 5 to 30 can be booked", [n]) }
+    v.minutes = 30
+    if parking_of(parking) is .Some(m) {
+        if m > 0 && m <= 1440 { v.minutes = m.to_u64() }
+        if m < 5 || m > 30 { add(mut y, "RDV_MINUTES", "warn", "$name asks for $m minutes of parking, and 5 to 30 can be booked", [n]) }
+    } else if !parking.trim().is_empty() { add(mut y, "RDV_MINUTES", "warn", "$name has a parking time that cannot be read: $parking", [n]) }
     y.visits.push(move v)
 }
 
@@ -195,16 +254,17 @@ pub fn finish(mut y: pistology.stock.Yard) {
     let urgent: Vec<u64> = []
     for i in order {
         let v = y.visits[i].clone()
-        let key = "${pistology.stock.number_of(v.plate)} ${v.at}"
+        let key = "${plate_of(v.plate)} ${v.at}"
         if !v.plate.is_empty() {
             if trucks.get_cloned(key) is .Some(j) {
                 y.visits[i].with = j.to_i64()
+                if v.urgent { y.visits[j].urgent = true }
                 continue
             }
             trucks.insert(key, i)
         }
-        if v.urgent { urgent.push(i) } else { normal.push(i) }
     }
+    for i in order { if y.visits[i].with < 0 { if y.visits[i].urgent { urgent.push(i) } else { normal.push(i) } } }
     let served = run(mut y, normal, urgent)
     for i in order {
         if y.visits[i].with < 0 { continue }
@@ -302,7 +362,7 @@ priv fn check_trucks(mut y: pistology.stock.Yard, order: Vec<u64>, served: Vec<u
         let waits = (v.steps[2] - v.steps[0] + 59) / 60
         if waits > v.minutes.to_i64() { add(mut y, "RDV_LONG", "warn", "${name_of(v)} parks for $waits min with the line at that time, and booked ${v.minutes}", [i]) }
         if v.plate.is_empty() { continue }
-        let key = pistology.stock.number_of(v.plate)
+        let key = plate_of(v.plate)
         if last.get_cloned(key) is .Some(j) {
             if y.visits[j].steps[5] > v.steps[0] { add(mut y, "RDV_TRUCK", "error", "${v.plate} is booked at ${clock_of(v.steps[0])} and is still busy with its visit of ${clock_of(y.visits[j].steps[0])}", [j, i]) }
         }

@@ -177,6 +177,7 @@ const FR_CORE = {
   'The truck for {} has no plate number': 'Le camion pour {0} n’a pas de matricule',
   'Row {}': 'Ligne {0}',
   '{} does not say whether it collects or brings a container': '{0} ne précise pas s’il vient chercher ou apporter un conteneur',
+  '{} has a parking time that cannot be read: {}': '{0} a un temps de stationnement illisible : {1}',
   '{} asks for {} minutes of parking, and 5 to 30 can be booked': '{0} demande {1} minutes de stationnement, et on peut en réserver de 5 à 30',
   '{} trucks are booked on {} from {}:00, and the office handles {} an hour': '{0} camions sont réservés le {1} à partir de {2}:00, et la taxation en traite {3} par heure',
   '{} trucks are in line on {} at {}, and the road has {} places': '{0} camions sont dans la file le {1} à {2}, et la route compte {3} places',

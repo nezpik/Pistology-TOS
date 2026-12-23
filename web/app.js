@@ -44,7 +44,8 @@ const core = {
       cap = got;
     }
   },
-  yard: (book, visits = new Uint8Array(0)) => JSON.parse(core.text([book, visits], 'bv_yard')),
+  // A mark after a plate's Arabic letter keeps the digits that follow it on its right.
+  yard: (book, visits = new Uint8Array(0)) => JSON.parse(core.text([book, visits], 'bv_yard').replace(/(\d[\s|/-]*[\u0621-\u064a]{1,2})(?=[\s|/-]*\d)/g, '$1\u200e')),
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   orders: (edi, ship, ports, movins, after) => JSON.parse(core.text([edi, ship, enc(ports.join(',')), movins], 'bv_orders', after ? 1 : 0)),
   movins: (a, b) => JSON.parse(core.text([a, b], 'bv_movins', Date.now() / 6e4 - new Date().getTimezoneOffset())),
@@ -431,8 +432,8 @@ function phase(v, at = truck.now) {
 const visitDays = () => [...new Set(yard.visits.filter(v => v.steps.length).map(v => Math.floor(v.steps[0] / DAY)))].sort((a, b) => a - b);
 // Starts at the moment of the day when most trucks stand in line.
 function rushOf(day) {
-  const all = yard.visits.filter(v => v.with < 0 && v.steps.length && Math.floor(v.steps[0] / DAY) === day); let best = day * DAY + 36000, most = 0;
-  for (const v of all) { const at = v.steps[0], n = all.filter(o => o.steps[0] <= at && o.steps[2] > at).length; if (n > most) { most = n; best = at; } }
+  const all = yard.visits.filter(v => v.with < 0 && v.steps.length && Math.floor(v.steps[0] / DAY) === day), came = all.map(v => v.steps[0]).sort((a, b) => a - b), gone = all.map(v => v.steps[2]).sort((a, b) => a - b); let best = day * DAY + 36000, most = 0, out = 0;
+  came.forEach((at, i) => { while (gone[out] <= at) out++; if (came[i + 1] !== at && i + 1 - out > most) { most = i + 1 - out; best = at; } });
   return best;
 }
 function startTrucks() { const d = visitDays(); Object.assign(truck, { one: -1, q: '', phase: '', most: 60, day: d[0] ?? 0, now: d.length ? rushOf(d[0]) : 0 }); }
@@ -458,10 +459,11 @@ function truckBoxes() {
   for (const i of at.park) put(i, L.at[yard.visits[i].zone][yard.visits[i].place]);
   return out;
 }
-function setTruckTime(at) { truck.now = at; truck.day = Math.floor(at / DAY); standYard(); redraw(); drawTruckList(); }
+// The day stays: its last trucks may leave after midnight.
+function setTruckTime(at) { truck.now = at; standYard(); redraw(); drawTruckList(); }
 function openTruck(i, fly = true) {
   const v = yard.visits[i]; truck.one = i; if (!harbour.on) showHarbour(true); if (park.zone >= 0) leaveZone(); tab = 'trucks';
-  if (v.steps.length && ['booked', 'out'].includes(phase(v))) { truck.now = v.steps[0]; truck.day = Math.floor(truck.now / DAY); }
+  if (v.steps.length) { truck.day = Math.floor(v.steps[0] / DAY); if (['booked', 'out'].includes(phase(v))) truck.now = v.steps[0]; }
   paintYard(); drawPanel(); $('panel').scrollTop = 0; const at = truck.drawn.find(d => d[0] === (v.with >= 0 ? v.with : i)); if (fly && at) toSpot(at[1][0], at[1][2], 95); else redraw();
 }
 // Goes to a point of the port's scene, seen from the quay side.
@@ -476,7 +478,7 @@ function truckRow(i) {
   return el('button', { className: 'row visit' + (i === truck.one ? ' on' : ''), onclick: () => openTruck(i) }, el('b', {}, v.at ? day + v.at.slice(11) : '–'), el('span', {}, visitName(v)), chip(PHASES[phase(v)]), el('small', {}, [v.does && t(v.does), v.id, v.urgent && t('Urgent')].filter(Boolean).join(' · ')));
 }
 function truckCard(i) {
-  const v = yard.visits[i], p = phase(v), s = v.steps, zone = v.zone ? 'ZI2' : 'ZI1', box = v.container, mates = yard.visits.filter((o, k) => k !== i && (o.with >= 0 ? o.with : yard.visits.indexOf(o)) === (v.with >= 0 ? v.with : i) && o.zone >= 0);
+  const v = yard.visits[i], p = phase(v), s = v.steps, zone = v.zone ? 'ZI2' : 'ZI1', box = v.container, mates = yard.visits.filter((o, k) => k !== i && (o.with >= 0 ? o.with : k) === (v.with >= 0 ? v.with : i) && o.zone >= 0);
   const steps = s.length ? [[s[0], t('Joins the line on the road')], [s[1], t('Taxation office: papers and bon')], [s[2], t('Entrance: police, and an agent checks the truck in')], ...(s[4] > s[3] ? [[s[3], t`Waits near ${zone}`]] : []), [s[4], t`${zone}: shows the bon to the park agent, then the straddle carrier comes`], [s[5], t('Out of the terminal')]] : [];
   return el('div', { className: 'found' }, el('h3', {}, visitName(v), chip(PHASES[p])),
     facts([['Appointment', dateText(v.at)], ['Operation', v.does && t(v.does === 'Delivery' ? 'Delivery: collects a container' : 'Reception: brings a container')], ['Container', v.id], ['Same truck', mates.map(o => [o.does && t(o.does), o.id].filter(Boolean).join(' ')).join(', ')], ['Yard address', box >= 0 ? yard.containers[box].address : ''], ['Haulier', v.carrier], ['Driver number', v.driver], ['Terminal', v.terminal], ['Parking booked', t`${v.minutes} min`], ['Bon', v.bon], ['Priority', v.urgent && t('Urgent')], ['Status in the file', v.status && t(BOOKING[v.status])]]),
@@ -494,7 +496,7 @@ function trucksPanel() {
   if (!days.length) return [...head, about, ...groups, el('div', { id: 'trucks' }, ...truckList())];
   const from = Math.min(...yard.visits.filter(v => v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day).map(v => v.steps[0])), to = Math.max(...yard.visits.filter(v => v.steps.length && Math.floor(v.steps[0] / DAY) === truck.day).map(v => v.steps[5]));
   const start = Math.floor(from / 3600) * 3600, range = el('input', { type: 'range', id: 'truckTime', min: start, max: Math.max(Math.ceil(to / 3600) * 3600, start + 3600), step: 60, ariaLabel: t('Time of day'), oninput: () => setTruckTime(+range.value) }); range.value = truck.now;
-  const day = days.length > 1 ? el('select', { ariaLabel: t('Day'), onchange: () => { truck.one = -1; setTruckTime(rushOf(+day.value)); drawPanel(); } }, ...days.map(d => el('option', { value: d }, dayText(d)))) : el('span', {}, dayText(truck.day)); if (days.length > 1) day.value = truck.day;
+  const day = days.length > 1 ? el('select', { ariaLabel: t('Day'), onchange: () => { truck.one = -1; truck.day = +day.value; setTruckTime(rushOf(truck.day)); drawPanel(); } }, ...days.map(d => el('option', { value: d }, dayText(d)))) : el('span', {}, dayText(truck.day)); if (days.length > 1) day.value = truck.day;
   return [...head, about, truck.one >= 0 ? truckCard(truck.one) : null, el('div', { className: 'bar time' }, day, range, el('output', { id: 'truckClock' })), el('div', { id: 'truckNow' }), hoursDrawing(), ...groups,
     el('h3', {}, t('Trucks')), el('div', { className: 'bar' }, truckSearch(), phasePick()), el('div', { id: 'trucks' }),
     el('p', { className: 'note' }, t`Where a truck stands is worked out from its appointment, not tracked. Measured averages are used: 2 min of papers at one desk, 2 min 17 s at the entrance and 8 min 26 s inside, two trucks at a time in each zone. ZI1 and ZI2 take the trucks in turn. The office handles ${HOURLY} trucks an hour and the road has ${PLACES} places.`)].filter(Boolean);
@@ -504,7 +506,7 @@ function phasePick() { const e = el('select', { id: 'phase', ariaLabel: t('Statu
 // Trucks on the road or in the terminal first, then those to come, then the rest.
 const turnOf = v => { const p = phase(v); return p === 'booked' ? 1 : p === 'out' ? 2 : ['off', 'absent', 'none'].includes(p) ? 3 : 0; };
 function truckList() {
-  const q = norm(truck.q), found = yard.visits.map((v, i) => i).filter(i => { const v = yard.visits[i]; return (!v.steps.length || Math.floor(v.steps[0] / DAY) === truck.day) && (!q || norm(v.plate).includes(q) || v.id.includes(q)) && (!truck.phase || phase(v) === truck.phase); }).sort((a, b) => turnOf(yard.visits[a]) - turnOf(yard.visits[b]) || (yard.visits[a].at < yard.visits[b].at ? -1 : yard.visits[a].at > yard.visits[b].at ? 1 : a - b));
+  const q = plateNorm(truck.q), id = norm(truck.q), found = yard.visits.map((v, i) => i).filter(i => { const v = yard.visits[i]; return (!v.steps.length || Math.floor(v.steps[0] / DAY) === truck.day) && (!q || plateNorm(v.plate).includes(q) || id && id === q && v.id.includes(id)) && (!truck.phase || phase(v) === truck.phase); }).sort((a, b) => turnOf(yard.visits[a]) - turnOf(yard.visits[b]) || (yard.visits[a].at < yard.visits[b].at ? -1 : yard.visits[a].at > yard.visits[b].at ? 1 : a - b));
   return [...found.slice(0, truck.most).map(truckRow), found.length ? '' : el('p', { className: 'note' }, t('None at that time.')), found.length > truck.most ? el('button', { onclick: () => { truck.most += 200; drawTruckList(); } }, t('Show more')) : ''];
 }
 // What follows the clock, without touching the clock's own slider.
@@ -839,6 +841,8 @@ function load(next, ports = next.edi ? [] : order) {
   show(d); if (harbour.on && fleet.length === 1) { settle(); setHarbour(); } look('iso');
 }
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+// The same for a plate, whose letter may be Arabic. See `plate_of` in src/trucks.blood.
+const plateNorm = s => s.toUpperCase().replace(/[أإآ]/g, 'ا').replace(/ـ|[^\p{L}\p{N}]/gu, '');
 function loadSample() { isSample = true; load({ edi: core.sample(0), ship: core.sample(2) }, ['NLRTM', 'DEHAM', 'BEANR', 'GBLGP', 'FRLEH']); }
 let want = 'any';
 function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add' || kind === 'yard'; $('file').accept = kind === 'yard' ? '.xlsx,.xlsm,.xls' : ''; $('file').value = ''; $('file').click(); }
@@ -990,7 +994,7 @@ $('find').onsubmit = e => {
   const own = doc.units.find(u => norm(u.id) === q); if (own) return go(own);
   // A whole number may stand in the yard or only in its history; part of one is looked for aboard first.
   const box = yard.containers.findIndex(c => c.id === q); if (box >= 0) { banner(); return goTo(box); }
-  const lorry = q.length > 3 ? yard.visits.filter(v => norm(v.plate).includes(q) || v.id === q) : []; if (lorry.length) { banner(); if (lorry.length === 1) return openTruck(yard.visits.indexOf(lorry[0])); if (!harbour.on) showHarbour(true); Object.assign(truck, { q: asked, phase: '', one: -1 }); tab = 'trucks'; return drawPanel(); }
+  const plate = plateNorm(asked), lorry = plate.length > 3 ? yard.visits.filter(v => plateNorm(v.plate).includes(plate) || v.id === q) : []; if (lorry.length) { banner(); if (lorry.length === 1) return openTruck(yard.visits.indexOf(lorry[0])); if (!harbour.on) showHarbour(true); Object.assign(truck, { q: asked, phase: '', one: -1 }); tab = 'trucks'; return drawPanel(); }
   if (yard.operations.some(o => o.id === q)) { banner(); return openLog(q, true); }
   const part = doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))) || (/^\d{6,7}$/.test(q) && doc.units.find(u => u.bay * 1e4 + u.row * 100 + u.tier === +q)); if (part) return go(part);
   const some = yard.containers.filter(c => c.id.includes(q)); if (some.length) { banner(); return some.length === 1 ? goTo(yard.containers.indexOf(some[0])) : openLog(q); }

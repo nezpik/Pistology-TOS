@@ -630,10 +630,25 @@ test "appointments with mistakes say what they are" {
 }
 
 test "an hour is read as Excel keeps it and as it is typed" {
-    for c in [("0.4409722222", 635i64), ("46379.4409722222", 635), ("10:35", 635), ("10h35", 635), ("10 h", 600), ("10", 600), ("0", 0), ("0.99999", 0), ("23:59:59", 1439)] {
+    for c in [("0.4409722222", 635i64), ("46379.4409722222", 635), ("10:35", 635), ("10h35", 635), ("10 h", 600), ("10", 600), ("0", 0), ("0.99999", 1439), ("23:59:59", 1439), ("10h-11h", 600), ("10-11", 600), ("10:30 - 11:00", 630), ("08:05-09:10", 485), ("2:30 PM", 870), ("12:15 am", 15), ("11 AM - 1 PM", 660), ("10 heures 15", 615), ("23/12/2026 10:35", 635), ("2026-12-23T16:20", 980)] {
         assert (pistology.trucks.time_of(c.0) ?? -1) == c.1
     }
-    for bad in ["", "soon", "24:00", "10:75", "46379", "-1", "99999999999"] { assert pistology.trucks.time_of(bad).is_none() }
+    for bad in ["", "soon", "24:00", "10:75", "46379", "-1", "99999999999", "10.3", "1430", "10 35", "10-35", "2:30 - 3:00 PM"] { assert pistology.trucks.time_of(bad).is_none() }
+}
+
+test "plates that differ by an Arabic letter are different trucks" {
+    let y = pistology.stock.open(pistology.stock.workbook([], [], [visit("12345-أ-6", "2026-12-23 09:00", "PXLU1234560", "Delivery"), visit("12345-ب-6", "2026-12-23 09:00", "PXLU1234561", "Delivery"), visit("12345 ا 6", "2026-12-23 09:00", "PXLU1234562", "Reception")]))
+    assert y.visits[0].with < 0 && y.visits[1].with < 0 && y.visits[2].with == 0
+    assert y.visits[0].place == y.visits[1].place && y.visits[0].zone != y.visits[1].zone
+}
+
+test "a truck is urgent when either of its lines is, and an early date is not one" {
+    let list: Vec<pistology.trucks.Visit> = [visit("1-A-99", "2026-12-23 09:00", "PXLU1234560", ""), visit("2-A-99", "2026-12-23 09:00", "PXLU1234561", "Delivery"), visit("2-A-99", "2026-12-23 09:00", "PXLU1234562", "Reception")]
+    list[2].urgent = true
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert y.visits[1].urgent && y.visits[1].steps[1] < y.visits[0].steps[1]
+    assert pistology.stock.when("23", false).is_none() && pistology.stock.when("2026", false).is_none() && (pistology.stock.when("46379", false) ?? "") == "2026-12-23 00:00"
+    assert (pistology.stock.when("12/23/2026 2:30 PM", false) ?? "") == "2026-12-23 14:30"
 }
 
 test "a damaged workbook is refused or read, never a trap" (_seed: u64, mut random: std.Tape) {
