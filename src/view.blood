@@ -42,7 +42,7 @@ priv fn frame(c: Camera) -> Frame {
 pub fn Camera.matrix(c: Camera) -> [f64; 25] {
     let f = frame(c)
     let near = std.f64.max(c.dist * 0.02, 0.5)
-    let far = c.dist + 2500.0
+    let far = c.dist + 5000.0
     let sy = 1.0 / std.f64.tan(c.fov / 2.0)
     let sx = sy / c.aspect
     let a = (far + near) / (near - far)

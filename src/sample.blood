@@ -1,13 +1,13 @@
-/// A made-up 4,000 TEU ship and voyage, the same on every run. It carries a few planted faults so
+/// A made-up 2,800 TEU ship and voyage, sized like the larger container ships linked to Agadir, the same on every run. It carries a few planted faults so
 /// each check has something to show.
 namespace pistology.sample
 
-const PAIRS: u64 = 13
-const DECK_ROWS: [u64; 13] = [8, 10, 12, 14, 14, 14, 14, 14, 14, 14, 14, 14, 12]
-const HOLD_ROWS: [u64; 13] = [4, 6, 10, 12, 12, 12, 12, 12, 12, 12, 12, 10, 8]
-const HOLD_FROM: [u64; 13] = [6, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4]
-const DECK_TOP: u64 = 92
-const HOLD_TOP: u64 = 14
+const PAIRS: u64 = 12
+const DECK_ROWS: [u64; 12] = [8, 10, 12, 12, 12, 12, 12, 12, 12, 12, 12, 10]
+const HOLD_ROWS: [u64; 12] = [4, 6, 8, 10, 10, 10, 10, 10, 10, 10, 10, 8]
+const HOLD_FROM: [u64; 12] = [6, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4]
+const DECK_TOP: u64 = 90
+const HOLD_TOP: u64 = 12
 const PORTS: [str; 5] = ["NLRTM", "DEHAM", "BEANR", "GBLGP", "FRLEH"]
 const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
 const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
@@ -52,7 +52,7 @@ priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64
     let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
     let top: u64 = if deck { DECK_TOP } else { HOLD_TOP }
     let twenties: u64 = if dice.roll(10) < 3 { 2 + dice.roll(2) } else { 0 }
-    let height = if deck { 3 + dice.roll(4) } else { 6 + dice.roll(2) }
+    let height = if deck { 3 + dice.roll(4) } else { 5 + dice.roll(2) }
     let level: u64 = 0
     while tier <= top && level < height {
         let small = level < twenties
@@ -60,7 +60,7 @@ priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64
         for e in 0..ends {
             let who = dice.roll(4)
             serial += 7 + dice.roll(90)
-            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: "MAPTM", pod: pod.clone(), dest: pod.clone(), vgm: true }
+            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: "MAAGA", pod: pod.clone(), dest: pod.clone(), vgm: true }
             u.bay = if small { fwd + e * 2 } else { fwd + 1 }
             let base: u64 = if small { 21000 } else { 27500 }
             u.kg = (base - level * (if deck { 3400 } else { 1900 }) + dice.roll(1800)).to_f64()
@@ -71,7 +71,7 @@ priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64
                 else if kind < 3 { "42U1" } else if kind < 40 { "42G1" } else if kind < 44 && deck && level + 1 == height { "L5G1" } else { "45G1" }
             pistology.baplie.apply_iso(mut u, code)
             if reefer { u.temp = .Some(if dice.roll(3) == 0 { 4.0 } else { -18.0 }) }
-            if !reefer && dice.roll(100) < 2 {
+            if !reefer && dice.roll(100) < 4 {
                 let c = dice.roll(7)
                 u.dg.push(pistology.Dg { class: CLASSES[c].clone(), un: NUMBERS[c].clone() })
             }
@@ -120,8 +120,8 @@ priv fn plant_faults(mut units: Vec<pistology.Unit>) {
             units[i].pod = PORTS[4].clone()
             units[i].dest = PORTS[4].clone()
             done_restow += 1
-        } else if !lifted && units[i].bay == 30 && units[i].tier == 88 {
-            units[i].tier = 92
+        } else if !lifted && units[i].bay == 30 && units[i].tier == 86 {
+            units[i].tier = 90
             lifted = true
         } else if !heated && units[i].bay == 14 && units[i].tier >= 88 {
             pistology.baplie.apply_iso(mut units[i], "45R1")
@@ -165,12 +165,12 @@ priv fn after_first_port(move units: Vec<pistology.Unit>) -> Vec<pistology.Unit>
     move out
 }
 
-/// BAPLIE 2.2 text. `leg` 0 is the plan on departure from Tanger Med, 1 the one after Rotterdam.
+/// BAPLIE 2.2 text. `leg` 0 is the plan on departure from Agadir, 1 the one after Rotterdam.
 pub fn baplie(leg: u64) -> str {
     let units = cargo()
     plant_faults(mut units)
     if leg == 1 { units = after_first_port(move units) }
-    let port: str = if leg == 1 { PORTS[0].clone() } else { "MAPTM" }
+    let port: str = if leg == 1 { PORTS[0].clone() } else { "MAAGA" }
     let next: str = if leg == 1 { PORTS[1].clone() } else { PORTS[0].clone() }
     let b = std.bytes.Bytes.new()
     let n: u64 = 7
@@ -223,7 +223,7 @@ priv fn put_level(mut b: std.bytes.Bytes, pair: u64, aft: u64, deck: bool) {
 pub fn ship_plan() -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("{\"$$schema\":\"https://raw.githubusercontent.com/tedivo/OpenVesselDefinition/master/schema.json\",\"$$schemaId\":\"OpenVesselDefinition\",\"version\":\"2.0.0\",")
-    b.push_str("\"shipData\":{\"shipName\":\"PISTOLOGY ONE\",\"imoCode\":\"9990001\",\"shipClass\":\"PISTOLOGY\",\"loa\":262000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
+    b.push_str("\"shipData\":{\"shipName\":\"PISTOLOGY ONE\",\"imoCode\":\"9990001\",\"shipClass\":\"PISTOLOGY\",\"loa\":222000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
     for pair in 0..PAIRS {
         for aft in 0..2 {
             for deck in [true, false] {

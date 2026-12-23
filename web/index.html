@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Pistology stowage viewer</title>
-<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, a port-by-port voyage view and plan comparison. Dark interface. Also called a bayplan or stowage plan viewer.">
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, the port of Agadir around the ship, a port-by-port voyage view and plan comparison. Dark interface. Also called a bayplan or stowage plan viewer.">
 <style>
 /*STYLE*/
 </style>
@@ -39,17 +39,19 @@
     </div>
     <div id="tools">
       <div class="set" role="group" aria-label="View">
-        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button>
+        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button><button data-view="port" id="harbour">Port</button>
       </div>
       <button id="hull" aria-pressed="false">Solid hull</button>
       <button id="slots" aria-pressed="false">Free slots</button>
+      <button id="agadir" aria-pressed="false">Agadir</button>
     </div>
+    <div id="berths"></div>
     <div id="tip" hidden></div>
   </section>
   <aside>
     <div id="unit" hidden></div>
     <div id="tabs" role="tablist">
-      <button role="tab" data-tab="checks">Checks</button><button role="tab" data-tab="bay">Bay plan</button><button role="tab" data-tab="weights">Weights</button><button role="tab" data-tab="changes">Changes</button>
+      <button role="tab" data-tab="checks">Checks</button><button role="tab" data-tab="bay">Bay plan</button><button role="tab" data-tab="weights">Weights</button><button role="tab" data-tab="changes">Changes</button><button role="tab" data-tab="port">Port</button>
     </div>
     <div id="panel" role="tabpanel" tabindex="0"></div>
   </aside>

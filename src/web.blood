@@ -37,6 +37,18 @@ pub fn sample(which: u32, mut out: [u8]) -> u32 {
     put(if which == 2 { pistology.sample.ship_plan() } else { pistology.sample.baplie(which.to_u64()) }, mut out)
 }
 
+/// The port around a ship at one of its berths. See `pistology.port.scene`.
+@export("bv_port")
+pub fn port(berth: u32, turned: u32, loa: f64, beam: f64, mid: f64, freeboard: f64, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.scene(berth.to_u64(), turned == 1, loa, beam, mid, freeboard)), mut out)
+}
+
+/// How the ship fits each berth.
+@export("bv_fit")
+pub fn fit(loa: f64, draft: f64, tide: f64, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.fits(loa, draft, tide)), mut out)
+}
+
 priv fn camera(c: [f64]) -> pistology.view.Camera {
     pistology.view.Camera { yaw: c[0], pitch: c[1], dist: c[2], target: pistology.view.V3 { x: c[3], y: c[4], z: c[5] }, aspect: c[6] }
 }

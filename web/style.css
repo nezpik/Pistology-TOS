@@ -38,6 +38,21 @@ i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
 .set button:first-child{border-radius:5px 0 0 5px;margin:0}
 .set button:last-child{border-radius:0 5px 5px 0}
 #tip{position:absolute;pointer-events:none;background:#0c1011f2;border:1px solid var(--soft);border-radius:4px;padding:5px 9px;font-size:13px;white-space:pre;z-index:3}
+#berths button{position:absolute;left:0;top:0;min-height:28px;padding:0 9px;font-size:13px;background:#0c1011e0;border-color:var(--soft)}
+#berths button[aria-pressed=true]{background:var(--key);border-color:var(--key)}
+#panel .fit{font-size:17px;font-weight:600}
+.set2{display:grid;grid-template-columns:auto 1fr 48px;gap:8px 12px;align-items:center;margin:12px 0 0}
+.set2 input{width:100%}
+.set2 input[type=range]{padding:0;border:0;background:none;accent-color:var(--key)}
+#panel .berth{display:grid;grid-template-columns:1fr auto;gap:0 10px}
+.berth small{grid-column:1/-1;color:var(--soft);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--soft);font-weight:400}
+td,th{padding:4px 8px;border-bottom:1px solid var(--line)}
+td:nth-child(n+2),th:nth-child(n+2){text-align:right;white-space:nowrap}
+.own td{font-weight:600}
+a{color:var(--info)}
+.note.warn{color:var(--warn)}
 aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #tabs{display:flex;border-bottom:1px solid var(--line);flex:none}
 #tabs button{flex:1;border:0;border-radius:0;background:none;padding:0 6px;min-height:42px;color:var(--soft)}

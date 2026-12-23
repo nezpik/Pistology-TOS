@@ -38,6 +38,8 @@ const core = {
   },
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   compare: (a, b) => JSON.parse(core.text([a, b], 'bv_compare')),
+  port: (berth, turned, L) => JSON.parse(core.text([], 'bv_port', berth, turned ? 1 : 0, L.loa, L.beam, (L.bow + L.stern) / 2, L.depth - L.draft)),
+  fit: (loa, draft, tide) => JSON.parse(core.text([], 'bv_fit', loa, draft, tide)),
   sample: i => enc(core.text([], 'bv_sample', i)),
   camera: c => core.call([c, new Float32Array(25)], (a, e) => { e.bv_camera(...a); return new Float32Array(e.memory.buffer, a[2], 25).slice(); }),
   pick: (c, boxes, x, y) => core.call([c, boxes], (a, e) => e.bv_pick(...a, x, y)),
@@ -58,6 +60,9 @@ const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
 let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
 let renderer;
+const harbour = { on: false, berth: 0, turned: false, tide: 2, scene: null };
+// Container ships named or listed for Agadir in public sources, longest first. See the README.
+const SEEN = [['Listed on VesselFinder', 223, 32], ['MSC Cordelia III, expected October 2026', 222, 30], ['Listed on VesselFinder', 172, 27], ['Former CMA CGM Agadir', 148, 23]];
 
 // ---- Colour ----
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -115,10 +120,33 @@ function refresh() {
 }
 let queued = false;
 const camArray = () => new Float64Array([cam.yaw, cam.pitch, cam.dist, cam.x, cam.y, cam.z, $('gl').clientWidth / Math.max(1, $('gl').clientHeight)]);
-function redraw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (doc) renderer.draw(core.camera(camArray()), !isolate); }); }
+function redraw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (doc) { const m = core.camera(camArray()); renderer.draw(m, !isolate); placeBerths(m); } }); }
+// ---- Port ----
+function setHarbour() {
+  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = !harbour.on;
+  if (harbour.on) {
+    harbour.scene = core.port(harbour.berth, harbour.turned, doc.layout); renderer.setPort(harbour.scene);
+    $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => { const b = el('button', { onclick: () => berthAt(i) }, l.name); b.setAttribute('aria-pressed', i === harbour.berth); return b; }));
+  }
+  setTide();
+}
+// The ship floats at its draught, so the port moves down past it as the tide rises.
+function setTide() { renderer.port = harbour.on ? { up: doc.layout.draft - harbour.tide, tide: harbour.tide } : null; redraw(); }
+function berthAt(i) { harbour.berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); drawPanel(); if (far) look('port'); }
+function placeBerths(m) {
+  const box = $('berths'), show = harbour.on && !isolate && cam.dist > 420; box.hidden = !show; if (!show) return;
+  const w = $('gl').clientWidth, h = $('gl').clientHeight;
+  harbour.scene.labels.forEach((l, i) => {
+    const p = [l.x, l.y + doc.layout.draft - harbour.tide, l.z], at = r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r], d = at(3), x = (at(0) / d + 1) / 2 * w, y = (1 - at(1) / d) / 2 * h, b = box.children[i];
+    b.hidden = d <= 0 || x < 0 || x > w || y < 20 || y > h; b.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+  });
+}
 function look(view) {
+  if (view === 'port') { const s = harbour.scene, a = $('gl').clientWidth / $('gl').clientHeight; Object.assign(cam, { yaw: s.yaw, pitch: .78, dist: 1650 * Math.max(1, 1.25 / a), x: s.x, y: 0, z: s.z }); return redraw(); }
   const L = doc.layout, a = $('gl').clientWidth / $('gl').clientHeight, half = Math.tan(.35), wide = L.loa * .56 / (half * a);
   const to = { iso: [.78, .36, wide * .98, 14], side: [Math.PI / 2, .03, wide * 1.06, 20], top: [Math.PI / 2, 1.5, wide * 1.1, 10], bow: [0, .12, L.loa * .5 + Math.max(62, L.beam * .8 / (half * a)), 22] }[view];
+  // Alongside, look from the water.
+  if (harbour.on && harbour.turned && view !== 'top') to[0] = -to[0];
   Object.assign(cam, { yaw: to[0], pitch: to[1], dist: to[2], x: (L.bow + L.stern) / 2, y: to[3], z: 0 }); redraw();
 }
 function flyTo(list) {
@@ -150,7 +178,7 @@ function drawUnit() {
 // ---- Panels ----
 function drawPanel() {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
-  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel }[tab]());
+  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel }[tab]());
 }
 const openGroups = new Set();
 function checksPanel() {
@@ -224,6 +252,27 @@ function changesPanel() {
     group('Shifted', diff.shifted.map(m => item(m.id, `${m.id}  ${m.from} to ${m.to}`))), group('Loaded', diff.loaded.map(i => item(i, i))), group('Discharged', diff.discharged.map(i => item(i, i)))];
 }
 
+function portPanel() {
+  const L = doc.layout, fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[harbour.berth], m = v => num(v, 1) + ' m';
+  if (!harbour.on) return [el('h2', {}, 'Port of Agadir'), el('p', { className: 'note' }, 'Draw the commercial port around the ship and see which berths can take it.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  const keel = el('p', { className: 'keel' });
+  const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
+  under(f.under_keel);
+  const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: 0, max: 3.6, step: .1, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[harbour.berth].under_keel); setTide(); } });
+  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = v; renderer.setShip(L); setHarbour(); } drawPanel(); } });
+  const turn = el('button', { onclick: () => { harbour.turned = !harbour.turned; setHarbour(); look('iso'); drawPanel(); } }, 'Turn the ship');
+  const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
+  return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), keel,
+    el('p', { className: 'note' }, `${f.cargo}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
+    el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
+    el('p', { className: 'note' }, 'A BAPLIE does not carry the draught. It starts as an estimate, so enter the real one.'),
+    el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === harbour.berth ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
+    el('h3', {}, 'Container ships linked to Agadir'), el('table', {}, ...[['Ship', 'Length', 'Beam'], ...SEEN.map(s => [s[0], s[1] + ' m', s[2] + ' m']), ['This ship', num(L.loa) + ' m', num(L.beam) + ' m']].map((r, i) => el('tr', { className: i > SEEN.length ? 'own' : '' }, ...r.map(c => el(i ? 'td' : 'th', {}, c))))),
+    L.loa > 223.5 ? el('p', { className: 'note warn' }, 'Longer than any container ship found for this port. Ask the harbour master.') : null,
+    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel and tides up to 3.3 m. Berth positions, building heights, cranes, yard stacks and the two grey ships are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berth figures: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), ' and the press.')].filter(Boolean);
+}
+function showHarbour(on) { harbour.on = on; if (on) tab = 'port'; else if (cam.dist > 700) look('iso'); setHarbour(); drawPanel(); }
+
 // ---- Header and voyage ----
 function drawHeader() {
   $('name').textContent = doc.vessel || 'Unnamed vessel';
@@ -249,9 +298,11 @@ function show(d) {
   $('ids').replaceChildren(...d.units.slice(0, 5000).map(u => el('option', { value: u.id })));
   if (selected >= d.units.length) selected = -1;
   $('slots').disabled = !d.layout.empty.length;
-  renderer.setShip(d.layout); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
+  if (draughtKept) d.layout.draft = draughtKept;
+  renderer.setShip(d.layout); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
-const reload = () => show(core.open(edi, ship, order));
+let draughtKept = 0;
+const reload = () => { draughtKept = doc.layout.draft; show(core.open(edi, ship, order)); draughtKept = 0; };
 // `next` replaces the plan, the ship or both. Nothing changes on screen unless it opens.
 function load(next, ports = []) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
@@ -261,6 +312,7 @@ function load(next, ports = []) {
   if ($('mode').value === 'change') $('mode').value = 'pod';
   const other = d.ship_plan && d.vessel && !isSample && norm(d.ship_plan) !== norm(d.vessel);
   banner(other ? `The ship plan is for ${d.ship_plan}, the BAPLIE for ${d.vessel}. Check that they are the same ship.` : d.findings.some(f => f.code === 'TRUNCATED') ? 'This file ends early, so units may be missing.' : '');
+  harbour.on = [d.port, d.next_port].includes('MAAGA');
   show(d); look('iso');
 }
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -292,6 +344,7 @@ addEventListener('drop', async e => { e.preventDefault(); document.body.classLis
 $('mode').onchange = () => { hidden.clear(); setMode(); drawPanel(); refresh(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
 $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
+$('agadir').onclick = () => showHarbour(!harbour.on);
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
 $('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
@@ -300,7 +353,7 @@ const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
 const pickAt = e => { const r = canvas.getBoundingClientRect(); return core.pick(camArray(), boxes, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
 function pan(dx, dy) { const m = core.camera(camArray()), k = cam.dist * 2 * Math.tan(.35) / canvas.clientHeight; ['x', 'y', 'z'].forEach((a, i) => { cam[a] += (-dx * m[19 + i] + dy * m[22 + i]) * k; }); }
-const zoom = f => { cam.dist = Math.min(1200, Math.max(12, cam.dist * f)); };
+const zoom = f => { cam.dist = Math.min(harbour.on ? 3200 : 1200, Math.max(12, cam.dist * f)); };
 canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (pointers.size === 1) moved = 0; spread = 0; $('tip').hidden = true; };
 canvas.onpointermove = e => {
   const p = pointers.get(e.pointerId);
