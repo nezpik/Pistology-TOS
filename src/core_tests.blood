@@ -418,7 +418,7 @@ test "the grain silo holds what its operator says and stands clear of the road" 
     assert std.f64.abs(cell - 3700.0) < 75.0 && std.f64.abs(between - 1000.0) < 40.0
     let s = pistology.port.scene(9)
     let on = pistology.port.quay(2)
-    assert s.sights.len() == 2 && s.labels.len() == 5
+    assert s.sights.len() == 3 && s.labels.len() == 5
     // The loop road runs 38 m inland, then from 155 to 265 m along the quay and out to 117 m.
     for along in [161.0f64, 238.0] {
         for t in [66.0f64, 103.0] {

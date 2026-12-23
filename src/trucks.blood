@@ -1,6 +1,6 @@
 /// Truck appointments (rendez-vous), from the workbook that also lists the yard. Each truck joins the
-/// line on the road, settles its papers at the taxation office outside the fence and gets its bon,
-/// enters, waits by the interchange zones if they are busy, shows its bon there, is loaded or unloaded
+/// line on the road, settles its papers at the taxation office there and gets its bon, is checked in at
+/// the entrance of the restricted zone, waits by the interchange zones if they are busy, shows its bon there, is loaded or unloaded
 /// and leaves. The times are measured averages from the terminal; where a truck stands is worked out
 /// from them, not tracked.
 namespace pistology.trucks

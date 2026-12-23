@@ -115,11 +115,11 @@ The **Trucks** tab holds the day's truck appointments (rendez-vous). It starts w
 
 The plate number is needed and the driver's number is optional. **Livraison** is a truck that collects a container, **Réception** one that brings it. Two rows with the same plate and time are one truck. Appointments are read, not edited: change the workbook and open it again. A file with only the yard or only the appointments joins the other one already open.
 
-Every truck follows the terminal's order: it joins the line on the road, settles its papers at the taxation office and gets its bon, goes in, waits near ZI1 or ZI2 if they are busy, shows its bon to the park agent there, is loaded or unloaded, and leaves. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. Click one, or type a plate number in the search box, for its times and its container.
+Every truck follows the terminal's order: it joins the line on the road, settles its papers at the taxation office and gets its bon, is checked in by the police and an agent at the entrance of the restricted zone, waits near ZI1 or ZI2 if they are busy, shows its bon to the park agent there, is loaded or unloaded, and leaves. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. Click one, or type a plate number in the search box, for its times and its container.
 
 - **Checked:** missing plates and dates, more trucks in an hour than the office handles, a line longer than the road, parking longer than booked or outside 5 to 30 minutes, a truck or a container booked twice, a truck that went in without a bon, and a container that is not in the yard, is suspended, has no customs clearance, stands under others or is already there.
 - **Measured:** 2 minutes of papers, 2 min 17 s at the entrance and 8 min 26 s in the terminal are averages timed at the terminal in low season. So is the office's 30 trucks an hour. The road has 25 places.
-- **Assumed:** one desk at the office, urgent trucks first, two trucks at a time in each interchange zone, and the exact spots of the office, the entrance and the waiting lanes. Trucks are placed by calculation from their appointments; nothing is tracked.
+- **Assumed:** one desk at the office, urgent trucks first, two trucks at a time in each interchange zone, and the waiting lanes. The drive from the office to the entrance is not counted. The map names neither: they are placed from local knowledge, the office just before the four tanks on the port road, and their sizes are made up. Trucks are placed by calculation from their appointments; nothing is tracked.
 
 ### Stowage instructions (MOVINS)
 

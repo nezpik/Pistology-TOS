@@ -64,7 +64,7 @@ const FR = {
   'Urgent': 'Urgent',
   'Joins the line on the road': 'Rejoint la file sur la route',
   'Taxation office: papers and bon': 'Taxation : documents et bon',
-  'Entrance: the truck and its container are checked': 'Entrée : contrôle du camion et du conteneur',
+  'Entrance: police, and an agent checks the truck in': 'Entrée : police et pointage du camion par un agent',
   'Out of the terminal': 'Sorti du terminal',
   'See the container': 'Voir le conteneur',
   'Truck appointments': 'Rendez-vous camions',
@@ -114,7 +114,7 @@ const FR = {
   'Booked': 'Réservé',
   'In line': 'Dans la file',
   'At taxation': 'À la taxation',
-  'Going in': 'À l’entrée',
+  'At the entrance': 'À l’entrée',
   'Waiting near ZI': 'Attend près de ZI',
   'In the park': 'Au parc',
   'Cancelled': 'Annulé',
@@ -171,7 +171,7 @@ const FR_CORE = {
   // MOVINS
   'This MOVINS holds no orders.': 'Ce MOVINS ne contient aucun ordre.', 'This MOVINS is for {}, and the open plan is for {}.': 'Ce MOVINS concerne {0}, et le plan ouvert {1}.', 'Nothing is left on board after these orders.': 'Il ne reste rien à bord après ces ordres.', 'The two plans are for different ships: {} and {}.': 'Les deux plans concernent des navires différents : {0} et {1}.', 'The two plans have the same containers in the same cells, so there is nothing to order.': 'Les deux plans ont les mêmes conteneurs dans les mêmes cellules : il n’y a rien à ordonner.', 'The instruction {} is not one the MOVINS guide has, so its cells are left out': 'L’instruction {0} n’existe pas dans le guide MOVINS : ses cellules sont ignorées', 'The order to {} {} gives cell {}, but it is in {}': 'L’ordre de {0} {1} donne la cellule {2}, mais il est en {3}', '{} is to {} from cell {} but is not on board': 'Ordre de {1} {0} depuis la cellule {2}, mais il n’est pas à bord', 'There is nothing in cell {} to {}': 'Il n’y a rien à {1} dans la cellule {0}', 'discharge': 'décharger', 'shift': 'déplacer', 'restow': 'restower', 'change the port of': 'changer de port', '{} has more than one order': '{0} a plusieurs ordres', 'The new port of {} is missing': 'Le nouveau port de {0} manque', '{} is to come off at {} but is bound for {}': '{0} doit être déchargé à {1} mais va à {2}', '{} units for {} have no order to come off': '{0} {0|unité|unités} pour {1} sans ordre de déchargement', '{} cells to load have no container number yet': '{0} {0|cellule|cellules} à charger sans numéro de conteneur', '{} is to {} with no cell given, so it is not drawn after the work': '{0} est à {1} sans cellule indiquée : il n’est pas dessiné après les opérations', '{} is to {} to {}, not one cell, so it is not drawn after the work': '{0} est à {1} vers {2}, sans cellule précise : il n’est pas dessiné après les opérations', 'A load goes to cell {}, which is to be avoided': 'Un chargement va en cellule {0}, qui est à éviter', '{} goes to cell {}, which is to be avoided': '{0} va en cellule {1}, qui est à éviter',
   // Truck appointments
-  'Taxation office': 'Taxation',
+  'Taxation office': 'Taxation', 'Entrance: police and check-in': 'Entrée : police et pointage',
   '{} has no date and time that can be read': '{0} n’a pas de date et heure lisibles',
   'Row {} has no plate number': 'La ligne {0} n’a pas de matricule',
   'The truck for {} has no plate number': 'Le camion pour {0} n’a pas de matricule',

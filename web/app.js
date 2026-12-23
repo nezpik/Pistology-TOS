@@ -80,7 +80,7 @@ const TRUCK_CHECKS = {
   RDV_TRUCK: 'Truck in two places', RDV_TWICE: 'Container booked twice', RDV_BON: 'Went in without a bon', RDV_GONE: 'Container not in the yard', RDV_HELD: 'Container suspended', RDV_CUSTOMS: 'No customs clearance', RDV_UNDER: 'Container under others', RDV_HERE: 'Container already in the yard', CHECK_DIGIT: 'Wrong check digit',
 };
 // Where a truck is at a given time, with its colour in 3D.
-const PHASES = { booked: ['Booked', '#9aa7aa'], line: ['In line', '#f0a21a'], office: ['At taxation', '#e76624'], gate: ['Going in', '#9887ef'], wait: ['Waiting near ZI', '#e24d8b'], park: ['In the park', '#338ced'], out: ['Left', '#3fae49'], off: ['Cancelled', '#e5484d'], absent: ['Absent', '#b06a3b'], none: ['Not planned', '#7d8a8c'] };
+const PHASES = { booked: ['Booked', '#9aa7aa'], line: ['In line', '#f0a21a'], office: ['At taxation', '#e76624'], gate: ['At the entrance', '#9887ef'], wait: ['Waiting near ZI', '#e24d8b'], park: ['In the park', '#338ced'], out: ['Left', '#3fae49'], off: ['Cancelled', '#e5484d'], absent: ['Absent', '#b06a3b'], none: ['Not planned', '#7d8a8c'] };
 // A visit's status in the file.
 const BOOKING = { booked: 'Booked', arrived: 'Arrived', inside: 'In the park', left: 'Left', cancelled: 'Cancelled', absent: 'Absent' };
 const PLACES = 25, HOURLY = 30;
@@ -247,7 +247,7 @@ function play(on) {
 function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 // Goes to a landmark, seen from the water.
 function visit(l) {
-  if (l.id === 'taxation') { tab = 'trucks'; seeTrucks('line'); return; }
+  if (l.id !== 'silo') { tab = 'trucks'; seeTrucks('line'); return; }
   const P = renderer.port.pose, [x, z] = turnBy(l.x, l.z, P[3]); ride = false; follow = null;
   Object.assign(cam, { yaw: 2.35 + P[3], pitch: .36, dist: 380 * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw();
 }
@@ -477,7 +477,7 @@ function truckRow(i) {
 }
 function truckCard(i) {
   const v = yard.visits[i], p = phase(v), s = v.steps, zone = v.zone ? 'ZI2' : 'ZI1', box = v.container, mates = yard.visits.filter((o, k) => k !== i && (o.with >= 0 ? o.with : yard.visits.indexOf(o)) === (v.with >= 0 ? v.with : i) && o.zone >= 0);
-  const steps = s.length ? [[s[0], t('Joins the line on the road')], [s[1], t('Taxation office: papers and bon')], [s[2], t('Entrance: the truck and its container are checked')], ...(s[4] > s[3] ? [[s[3], t`Waits near ${zone}`]] : []), [s[4], t`${zone}: shows the bon to the park agent, then the straddle carrier comes`], [s[5], t('Out of the terminal')]] : [];
+  const steps = s.length ? [[s[0], t('Joins the line on the road')], [s[1], t('Taxation office: papers and bon')], [s[2], t('Entrance: police, and an agent checks the truck in')], ...(s[4] > s[3] ? [[s[3], t`Waits near ${zone}`]] : []), [s[4], t`${zone}: shows the bon to the park agent, then the straddle carrier comes`], [s[5], t('Out of the terminal')]] : [];
   return el('div', { className: 'found' }, el('h3', {}, visitName(v), chip(PHASES[p])),
     facts([['Appointment', dateText(v.at)], ['Operation', v.does && t(v.does === 'Delivery' ? 'Delivery: collects a container' : 'Reception: brings a container')], ['Container', v.id], ['Same truck', mates.map(o => [o.does && t(o.does), o.id].filter(Boolean).join(' ')).join(', ')], ['Yard address', box >= 0 ? yard.containers[box].address : ''], ['Haulier', v.carrier], ['Driver number', v.driver], ['Terminal', v.terminal], ['Parking booked', t`${v.minutes} min`], ['Bon', v.bon], ['Priority', v.urgent && t('Urgent')], ['Status in the file', v.status && t(BOOKING[v.status])]]),
     steps.length ? el('ol', { className: 'steps' }, ...steps.map(([at, text], k) => el('li', { className: truck.now >= at ? 'past' : '' }, el('button', { onclick: () => { setTruckTime(at); drawPanel(); } }, clockText(at)), el('span', {}, text)))) : null,

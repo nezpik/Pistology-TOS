@@ -686,27 +686,40 @@ priv fn stop(q: Pose, along: f64, inland: f64, ahead: P) -> Stop {
     Stop { x: pistology.round2(c.x), z: pistology.round2(c.y), ahead_x: std.f64.round(e.x - c.x), ahead_z: std.f64.round(e.y - c.y) }
 }
 
-/// Trucks come up the port road, turn onto the main road and reach the yard's east opening. The
-/// taxation office stands before it, on the empty plot the map shows there; its exact spot, its size and
+/// The middle of the long port road along Quai Nord, `inland` of it, from the map.
+priv fn long_road(inland: f64) -> f64 {
+    if inland > -187.0 { -312.0 - (inland + 187.0) / 268.0 } else if inland > -399.0 { -309.0 - (inland + 399.0) / 70.7 } else if inland > -493.0 { -313.0 + (inland + 493.0) / 23.5 } else { -310.0 - (inland + 544.0) / 17.0 }
+}
+
+/// Trucks come up the long port road to the taxation office, just before the four tanks, then follow it
+/// round to the main road, where the police and an agent check them in at the entrance of the
+/// restricted zone. The map names neither: both are placed from local knowledge. Their sizes and
 /// the lanes by the interchange are made up.
 priv fn Scene.trucks(mut s: Scene, q: Pose) {
     let on = quay(1)
     let y = QUAY_TOP
-    s.paint(q, pistology.yard.Rect { from: -128.0, to: -90.0, near: 150.5, far: 175.0 }, 0.2, ROAD)
-    s.raise(q, [on.spot(-122.0, 156.0), on.spot(-122.0, 168.0), on.spot(-96.0, 168.0), on.spot(-96.0, 156.0)], y, y + 4.5, WALL, PLAN_AMBER)
-    for i in 0..5 { s.block(q, on, -119.0 + i.to_f64() * 5.0, 155.9, y + 1.2, [3.0, 1.6, 0.3], DARK) }
-    s.block(q, on, -109.0, 153.6, y + 3.2, [26.0, 0.3, 4.6], STEEL)
-    // The entrance: a hut and its two barriers.
-    s.block(q, on, -77.0, 153.2, y, [3.0, 3.0, 2.6], AMBER)
-    for t in [138.6f64, 151.2] { s.block(q, on, -74.0, t, y, [0.5, 1.2, 0.5], AMBER) }
-    s.block(q, on, -74.0, 148.0, y + 4.7, [0.25, 0.25, 6.4], STEEL)
-    s.block(q, on, -74.0, 151.2, y, [0.3, 5.0, 0.3], STEEL)
+    s.paint(q, pistology.yard.Rect { from: -346.0, to: -316.5, near: -36.0, far: -2.0 }, 0.2, ROAD)
+    s.raise(q, [on.spot(-341.0, -32.0), on.spot(-341.0, -6.0), on.spot(-327.0, -6.0), on.spot(-327.0, -32.0)], y, y + 4.5, WALL, PLAN_AMBER)
+    for i in 0..5 { s.block(q, on, -326.9, -29.0 + i.to_f64() * 5.0, y + 1.2, [0.3, 1.6, 3.0], DARK) }
+    s.block(q, on, -324.6, -19.0, y + 3.2, [4.6, 0.3, 26.0], STEEL)
+    // The entrance: the police, the agent who checks trucks in, and the barrier.
+    s.paint(q, pistology.yard.Rect { from: -122.0, to: -92.0, near: 149.5, far: 160.0 }, 0.2, ROAD)
+    s.block(q, on, -98.0, 154.0, y, [5.0, 3.2, 4.0], BLUE)
+    s.block(q, on, -108.0, 154.0, y, [5.0, 3.2, 4.0], AMBER)
+    for m in [-98.0f64, -108.0] { s.block(q, on, m, 151.9, y + 1.2, [3.0, 1.2, 0.3], DARK) }
+    for t in [141.0f64, 150.8] { s.block(q, on, -93.0, t, y, [0.5, 1.2, 0.5], AMBER) }
+    s.block(q, on, -93.0, 147.6, y + 4.7, [0.25, 0.25, 6.4], STEEL)
+    s.block(q, on, -93.0, 150.8, y, [0.3, 5.0, 0.3], STEEL)
     let l = Lanes { y }
     let east = P { x: 1.0, y: 0.0 }
-    // On the right of the road, clear of the crossings: 1 at the office, 7 behind it and 17 round the bend.
-    for m in [-106.0f64, -124.0, -167.0, -184.5, -202.0, -219.5, -257.0, -274.5] { l.line.push(stop(q, m, if m < -240.0 { 147.6 } else { road(m) + 1.8 }, east)) }
-    for i in 0..17 { l.line.push(stop(q, -315.0, 66.0 - i.to_f64() * 17.5, P { x: 0.0, y: 1.0 })) }
-    for m in [-66.0f64, -85.0] { l.entrance.push(stop(q, m, road(m) + 1.8, east)) }
+    // On the right of the road, from the office back, clear of the crossings.
+    for run in [(-18.0f64, 1u64), (-58.0, 5), (-170.0, 8), (-331.0, 4), (-420.0, 3), (-507.0, 2), (-557.0, 2)] {
+        for i in 0..run.1 {
+            let t = run.0 - i.to_f64() * 17.5
+            l.line.push(stop(q, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
+        }
+    }
+    for m in [-103.0f64, -121.0] { l.entrance.push(stop(q, m, road(m) + 1.8, east)) }
     for z in pistology.yard.zones() {
         if !(z.kind is .Exchange) { continue }
         let r = pistology.yard.rect(z)
@@ -718,8 +731,10 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
         for m in [r.from + 1.9, r.to - 1.9] { bays.push(stop(q, m, (r.near + r.far) / 2.0, P { x: 0.0, y: -1.0 })) }
         l.at.push(move bays)
     }
-    let p = q.put(on.spot(-109.0, 162.0))
-    s.sights.push(Label { id: "taxation", name: "Taxation office", x: pistology.round2(p.x), y: y + 8.0, z: pistology.round2(p.y) })
+    for c in [("taxation", "Taxation office", -334.0f64, -19.0f64), ("entrance", "Entrance: police and check-in", -103.0, 154.0)] {
+        let p = q.put(on.spot(c.2, c.3))
+        s.sights.push(Label { id: c.0.clone(), name: c.1.clone(), x: pistology.round2(p.x), y: y + 8.0, z: pistology.round2(p.y) })
+    }
     s.lanes = move l
 }
 
