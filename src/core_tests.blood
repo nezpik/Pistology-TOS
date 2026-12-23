@@ -605,3 +605,51 @@ test "a load report serves as the ship plan of a BAPLIE, and other PDFs are refu
     assert !other.ok && other.error.contains("no bay plan")
     assert !pistology.document.compare(pdf, pdf).ok
 }
+
+priv fn count_code(d: pistology.document.Document, code: str) -> u64 {
+    let n: u64 = 0
+    for f in d.findings { if f.code == code { n += 1 } }
+    n
+}
+
+test "units that share a stand-in for a number are not one container stowed twice" {
+    let row = plan([("0010182", "22G1", 20, "A", ""), ("0010282", "22G1", 20, "A", "")])
+    let none = row.replace("TEST0", "NONE").replace("TEST1", "NONE")
+    assert count_code(pistology.document.open(std.bytes.of_str(none), [], []), "ID_TWICE") == 0
+    assert count_code(pistology.document.open(std.bytes.of_str(row.replace("TEST1", "TEST0")), [], []), "ID_TWICE") == 1
+    let d = pistology.document.compare(std.bytes.of_str(none), std.bytes.of_str(none))
+    assert d.ok && d.unnumbered == 2 && d.stayed == 0 && d.shifted.is_empty() && d.loaded.is_empty() && d.discharged.is_empty()
+}
+
+test "bays no ship has are left out, and an IMO number may be a number" {
+    let slots = "\"perSlotInfo\":{\"0182\":{\"pos\":\"0182\",\"sizes\":{\"20\":1}}}"
+    let json = "{\"shipData\":{\"shipName\":\"X\",\"imoCode\":9074729},\"baysData\":[{\"isoBay\":\"001\",\"level\":1,$slots},{\"isoBay\":\"201\",\"level\":1,$slots}]}"
+    let one = plan([("0010182", "22G1", 20, "A", "")])
+    let d = pistology.document.open(std.bytes.of_str(one), std.bytes.of_str(json), [])
+    assert d.ok && d.ship_error == "" && d.ship_plan == "X"
+    if d.layout is .Some(l) { assert l.slot_count == 1 }
+    let far = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", ""), ("2010182", "22G1", 20, "A", "")])), [], [])
+    assert far.units.len() == 1 && count_code(far, "NO_CELL") == 1
+}
+
+test "a box lying across the ship keeps its size" {
+    let p = pistology.Plan {}
+    p.units.push(pistology.Unit { bay: 1, row: 1, tier: 82, feet: 20 })
+    let ship = pistology.ship.Ship { across: [1] }
+    let _ = pistology.layout.build(mut p, ship)
+    assert p.units[0].l == pistology.layout.BOX_W && p.units[0].w == pistology.layout.CELL_L
+}
+
+test "a wide ship crossing the basin keeps clear of one at the next quay" {
+    let ships: Vec<pistology.traffic.Vessel> = [vessel(213.0, 37.4, 9.9, .Stays), vessel(261.0, 42.7, 6.2, .Arrives)]
+    ships[1].berth = .Some(3)
+    let plan = pistology.traffic.plan(ships, 2.9)
+    assert plan.ships[1].berth == 3
+    let t: f64 = 0.0
+    while t < plan.length + 1.0 {
+        let a = at_time(plan.ships[0], t)
+        let b = at_time(plan.ships[1], t)
+        assert apart(plan.ships[0], a, ships[0], plan.ships[1], b, ships[1]) && apart(plan.ships[1], b, ships[1], plan.ships[0], a, ships[0])
+        t += 20.0
+    }
+}

@@ -85,14 +85,21 @@ priv fn read(raw: [u8]) -> Ship fails { std.json.Bad } {
     let ship = Ship {}
     if root.opt_field("shipData")? is .Some(d) {
         ship.name = d.str_or("shipName", "")?
-        ship.imo = d.str_or("imoCode", "")?
+        // Some writers give the IMO number as a number.
+        if d.opt_field("imoCode")? is .Some(v) {
+            ship.imo = match v.kind()? {
+                .Number => "${v.as_f64()?.to_u64()}",
+                _ => d.str_or("imoCode", "")?,
+            }
+        }
         ship.class = d.str_or("shipClass", "")?
         ship.loa = d.f64_or("loa", 0.0)? / 1000.0
     }
     let bays = root.field("baysData")?
     while bays.next_elem()? is .Some(b) {
         let bay = std.num.parse_u64(b.str_or("isoBay", "")?) ?? 0
-        if bay == 0 || bay % 2 == 0 { continue }
+        // Bay numbers have three digits, and no ship comes near this many.
+        if bay % 2 == 0 || bay > 199 { continue }
         let deck = b.f64_or("level", 1.0)? < 1.5
         if b.opt_field("perSlotInfo")? is .Some(slots) { read_slots(mut ship, bay, slots)? }
         let w20 = read_limit(b, "20")?

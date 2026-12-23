@@ -93,8 +93,9 @@ priv fn place(n: u64, b: pistology.port.Berth, along: f64, loa: f64, beam: f64) 
     let hx = if b.quay == 1 { beam / 2.0 } else { loa / 2.0 }
     let hz = if b.quay == 1 { loa / 2.0 } else { beam / 2.0 }
     let own = Box { x0: at.x - hx, x1: at.x + hx, z0: at.y - hz, z1: at.y + hz }
-    // Ships come in square to the quay, from the middle of the basin.
-    let sweep = if b.quay == 1 { Box { x0: 0.0, ..own } } else { Box { z0: std.f64.min(own.z0, 0.0), z1: std.f64.max(own.z1, 0.0), ..own } }
+    // Ships come in square to the quay, from the middle of the basin, half their beam beyond it.
+    let over = beam / 2.0
+    let sweep = if b.quay == 1 { Box { x0: std.f64.min(own.x0, 0.0 - over), x1: std.f64.max(own.x1, over), ..own } } else { Box { z0: std.f64.min(own.z0, 0.0 - over), z1: std.f64.max(own.z1, over), ..own } }
     Place { berth: n, along, at, own, sweep, from: 0.0, until: NEVER }
 }
 

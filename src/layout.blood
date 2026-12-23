@@ -244,7 +244,11 @@ priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, d: D
         if lies { z *= PITCH_ACROSS / PITCH_Z }
         p.units[i].z = pistology.round2(z / rows.len().to_f64())
         p.units[i].l = if p.units[i].real_l > 0.0 { p.units[i].real_l } else if feet == 20.0 { CELL_L } else if feet == 40.0 { 12.19 } else { pistology.round2(feet * 0.3048) }
-        if lies { std.mem.swap(mut p.units[i].l, mut p.units[i].w) }
+        // This runs twice, so set both sides rather than swap them.
+        if lies {
+            p.units[i].w = p.units[i].l
+            p.units[i].l = BOX_W
+        }
     }
 }
 

@@ -18,7 +18,7 @@ priv fn kilos(value: str, unit: str) -> Option<f64> {
 }
 
 priv fn centimetres(value: str, unit: str) -> f64 {
-    let v = number(value) ?? 0.0
+    let v = std.f64.clamp(number(value) ?? 0.0, 0.0, 100_000.0)
     if unit == "MTR" { v * 100.0 } else if unit == "MMT" { v / 10.0 } else if unit == "INH" { v * 2.54 } else { v }
 }
 
@@ -45,7 +45,7 @@ pub fn cell(code: str) -> Option<(u64, u64, u64)> {
     }
     let n = std.num.parse_u64(digits) ?? 0
     let out = (n / 10_000, n / 100 % 100, n % 100)
-    if out.0 == 0 || out.2 == 0 { .None } else { .Some(out) }
+    if out.0 == 0 || out.0 > 199 || out.2 == 0 { .None } else { .Some(out) }
 }
 
 priv fn note(mut p: pistology.Plan, code: str, level: str, text: str, units: Vec<u64>) {
@@ -233,7 +233,7 @@ pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
             let said = number(s.at(0, 0)) ?? 0.0
             let counted = (i - start + 1).to_f64()
             if said != counted {
-                note(mut p, "COUNT", "warn", "Trailer says ${said.to_u64()} segments, the message has ${counted.to_u64()}", [])
+                note(mut p, "COUNT", "warn", "Trailer says ${s.at(0, 0)} segments, the message has ${counted.to_u64()}", [])
             }
             break
         }

@@ -41,6 +41,9 @@ priv fn occupancy(p: pistology.Plan) -> Map<u64, u64> {
     move m
 }
 
+/// Planned (TBN) and uncertified (NONE) units carry a stand-in that several may share.
+pub fn numbered(id: str) -> bool { !id.is_empty() && !id.starts_with("TBN") && !id.starts_with("NONE") }
+
 /// SMDG lets these share a cell: folded flats, half-heights, and break-bulk with its equipment.
 priv fn may_share(a: pistology.Unit, b: pistology.Unit) -> bool {
     a.kind == "bulk" || b.kind == "bulk" || (a.kind == "flat" && b.kind == "flat") || (a.h < 1.5 && b.h < 1.5)
@@ -55,13 +58,13 @@ priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
         let u = p.units[i].clone()
         if u.id.is_empty() {
             if !p.report { add(mut out, "NO_ID", "warn", "Cell ${u.cell()} has a unit without a number", [i]) }
-        } else {
+        } else if numbered(u.id) {
             if seen.lookup(u.id) is .Some(j) {
                 add(mut out, "ID_TWICE", "error", "${u.name()} is stowed twice: ${p.units[j].cell()} and ${u.cell()}", [j, i])
             }
             seen.insert(u.id.clone(), i)
-            // Break-bulk, planned (TBN) and uncertified (NONE) units have no ISO number.
-            if u.kind != "bulk" && !u.id.starts_with("TBN") && !u.id.starts_with("NONE") && !valid_id(u.id) { bad.push(i) }
+            // Break-bulk has no ISO number.
+            if u.kind != "bulk" && !valid_id(u.id) { bad.push(i) }
         }
         let clashes: Vec<u64> = []
         for b in u.bays() {

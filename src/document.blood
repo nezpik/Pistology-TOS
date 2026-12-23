@@ -174,6 +174,8 @@ pub struct Diff {
     pub discharged: Vec<str> = []
     pub shifted: Vec<Move> = []
     pub stayed: u64 = 0
+    /// Units of the later plan without a number, left out of all the above.
+    pub unnumbered: u64 = 0
 }
 
 pub fn compare(before: [u8], after: [u8]) -> Diff {
@@ -185,9 +187,14 @@ pub fn compare(before: [u8], after: [u8]) -> Diff {
         let b = pistology.baplie.parse(after)?
         let d = Diff {}
         let was: Map<str, str> = Map.new()
-        for u in a.units { was.insert(u.id.clone(), u.cell()) }
+        // Units without a number of their own cannot be told apart.
+        for u in a.units { if pistology.check.numbered(u.id) { was.insert(u.id.clone(), u.cell()) } }
         let now: Set<str> = Set.new()
         for u in b.units {
+            if !pistology.check.numbered(u.id) {
+                d.unnumbered += 1
+                continue
+            }
             now.insert(u.id.clone())
             let cell = u.cell()
             if was.lookup(u.id) is .Some(from) {
@@ -197,7 +204,7 @@ pub fn compare(before: [u8], after: [u8]) -> Diff {
             }
         }
         for u in a.units {
-            if !now.contains(u.id) { d.discharged.push(u.id.clone()) }
+            if pistology.check.numbered(u.id) && !now.contains(u.id) { d.discharged.push(u.id.clone()) }
         }
         d
     } catch {

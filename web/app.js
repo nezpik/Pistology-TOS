@@ -347,7 +347,7 @@ function changesPanel() {
   if (!diff) return [el('h2', {}, 'Compare with an earlier plan'), el('p', { className: 'note' }, 'Choose the plan from the previous port to see what was loaded, discharged and shifted. Containers are matched by number.'), el('button', { className: 'main', onclick: () => ask('compare') }, 'Choose the earlier plan')];
   const byId = new Map(doc.units.map(u => [u.id, u.i])), item = (id, text) => el('button', { className: 'row' + (byId.get(id) === selected ? ' on' : ''), disabled: !byId.has(id), onclick: () => { flyTo([byId.get(id)]); select(byId.get(id), [byId.get(id)]); } }, text);
   const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, 'The first 300 are listed.') : null);
-  return [el('h2', {}, `${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, `${num(diff.stayed)} containers kept their cell.`),
+  return [el('h2', {}, `${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, `${num(diff.stayed)} containers kept their cell.${diff.unnumbered ? ` ${num(diff.unnumbered)} without a number are left out.` : ''}`),
     group('Shifted', diff.shifted.map(m => item(m.id, `${m.id}  ${m.from} to ${m.to}`))), group('Loaded', diff.loaded.map(i => item(i, i))), group('Discharged', diff.discharged.map(i => item(i, i)))];
 }
 
@@ -359,7 +359,7 @@ function portPanel() {
   const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
   under(f.under_keel);
   const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[at].under_keel); setHarbour(); }, onchange: () => { if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } });
-  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
+  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = here().draught = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
   const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, 'Turn the ship');
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
   return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), why && why !== f.verdict ? el('p', { className: 'warn' }, why) : null, keel,
@@ -412,7 +412,7 @@ function remove(i) {
   calm(); stash(); const me = here(), [gone] = fleet.splice(i, 1);
   wake(Math.max(0, fleet.indexOf(me))); last = null; renderer.dropShip(gone.gpu); harbour.time = 0; board(); if (fleet.length === 1) { settle(); setHarbour(); } look(harbour.on ? 'port' : 'iso');
 }
-const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: d, diff: null, order: [], stop: 0, hidden: new Set(), status: [], gpu: renderer.addShip(), does: d.port === 'MAAGA' ? 0 : d.next_port === 'MAAGA' ? 1 : 2, berth: -1, turned: false });
+const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: d, diff: null, order: [], stop: 0, hidden: new Set(), status: [], gpu: renderer.addShip(), draught: 0, does: d.port === 'MAAGA' ? 0 : d.next_port === 'MAAGA' ? 1 : 2, berth: -1, turned: false });
 // Opens plans beside the ones there, or in their place. `list` holds [file name, BAPLIE, ship plan, rotation, sample].
 function openMany(list, add) {
   const good = [], bad = [];
@@ -460,11 +460,12 @@ function drawVoyage() {
 function banner(text, bad) { const b = $('banner'); b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : ''; }
 // Works out what the ship on screen needs from its plan.
 function ready() {
-  const d = doc; order = d.ports.map(p => p.code); status = [];
+  const d = doc, own = here().draught; order = d.ports.map(p => p.code); status = [];
+  if (own && own <= d.layout.depth - 1) d.layout.draft = own;
   const w = { info: 1, warn: 2, error: 3 }; for (const f of d.findings) for (const i of f.units) if (!status[i] || w[f.level] > w[status[i]]) status[i] = f.level;
   renderer.setHull(here().gpu, d.layout);
 }
-function show(d) { doc = d; if (draughtKept) d.layout.draft = draughtKept; ready(); board(); }
+function show(d) { doc = d; ready(); board(); }
 // Draws everything there is about the ship on screen.
 function board() {
   const d = doc;
@@ -473,10 +474,9 @@ function board() {
   $('slots').disabled = !d.layout.empty.length;
   stash(); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
-let draughtKept = 0;
-const reload = () => { draughtKept = doc.layout.draft; show(core.open(edi, ship, order)); draughtKept = 0; };
+const reload = () => show(core.open(edi, ship, order));
 // `next` replaces the plan, the ship or both. Nothing changes on screen unless it opens.
-function load(next, ports = []) {
+function load(next, ports = next.edi ? [] : order) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
   if (!d.ok) return banner(d.error, true);
   if (d.ship_error && next.ship) return banner(d.ship_error, true);
