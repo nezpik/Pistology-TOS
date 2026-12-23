@@ -6,7 +6,7 @@ uniform mat4 m; uniform float up; out vec3 q; flat out vec3 nn; flat out vec3 sz
 void main(){ q=p; nn=n; sz=size; c=tint; w=at+p*size; w.y+=up; gl_Position=m*vec4(w,1.); }`;
 // tint.a: 1 container, 2 selected container, 3 plain structure, below 1 a ghost drawn as edges.
 const BOX_FS = `#version 300 es
-precision highp float; in vec3 q; flat in vec3 nn; flat in vec3 sz; flat in vec4 c; in vec3 w; uniform vec3 eye; out vec4 o;
+precision highp float; in vec3 q; flat in vec3 nn; flat in vec3 sz; flat in vec4 c; in vec3 w; uniform vec3 eye,sky; uniform float day; out vec4 o;
 void main(){
   vec3 a=abs(nn), d=(.5-abs(q))*sz; float e=a.x>.5?min(d.y,d.z):a.y>.5?min(d.x,d.z):min(d.x,d.y);
   float far=length(eye-w), px=max(length(vec2(dFdx(e),dFdy(e))),far*.0009), edge=(1.-smoothstep(.04,.04+px*1.6,e))*min(1.,.22/px);
@@ -19,18 +19,18 @@ void main(){
     col=mix(col,col*.32,edge*.8);
   } else col=mix(col,col*.65,edge*.6);
   if(c.a>1.5&&c.a<2.5){ l=1.12; col=mix(c.rgb,vec3(1.,.93,.6),.3+.7*(1.-smoothstep(.1,.22,e))); }
-  float haze=smoothstep(1500.,4600.,far); o=vec4(mix(col*l,vec3(.047,.063,.067),haze),1.);
+  float haze=smoothstep(1500.,4600.,far); o=vec4(mix(col*l,sky,haze),1.);
 }`;
 const HULL_VS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; uniform mat4 m; out vec3 nn; out vec3 w;
 void main(){ nn=n; w=p; gl_Position=m*vec4(p,1.); }`;
 const HULL_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float solid,draft; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float day,solid,draft; out vec4 o;
 void main(){
   vec3 n=normalize(nn), v=normalize(eye-w); float d=dot(n,v), f=pow(max(1.-sqrt(d*d+.06),0.),2.);
   vec3 paint=w.y<draft?vec3(.55,.17,.13):w.y<draft+.45?vec3(.86):vec3(.11,.2,.25);
   float l=.5+.6*max(dot(n,normalize(vec3(.35,.75,.55))),0.)+.18*max(-n.z,0.);
-  o=solid>.5?vec4(paint*l,1.):vec4(mix(paint*1.5,vec3(.62,.8,.85),f),.1+.42*f);
+  o=solid>.5?vec4(paint*l,1.):vec4(mix(paint*1.5,mix(vec3(.62,.8,.85),vec3(.13,.27,.33),day),f),.1+.42*f);
 }`;
 // The port: `up` lifts chart datum to its place against the ship, and what floats rises with the tide.
 const PORT_VS = `#version 300 es
@@ -38,26 +38,26 @@ layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) i
 uniform mat4 m; uniform float up,tide; out vec3 nn; out vec3 w; flat out int k;
 void main(){ nn=n; w=p; w.y+=up+(paint>=100.?tide:0.); k=int(mod(paint,100.)+.5); gl_Position=m*vec4(w,1.); }`;
 const PORT_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; flat in int k; uniform vec3 eye; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; flat in int k; uniform vec3 eye,sky; uniform float day; out vec4 o;
 const vec3 T[11]=vec3[11](vec3(.36,.36,.34),vec3(.47,.46,.43),vec3(.3,.29,.28),vec3(.5,.52,.52),vec3(.66,.66,.62),vec3(.2,.21,.22),vec3(.24,.28,.31),vec3(.56,.58,.58),vec3(.36,.4,.42),vec3(.8,.76,.6),vec3(.74,.6,.24));
 void main(){
   vec3 n=normalize(nn), c=T[k]; float far=length(eye-w), l=.55+.42*max(dot(n,normalize(vec3(.35,.85,.5))),0.)+.12*max(dot(n,normalize(vec3(-.5,.2,-.8))),0.);
   if(k==2) c*=.86+.14*step(.5,fract(sin(dot(floor(w.xz/2.6),vec2(12.99,78.23)))*43758.5));
-  o=vec4(mix(c*l,vec3(.047,.063,.067),smoothstep(1500.,4600.,far)),1.);
+  o=vec4(mix(c*l*(1.+.75*day),sky,smoothstep(1500.,4600.,far)),1.);
 }`;
 const SEA_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float solid,draft,reach; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float day,solid,draft,reach; out vec4 o;
 void main(){
   float r=length(w.xz)/reach, d=length(eye-w); vec2 g=abs(fract(w.xz/20.-.5)-.5)*20.;
   float line=1.-smoothstep(0.,max(d*.0016,.06),min(g.x,g.y));
-  o=vec4(mix(reach>1000.?vec3(.045,.15,.19):vec3(.05,.12,.14),vec3(.2,.34,.37),line*.45*(1.-smoothstep(300.,900.,d))),(eye.y>draft?(reach>1000.?.84:.72):.3)*(1.-smoothstep(.25,1.,r)));
+  o=vec4(mix(mix(reach>1000.?vec3(.045,.15,.19):vec3(.05,.12,.14),vec3(.5,.69,.76),day),mix(vec3(.2,.34,.37),vec3(.3,.49,.57),day),line*.45*(1.-smoothstep(300.,900.,d))),(eye.y>draft?(reach>1000.?.84:.72):.3)*(1.-smoothstep(.25,1.,r)));
 }`;
 
 class Renderer {
   constructor(canvas) {
-    const g = canvas.getContext('webgl2', { antialias: true });
+    const g = canvas.getContext('webgl2', { antialias: true, alpha: false });
     if (!g) throw new Error('This browser has no WebGL 2, which the 3D view needs.');
-    this.g = g; this.canvas = canvas; this.count = 0; this.ghosts = 0; this.solid = false;
+    this.g = g; this.canvas = canvas; this.count = 0; this.ghosts = 0; this.solid = false; this.light = false;
     this.box = this.program(BOX_VS, BOX_FS); this.hull = this.program(HULL_VS, HULL_FS); this.sea = this.program(HULL_VS, SEA_FS); this.land = this.program(PORT_VS, PORT_FS);
     const f = [];
     for (let a = 0; a < 3; a++) for (const s of [1, -1]) {
@@ -81,7 +81,7 @@ class Renderer {
       g.attachShader(p, x);
     }
     g.linkProgram(p);
-    const u = {}; for (const n of ['m', 'eye', 'solid', 'draft', 'up', 'tide', 'reach']) u[n] = g.getUniformLocation(p, n);
+    const u = {}; for (const n of ['m', 'eye', 'solid', 'draft', 'up', 'tide', 'reach', 'sky', 'day']) u[n] = g.getUniformLocation(p, n);
     return { p, u };
   }
   buffer(data) { const g = this.g, b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); if (data) g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW); return b; }
@@ -113,9 +113,10 @@ class Renderer {
     for (const [t, d] of [[this.solids, solid], [this.wires, ghost]]) { g.bindBuffer(g.ARRAY_BUFFER, t.b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(d), g.DYNAMIC_DRAW); }
     this.count = solid.length / 10; this.ghosts = ghost.length / 10;
   }
-  use(p, cam) { const g = this.g; g.useProgram(p.p); g.uniformMatrix4fv(p.u.m, false, cam.subarray(0, 16)); g.uniform3fv(p.u.eye, cam.subarray(16, 19)); g.uniform1f(p.u.solid, this.solid ? 1 : 0); g.uniform1f(p.u.draft, this.draft); g.uniform1f(p.u.up, 0); g.uniform1f(p.u.tide, this.port?.tide ?? 0); g.uniform1f(p.u.reach, this.port ? 2900 : 900); }
+  use(p, cam) { const g = this.g; g.useProgram(p.p); g.uniformMatrix4fv(p.u.m, false, cam.subarray(0, 16)); g.uniform3fv(p.u.eye, cam.subarray(16, 19)); g.uniform1f(p.u.solid, this.solid ? 1 : 0); g.uniform1f(p.u.draft, this.draft); g.uniform1f(p.u.up, 0); g.uniform3fv(p.u.sky, this.sky()); g.uniform1f(p.u.day, this.light ? 1 : 0); g.uniform1f(p.u.tide, this.port?.tide ?? 0); g.uniform1f(p.u.reach, this.port ? 2900 : 900); }
+  sky() { return this.light ? [.875, .918, .933] : [.047, .063, .067]; }
   draw(cam, showHull) {
-    const g = this.g, c = this.canvas; g.viewport(0, 0, c.width, c.height); g.clearColor(.047, .063, .067, 1); g.depthMask(true); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+    const g = this.g, c = this.canvas; g.viewport(0, 0, c.width, c.height); g.clearColor(...this.sky(), 1); g.depthMask(true); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
     g.enable(g.DEPTH_TEST); g.disable(g.BLEND); g.enable(g.CULL_FACE); this.use(this.box, cam);
     g.bindVertexArray(this.solids.vao); g.drawArraysInstanced(g.TRIANGLES, 0, 36, this.count);
     const port = showHull && this.port;

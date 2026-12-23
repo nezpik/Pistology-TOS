@@ -21,6 +21,7 @@ Without a ship plan, the hull is estimated from the cargo. It is a sketch for or
 - Lists stow faults. Click one to see its containers through the stow. Save the list as CSV.
 - Shows bay plans, free slots, and weight by side and by bay.
 - Steps through the voyage: pick a port to see what is left on board, or reorder the ports and see which units then block others.
+- Has a dark and a light mode, and remembers the choice.
 - Puts the ship in the port of Agadir, to scale, and shows which berths can take it.
 - Compares with the plan from the previous port: loaded, discharged and shifted.
 

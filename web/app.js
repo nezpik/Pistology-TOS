@@ -47,7 +47,8 @@ const core = {
 const enc = s => new TextEncoder().encode(s);
 
 // ---- State ----
-const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#7d8a8c';
+const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#7d8a8c', QUIET = ['#465154', '#b4bfc2'];
+let light = false;
 const BLUES = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac'];
 const KIND = { dry: 'Dry', reefer: 'Reefer', open: 'Open top', flat: 'Flat rack', tank: 'Tank', bulk: 'Break-bulk', other: 'Other' };
 const CHECKS = {
@@ -76,9 +77,9 @@ function setMode() {
   if (mode === 'carrier') named(u => u.carrier, top8(u => u.carrier));
   if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => doc.units.some(u => u.kind === k)), k => KIND[k]);
   if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label, c: BLUES[i] })), { k: 'x', label: 'Not given', c: REST }]);
-  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: '#465154' }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
-  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: '#465154' }]);
-  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: '#465154' }]); }
+  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
+  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: QUIET[light ? 1 : 0] }]);
+  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: QUIET[light ? 1 : 0] }]); }
   const tone = new Map(legend.map(l => [l.k, l]));
   for (const l of legend) l.n = 0;
   doc.units.forEach((u, i) => { u.i = i; u.key = mode === 'check' ? status[i] || 'ok' : keyOf(u); const l = tone.get(u.key); u.hex = l.c; u.c = rgb(l.c); l.n++; });
@@ -107,7 +108,7 @@ function refresh() {
     // While something is marked, the rest turns to outlines so a unit deep in the stow is visible.
     const lit = i === selected || marked.has(i), shown = !hidden.has(u.key) && !marked.size && (!only || inBay(u, only));
     if (shown || lit) { boxes[o + 6] = 1; solid.push(u.x, u.y, u.z, u.l, u.h, u.w, ...u.c, lit ? 2 : 1); }
-    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, u.w, .5, .58, .6, .13);
+    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, u.w, ...(light ? [.3, .38, .41, .2] : [.5, .58, .6, .13]));
   });
   const paint = { bridge: [.84, .86, .84], funnel: [.86, .5, .13], hatch: [.29, .22, .2], lashing: [.42, .47, .48] };
   for (const s of L.solids) if (!only || s.kind === 'hatch') {
@@ -115,7 +116,7 @@ function refresh() {
     if (at) continue;
     if (s.kind === 'lashing' || marked.size && s.kind === 'hatch') ghost.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint.lashing, marked.size ? .3 : .8); else solid.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint[s.kind], 3);
   }
-  if (freeSlots) for (let i = 0; i < L.empty.length; i += 7) if (!only || only.has(L.empty[i])) ghost.push(L.empty[i + 3], L.empty[i + 4], L.empty[i + 5], 6.06, 2.55, 2.44, ...(L.empty[i + 6] ? [.35, .75, 1] : [.75, .82, .8]), .4);
+  if (freeSlots) for (let i = 0; i < L.empty.length; i += 7) if (!only || only.has(L.empty[i])) ghost.push(L.empty[i + 3], L.empty[i + 4], L.empty[i + 5], 6.06, 2.55, 2.44, ...(L.empty[i + 6] ? (light ? [.08, .4, .8] : [.35, .75, 1]) : light ? [.3, .38, .4] : [.75, .82, .8]), .4);
   renderer.setBoxes(solid, ghost); redraw();
 }
 let queued = false;
@@ -220,14 +221,14 @@ function bayDrawing(b) {
   const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Cross-section of bay ${b}` });
   for (const lvl of [true, false]) { const rows = new Map(all.filter(c => (c.t >= 70) === lvl).map(c => [c.r, c.z])); for (const [r, z] of rows) s.append(svg('text', { x: x(z) + cw / 2, y: lvl ? 10 : H - 3 }, String(r).padStart(2, '0'))); }
   for (const t of [...deck, ...hold]) s.append(svg('text', { x: 11, y: y(t) + ch / 2 + 4 }, String(t).padStart(2, '0')));
-  s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: '#6b5650' }));
+  s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: 'var(--cover)' }));
   for (const c of all) {
     const u = c.u, q = { x: x(c.z) + 1, y: y(c.t) + 1, width: cw - 2, height: ch - 2, rx: 1.5 };
-    if (!u) { s.append(svg('rect', { ...q, fill: 'none', stroke: c.plug ? '#519ced' : '#3b474a' })); continue; }
+    if (!u) { s.append(svg('rect', { ...q, fill: 'none', stroke: c.plug ? 'var(--plug)' : 'var(--cell)' })); continue; }
     const off = hidden.has(u.key), g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': `${u.id}, ${tonnes(u.kg)}, ${u.pod}` });
-    g.append(svg('rect', { ...q, fill: off ? '#262f32' : u.hex, ...(u.i === selected || marked.has(u.i) ? { stroke: '#ffd84a', 'stroke-width': 2.5 } : {}) }));
+    g.append(svg('rect', { ...q, fill: off ? 'var(--off)' : u.hex, ...(u.i === selected || marked.has(u.i) ? { stroke: light ? '#12191b' : '#ffd84a', 'stroke-width': 2.5 } : {}) }));
     if (u.feet >= 40) g.append(svg('path', { d: `M${q.x} ${q.y}l${q.width} ${q.height}m0 ${-q.height}l${-q.width} ${q.height}`, stroke: '#0c1011', 'stroke-opacity': .22, fill: 'none' }));
-    if (cw > 17) g.append(svg('text', { x: q.x + q.width / 2, y: q.y + q.height / 2 + 4, style: `fill:${lum(u.hex) > .24 && !off ? '#0b0f10' : '#fff'};font-size:${Math.min(11, cw * .5)}px` }, Math.round(u.kg / 1000)));
+    if (cw > 17) g.append(svg('text', { x: q.x + q.width / 2, y: q.y + q.height / 2 + 4, style: `fill:${lum(u.hex) > .24 && !off ? '#0b0f10' : off ? 'var(--soft)' : '#fff'};font-size:${Math.min(11, cw * .5)}px` }, Math.round(u.kg / 1000)));
     g.addEventListener('click', () => select(u.i)); g.addEventListener('keydown', e => { if (e.key === 'Enter') select(u.i); });
     g.append(svg('title', {}, tipText(u))); s.append(g);
   }
@@ -276,7 +277,7 @@ function showHarbour(on) { harbour.on = on; if (on) tab = 'port'; else if (cam.d
 // ---- Header and voyage ----
 function drawHeader() {
   $('name').textContent = doc.vessel || 'Unnamed vessel';
-  $('route').textContent = [doc.voyage && 'Voyage ' + doc.voyage, doc.port && `${doc.port} to ${doc.next_port || '?'}`, 'BAPLIE ' + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : 'Ship shape estimated from the cargo', isSample && 'Sample data'].filter(Boolean).join(' · ');
+  $('route').textContent = [isSample && 'Sample data', doc.voyage && 'Voyage ' + doc.voyage, doc.port && `${doc.port} to ${doc.next_port || '?'}`, 'BAPLIE ' + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : 'Ship shape estimated from the cargo'].filter(Boolean).join(' · ');
 }
 function drawFigures() {
   const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + u.teu, 0);
@@ -334,6 +335,15 @@ async function take(file, kind) {
   } catch (err) { console.error(err); banner(`${file.name} could not be read: ${err.message}`, true); }
 }
 
+// ---- Light and dark ----
+function setTheme(on) {
+  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = on ? 'Dark mode' : 'Light mode'; renderer.light = on;
+  if (doc) { setMode(); drawPanel(); refresh(); }
+}
+// A page opened from disk may have no storage; the choice then lasts until it is closed.
+const saved = () => { try { return localStorage.getItem('pistology-theme'); } catch { return null; } };
+$('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pistology-theme', light ? 'light' : 'dark'); } catch {} };
+
 // ---- Input ----
 $('open').onclick = () => ask('any'); $('plan').onclick = () => ask('plan'); $('compare').onclick = () => ask('compare');
 $('sample').onclick = () => loadSample();
@@ -373,4 +383,4 @@ function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingC
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner('The graphics card dropped the 3D view. Reload the page to get it back.', true); });
 
-try { core.start(); renderer = new Renderer(canvas); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }
+try { core.start(); renderer = new Renderer(canvas); setTheme(saved() === 'light'); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }

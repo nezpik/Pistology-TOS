@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Pistology stowage viewer</title>
-<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, the port of Agadir around the ship, a port-by-port voyage view and plan comparison. Dark interface. Also called a bayplan or stowage plan viewer.">
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, the port of Agadir around the ship, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
 <style>
-:root{color-scheme:dark;--bg:#0c1011;--panel:#151a1c;--raise:#20282b;--line:#2c3639;--ink:#ecf0ef;--soft:#a3b0b1;--key:#ffd84a;--error:#ff7a70;--warn:#fbb315;--info:#84b9f3;--good:#53c556}
+:root{color-scheme:dark;--bg:#0c1011;--panel:#151a1c;--raise:#20282b;--line:#2c3639;--ink:#ecf0ef;--soft:#a3b0b1;--key:#ffd84a;--error:#ff7a70;--warn:#fbb315;--info:#84b9f3;--good:#53c556;--mark:#ffd84a;--veil:#0c1011e8;--warn-bg:#33260a;--warn-ink:#ffe3a6;--bad-bg:#421a17;--bad-ink:#ffd0cb;--cell:#3b474a;--plug:#519ced;--off:#262f32;--cover:#6b5650}
+:root.light{color-scheme:light;--bg:#f3f6f7;--panel:#fff;--raise:#e9eef0;--line:#c5cfd2;--ink:#12191b;--soft:#4d5c61;--error:#b3261e;--warn:#855400;--info:#1b5ca3;--good:#1a7029;--mark:#a87400;--veil:#ffffffeb;--warn-bg:#fff0c9;--warn-ink:#4f3600;--bad-bg:#fbdcd8;--bad-ink:#6d1610;--cell:#a9b6ba;--plug:#1f73cf;--off:#dbe2e4;--cover:#8d766e}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
@@ -16,8 +17,8 @@ button,select,input{font:inherit;color:inherit;background:var(--raise);border:1p
 button{cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--soft)}
 button:disabled{opacity:.4;cursor:default}
-:focus-visible{outline:2px solid var(--key);outline-offset:1px}
-[aria-pressed=true],[aria-selected=true]{background:var(--ink);color:#0c1011;border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--mark);outline-offset:1px}
+[aria-pressed=true],[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .main{background:var(--key);color:#171300;border-color:var(--key);font-weight:600}
 header{display:flex;gap:16px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 #ship{flex:1}
@@ -25,13 +26,13 @@ h1{font-size:21px;line-height:1.15;font-weight:650;overflow:hidden;text-overflow
 #route{color:var(--soft);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #q{width:190px}
 nav{display:flex;gap:8px}
-#banner{grid-row:2;padding:8px 16px;background:#33260a;color:#ffe3a6}
-#banner.bad{background:#421a17;color:#ffd0cb}
+#banner{grid-row:2;padding:8px 16px;background:var(--warn-bg);color:var(--warn-ink)}
+#banner.bad{background:var(--bad-bg);color:var(--bad-ink)}
 main{grid-row:3;display:grid;grid-template-columns:minmax(0,1fr) 390px;min-height:0}
 #stage{position:relative;overflow:hidden}
 #gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #gl:active{cursor:grabbing}
-#colours{position:absolute;top:12px;left:12px;width:212px;background:#151a1ce8;border:1px solid var(--line);border-radius:6px;padding:10px;max-height:calc(100% - 80px);overflow:auto}
+#colours{position:absolute;top:12px;left:12px;width:212px;background:var(--veil);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:calc(100% - 80px);overflow:auto}
 #colours label{font-size:13px;color:var(--soft)}
 #mode{width:100%;margin:2px 0 6px}
 #legend button,#legend button[aria-pressed]{color:var(--ink);display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:0 4px;border:0;background:none;text-align:left}
@@ -45,13 +46,13 @@ i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
 .set button{border-radius:0;margin-left:-1px}
 .set button:first-child{border-radius:5px 0 0 5px;margin:0}
 .set button:last-child{border-radius:0 5px 5px 0}
-#tip{position:absolute;pointer-events:none;background:#0c1011f2;border:1px solid var(--soft);border-radius:4px;padding:5px 9px;font-size:13px;white-space:pre;z-index:3}
-#berths button{position:absolute;left:0;top:0;min-height:28px;padding:0 9px;font-size:13px;background:#0c1011e0;border-color:var(--soft)}
-#berths button[aria-pressed=true]{background:var(--key);border-color:var(--key)}
+#tip{position:absolute;pointer-events:none;background:var(--veil);border:1px solid var(--soft);border-radius:4px;padding:5px 9px;font-size:13px;white-space:pre;z-index:3}
+#berths button{position:absolute;left:0;top:0;min-height:28px;padding:0 9px;font-size:13px;background:var(--veil);border-color:var(--soft)}
+#berths button[aria-pressed=true]{background:var(--key);border-color:var(--key);color:#171300}
 #panel .fit{font-size:17px;font-weight:600}
 .set2{display:grid;grid-template-columns:auto 1fr 48px;gap:8px 12px;align-items:center;margin:12px 0 0}
 .set2 input{width:100%}
-.set2 input[type=range]{padding:0;border:0;background:none;accent-color:var(--key)}
+.set2 input[type=range]{padding:0;border:0;background:none;accent-color:var(--mark)}
 #panel .berth{display:grid;grid-template-columns:1fr auto;gap:0 10px}
 .berth span{white-space:normal;text-align:right}
 .berth small{grid-column:1/-1;color:var(--soft);font-size:13px}
@@ -66,7 +67,7 @@ a{color:var(--info)}
 aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #tabs{display:flex;border-bottom:1px solid var(--line);flex:none}
 #tabs button{flex:1;border:0;border-radius:0;background:none;padding:0 6px;min-height:42px;color:var(--soft)}
-#tabs [aria-selected=true]{color:var(--ink);box-shadow:inset 0 -3px var(--key)}
+#tabs [aria-selected=true]{color:var(--ink);box-shadow:inset 0 -3px var(--mark)}
 #panel{flex:1;overflow:auto;padding:14px 16px}
 #unit{padding:12px 16px;border-bottom:1px solid var(--line);flex:none;max-height:46%;overflow:auto}
 #unit h2{font-size:19px;display:flex;justify-content:space-between;align-items:center}
@@ -108,10 +109,10 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 #voyage .stop{flex:1;border:0;border-radius:0;background:none;text-align:left;padding:8px 12px;line-height:1.25;white-space:normal}
 #voyage .stop b{display:block}
 #voyage .stop small{font-size:13px;color:var(--soft)}
-#voyage .stop[aria-pressed=true]{box-shadow:inset 0 3px var(--key);background:var(--raise);color:var(--ink)}
+#voyage .stop[aria-pressed=true]{box-shadow:inset 0 3px var(--mark);background:var(--raise);color:var(--ink)}
 #voyage .shift{display:flex;flex-direction:column;justify-content:center;padding-right:4px}
 #voyage .shift button{min-height:24px;width:26px;padding:0;border:0;background:none;color:var(--soft)}
-.drop #stage::after{content:"Drop a BAPLIE or a ship plan";position:absolute;inset:12px;border:2px dashed var(--key);background:#0c1011cc;display:grid;place-items:center;font-size:24px;z-index:5}
+.drop #stage::after{content:"Drop a BAPLIE or a ship plan";position:absolute;inset:12px;border:2px dashed var(--mark);background:var(--veil);display:grid;place-items:center;font-size:24px;z-index:5}
 @media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) 330px}#figures div:nth-child(n+4){display:none}header{flex-wrap:wrap}}
 @media(max-width:800px){html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
 
@@ -126,6 +127,7 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
     <button id="plan">Import ship plan</button>
     <button id="compare">Compare</button>
     <button id="sample">Sample</button>
+    <button id="theme">Light mode</button>
   </nav>
 </header>
 <p id="banner" role="status" hidden></p>
@@ -180,7 +182,7 @@ uniform mat4 m; uniform float up; out vec3 q; flat out vec3 nn; flat out vec3 sz
 void main(){ q=p; nn=n; sz=size; c=tint; w=at+p*size; w.y+=up; gl_Position=m*vec4(w,1.); }`;
 // tint.a: 1 container, 2 selected container, 3 plain structure, below 1 a ghost drawn as edges.
 const BOX_FS = `#version 300 es
-precision highp float; in vec3 q; flat in vec3 nn; flat in vec3 sz; flat in vec4 c; in vec3 w; uniform vec3 eye; out vec4 o;
+precision highp float; in vec3 q; flat in vec3 nn; flat in vec3 sz; flat in vec4 c; in vec3 w; uniform vec3 eye,sky; uniform float day; out vec4 o;
 void main(){
   vec3 a=abs(nn), d=(.5-abs(q))*sz; float e=a.x>.5?min(d.y,d.z):a.y>.5?min(d.x,d.z):min(d.x,d.y);
   float far=length(eye-w), px=max(length(vec2(dFdx(e),dFdy(e))),far*.0009), edge=(1.-smoothstep(.04,.04+px*1.6,e))*min(1.,.22/px);
@@ -193,18 +195,18 @@ void main(){
     col=mix(col,col*.32,edge*.8);
   } else col=mix(col,col*.65,edge*.6);
   if(c.a>1.5&&c.a<2.5){ l=1.12; col=mix(c.rgb,vec3(1.,.93,.6),.3+.7*(1.-smoothstep(.1,.22,e))); }
-  float haze=smoothstep(1500.,4600.,far); o=vec4(mix(col*l,vec3(.047,.063,.067),haze),1.);
+  float haze=smoothstep(1500.,4600.,far); o=vec4(mix(col*l,sky,haze),1.);
 }`;
 const HULL_VS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; uniform mat4 m; out vec3 nn; out vec3 w;
 void main(){ nn=n; w=p; gl_Position=m*vec4(p,1.); }`;
 const HULL_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float solid,draft; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float day,solid,draft; out vec4 o;
 void main(){
   vec3 n=normalize(nn), v=normalize(eye-w); float d=dot(n,v), f=pow(max(1.-sqrt(d*d+.06),0.),2.);
   vec3 paint=w.y<draft?vec3(.55,.17,.13):w.y<draft+.45?vec3(.86):vec3(.11,.2,.25);
   float l=.5+.6*max(dot(n,normalize(vec3(.35,.75,.55))),0.)+.18*max(-n.z,0.);
-  o=solid>.5?vec4(paint*l,1.):vec4(mix(paint*1.5,vec3(.62,.8,.85),f),.1+.42*f);
+  o=solid>.5?vec4(paint*l,1.):vec4(mix(paint*1.5,mix(vec3(.62,.8,.85),vec3(.13,.27,.33),day),f),.1+.42*f);
 }`;
 // The port: `up` lifts chart datum to its place against the ship, and what floats rises with the tide.
 const PORT_VS = `#version 300 es
@@ -212,26 +214,26 @@ layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) i
 uniform mat4 m; uniform float up,tide; out vec3 nn; out vec3 w; flat out int k;
 void main(){ nn=n; w=p; w.y+=up+(paint>=100.?tide:0.); k=int(mod(paint,100.)+.5); gl_Position=m*vec4(w,1.); }`;
 const PORT_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; flat in int k; uniform vec3 eye; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; flat in int k; uniform vec3 eye,sky; uniform float day; out vec4 o;
 const vec3 T[11]=vec3[11](vec3(.36,.36,.34),vec3(.47,.46,.43),vec3(.3,.29,.28),vec3(.5,.52,.52),vec3(.66,.66,.62),vec3(.2,.21,.22),vec3(.24,.28,.31),vec3(.56,.58,.58),vec3(.36,.4,.42),vec3(.8,.76,.6),vec3(.74,.6,.24));
 void main(){
   vec3 n=normalize(nn), c=T[k]; float far=length(eye-w), l=.55+.42*max(dot(n,normalize(vec3(.35,.85,.5))),0.)+.12*max(dot(n,normalize(vec3(-.5,.2,-.8))),0.);
   if(k==2) c*=.86+.14*step(.5,fract(sin(dot(floor(w.xz/2.6),vec2(12.99,78.23)))*43758.5));
-  o=vec4(mix(c*l,vec3(.047,.063,.067),smoothstep(1500.,4600.,far)),1.);
+  o=vec4(mix(c*l*(1.+.75*day),sky,smoothstep(1500.,4600.,far)),1.);
 }`;
 const SEA_FS = `#version 300 es
-precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float solid,draft,reach; out vec4 o;
+precision highp float; in vec3 nn; in vec3 w; uniform vec3 eye; uniform float day,solid,draft,reach; out vec4 o;
 void main(){
   float r=length(w.xz)/reach, d=length(eye-w); vec2 g=abs(fract(w.xz/20.-.5)-.5)*20.;
   float line=1.-smoothstep(0.,max(d*.0016,.06),min(g.x,g.y));
-  o=vec4(mix(reach>1000.?vec3(.045,.15,.19):vec3(.05,.12,.14),vec3(.2,.34,.37),line*.45*(1.-smoothstep(300.,900.,d))),(eye.y>draft?(reach>1000.?.84:.72):.3)*(1.-smoothstep(.25,1.,r)));
+  o=vec4(mix(mix(reach>1000.?vec3(.045,.15,.19):vec3(.05,.12,.14),vec3(.5,.69,.76),day),mix(vec3(.2,.34,.37),vec3(.3,.49,.57),day),line*.45*(1.-smoothstep(300.,900.,d))),(eye.y>draft?(reach>1000.?.84:.72):.3)*(1.-smoothstep(.25,1.,r)));
 }`;
 
 class Renderer {
   constructor(canvas) {
-    const g = canvas.getContext('webgl2', { antialias: true });
+    const g = canvas.getContext('webgl2', { antialias: true, alpha: false });
     if (!g) throw new Error('This browser has no WebGL 2, which the 3D view needs.');
-    this.g = g; this.canvas = canvas; this.count = 0; this.ghosts = 0; this.solid = false;
+    this.g = g; this.canvas = canvas; this.count = 0; this.ghosts = 0; this.solid = false; this.light = false;
     this.box = this.program(BOX_VS, BOX_FS); this.hull = this.program(HULL_VS, HULL_FS); this.sea = this.program(HULL_VS, SEA_FS); this.land = this.program(PORT_VS, PORT_FS);
     const f = [];
     for (let a = 0; a < 3; a++) for (const s of [1, -1]) {
@@ -255,7 +257,7 @@ class Renderer {
       g.attachShader(p, x);
     }
     g.linkProgram(p);
-    const u = {}; for (const n of ['m', 'eye', 'solid', 'draft', 'up', 'tide', 'reach']) u[n] = g.getUniformLocation(p, n);
+    const u = {}; for (const n of ['m', 'eye', 'solid', 'draft', 'up', 'tide', 'reach', 'sky', 'day']) u[n] = g.getUniformLocation(p, n);
     return { p, u };
   }
   buffer(data) { const g = this.g, b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); if (data) g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW); return b; }
@@ -287,9 +289,10 @@ class Renderer {
     for (const [t, d] of [[this.solids, solid], [this.wires, ghost]]) { g.bindBuffer(g.ARRAY_BUFFER, t.b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(d), g.DYNAMIC_DRAW); }
     this.count = solid.length / 10; this.ghosts = ghost.length / 10;
   }
-  use(p, cam) { const g = this.g; g.useProgram(p.p); g.uniformMatrix4fv(p.u.m, false, cam.subarray(0, 16)); g.uniform3fv(p.u.eye, cam.subarray(16, 19)); g.uniform1f(p.u.solid, this.solid ? 1 : 0); g.uniform1f(p.u.draft, this.draft); g.uniform1f(p.u.up, 0); g.uniform1f(p.u.tide, this.port?.tide ?? 0); g.uniform1f(p.u.reach, this.port ? 2900 : 900); }
+  use(p, cam) { const g = this.g; g.useProgram(p.p); g.uniformMatrix4fv(p.u.m, false, cam.subarray(0, 16)); g.uniform3fv(p.u.eye, cam.subarray(16, 19)); g.uniform1f(p.u.solid, this.solid ? 1 : 0); g.uniform1f(p.u.draft, this.draft); g.uniform1f(p.u.up, 0); g.uniform3fv(p.u.sky, this.sky()); g.uniform1f(p.u.day, this.light ? 1 : 0); g.uniform1f(p.u.tide, this.port?.tide ?? 0); g.uniform1f(p.u.reach, this.port ? 2900 : 900); }
+  sky() { return this.light ? [.875, .918, .933] : [.047, .063, .067]; }
   draw(cam, showHull) {
-    const g = this.g, c = this.canvas; g.viewport(0, 0, c.width, c.height); g.clearColor(.047, .063, .067, 1); g.depthMask(true); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+    const g = this.g, c = this.canvas; g.viewport(0, 0, c.width, c.height); g.clearColor(...this.sky(), 1); g.depthMask(true); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
     g.enable(g.DEPTH_TEST); g.disable(g.BLEND); g.enable(g.CULL_FACE); this.use(this.box, cam);
     g.bindVertexArray(this.solids.vao); g.drawArraysInstanced(g.TRIANGLES, 0, 36, this.count);
     const port = showHull && this.port;
@@ -355,7 +358,8 @@ const core = {
 const enc = s => new TextEncoder().encode(s);
 
 // ---- State ----
-const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#7d8a8c';
+const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#7d8a8c', QUIET = ['#465154', '#b4bfc2'];
+let light = false;
 const BLUES = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac'];
 const KIND = { dry: 'Dry', reefer: 'Reefer', open: 'Open top', flat: 'Flat rack', tank: 'Tank', bulk: 'Break-bulk', other: 'Other' };
 const CHECKS = {
@@ -384,9 +388,9 @@ function setMode() {
   if (mode === 'carrier') named(u => u.carrier, top8(u => u.carrier));
   if (mode === 'kind') named(u => u.kind, Object.keys(KIND).filter(k => doc.units.some(u => u.kind === k)), k => KIND[k]);
   if (mode === 'weight') set(u => u.kg <= 0 ? 'x' : String(Math.min(5, Math.floor(u.kg / 5000))), [...['Under 5 t', '5 to 10 t', '10 to 15 t', '15 to 20 t', '20 to 25 t', '25 t and over'].map((label, i) => ({ k: String(i), label, c: BLUES[i] })), { k: 'x', label: 'Not given', c: REST }]);
-  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: '#465154' }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
-  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: '#465154' }]);
-  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: '#465154' }]); }
+  if (mode === 'dg') { const cls = [...new Set(doc.units.flatMap(u => u.dg.slice(0, 1).map(d => d.class)))].sort(); named(u => u.dg[0]?.class ?? '-', cls, k => 'Class ' + k); legend.push({ k: '-', label: 'Not dangerous', c: QUIET[light ? 1 : 0] }); const f = keyOf; keyOf = u => u.dg.length ? f(u) : '-'; }
+  if (mode === 'check') set(u => status[doc.units.indexOf(u)] || 'ok', [{ k: 'error', label: 'Error', c: '#dc3c3d' }, { k: 'warn', label: 'Warning', c: '#fbb315' }, { k: 'info', label: 'Note', c: '#84b9f3' }, { k: 'ok', label: 'No finding', c: QUIET[light ? 1 : 0] }]);
+  if (mode === 'change') { const on = new Set(diff?.loaded), mv = new Set(diff?.shifted.map(m => m.id)); set(u => on.has(u.id) ? 'new' : mv.has(u.id) ? 'moved' : 'same', [{ k: 'new', label: 'Loaded', c: SERIES[2] }, { k: 'moved', label: 'Shifted', c: SERIES[1] }, { k: 'same', label: diff ? 'Unchanged' : 'No earlier plan yet', c: QUIET[light ? 1 : 0] }]); }
   const tone = new Map(legend.map(l => [l.k, l]));
   for (const l of legend) l.n = 0;
   doc.units.forEach((u, i) => { u.i = i; u.key = mode === 'check' ? status[i] || 'ok' : keyOf(u); const l = tone.get(u.key); u.hex = l.c; u.c = rgb(l.c); l.n++; });
@@ -415,7 +419,7 @@ function refresh() {
     // While something is marked, the rest turns to outlines so a unit deep in the stow is visible.
     const lit = i === selected || marked.has(i), shown = !hidden.has(u.key) && !marked.size && (!only || inBay(u, only));
     if (shown || lit) { boxes[o + 6] = 1; solid.push(u.x, u.y, u.z, u.l, u.h, u.w, ...u.c, lit ? 2 : 1); }
-    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, u.w, .5, .58, .6, .13);
+    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, u.w, ...(light ? [.3, .38, .41, .2] : [.5, .58, .6, .13]));
   });
   const paint = { bridge: [.84, .86, .84], funnel: [.86, .5, .13], hatch: [.29, .22, .2], lashing: [.42, .47, .48] };
   for (const s of L.solids) if (!only || s.kind === 'hatch') {
@@ -423,7 +427,7 @@ function refresh() {
     if (at) continue;
     if (s.kind === 'lashing' || marked.size && s.kind === 'hatch') ghost.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint.lashing, marked.size ? .3 : .8); else solid.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint[s.kind], 3);
   }
-  if (freeSlots) for (let i = 0; i < L.empty.length; i += 7) if (!only || only.has(L.empty[i])) ghost.push(L.empty[i + 3], L.empty[i + 4], L.empty[i + 5], 6.06, 2.55, 2.44, ...(L.empty[i + 6] ? [.35, .75, 1] : [.75, .82, .8]), .4);
+  if (freeSlots) for (let i = 0; i < L.empty.length; i += 7) if (!only || only.has(L.empty[i])) ghost.push(L.empty[i + 3], L.empty[i + 4], L.empty[i + 5], 6.06, 2.55, 2.44, ...(L.empty[i + 6] ? (light ? [.08, .4, .8] : [.35, .75, 1]) : light ? [.3, .38, .4] : [.75, .82, .8]), .4);
   renderer.setBoxes(solid, ghost); redraw();
 }
 let queued = false;
@@ -528,14 +532,14 @@ function bayDrawing(b) {
   const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Cross-section of bay ${b}` });
   for (const lvl of [true, false]) { const rows = new Map(all.filter(c => (c.t >= 70) === lvl).map(c => [c.r, c.z])); for (const [r, z] of rows) s.append(svg('text', { x: x(z) + cw / 2, y: lvl ? 10 : H - 3 }, String(r).padStart(2, '0'))); }
   for (const t of [...deck, ...hold]) s.append(svg('text', { x: 11, y: y(t) + ch / 2 + 4 }, String(t).padStart(2, '0')));
-  s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: '#6b5650' }));
+  s.append(svg('rect', { x: 26, y: 14 + deckRows * ch + 9, width: W - 34, height: 3, fill: 'var(--cover)' }));
   for (const c of all) {
     const u = c.u, q = { x: x(c.z) + 1, y: y(c.t) + 1, width: cw - 2, height: ch - 2, rx: 1.5 };
-    if (!u) { s.append(svg('rect', { ...q, fill: 'none', stroke: c.plug ? '#519ced' : '#3b474a' })); continue; }
+    if (!u) { s.append(svg('rect', { ...q, fill: 'none', stroke: c.plug ? 'var(--plug)' : 'var(--cell)' })); continue; }
     const off = hidden.has(u.key), g = svg('g', { class: 'cell', tabindex: 0, role: 'button', 'aria-label': `${u.id}, ${tonnes(u.kg)}, ${u.pod}` });
-    g.append(svg('rect', { ...q, fill: off ? '#262f32' : u.hex, ...(u.i === selected || marked.has(u.i) ? { stroke: '#ffd84a', 'stroke-width': 2.5 } : {}) }));
+    g.append(svg('rect', { ...q, fill: off ? 'var(--off)' : u.hex, ...(u.i === selected || marked.has(u.i) ? { stroke: light ? '#12191b' : '#ffd84a', 'stroke-width': 2.5 } : {}) }));
     if (u.feet >= 40) g.append(svg('path', { d: `M${q.x} ${q.y}l${q.width} ${q.height}m0 ${-q.height}l${-q.width} ${q.height}`, stroke: '#0c1011', 'stroke-opacity': .22, fill: 'none' }));
-    if (cw > 17) g.append(svg('text', { x: q.x + q.width / 2, y: q.y + q.height / 2 + 4, style: `fill:${lum(u.hex) > .24 && !off ? '#0b0f10' : '#fff'};font-size:${Math.min(11, cw * .5)}px` }, Math.round(u.kg / 1000)));
+    if (cw > 17) g.append(svg('text', { x: q.x + q.width / 2, y: q.y + q.height / 2 + 4, style: `fill:${lum(u.hex) > .24 && !off ? '#0b0f10' : off ? 'var(--soft)' : '#fff'};font-size:${Math.min(11, cw * .5)}px` }, Math.round(u.kg / 1000)));
     g.addEventListener('click', () => select(u.i)); g.addEventListener('keydown', e => { if (e.key === 'Enter') select(u.i); });
     g.append(svg('title', {}, tipText(u))); s.append(g);
   }
@@ -584,7 +588,7 @@ function showHarbour(on) { harbour.on = on; if (on) tab = 'port'; else if (cam.d
 // ---- Header and voyage ----
 function drawHeader() {
   $('name').textContent = doc.vessel || 'Unnamed vessel';
-  $('route').textContent = [doc.voyage && 'Voyage ' + doc.voyage, doc.port && `${doc.port} to ${doc.next_port || '?'}`, 'BAPLIE ' + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : 'Ship shape estimated from the cargo', isSample && 'Sample data'].filter(Boolean).join(' · ');
+  $('route').textContent = [isSample && 'Sample data', doc.voyage && 'Voyage ' + doc.voyage, doc.port && `${doc.port} to ${doc.next_port || '?'}`, 'BAPLIE ' + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : 'Ship shape estimated from the cargo'].filter(Boolean).join(' · ');
 }
 function drawFigures() {
   const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + u.teu, 0);
@@ -642,6 +646,15 @@ async function take(file, kind) {
   } catch (err) { console.error(err); banner(`${file.name} could not be read: ${err.message}`, true); }
 }
 
+// ---- Light and dark ----
+function setTheme(on) {
+  light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = on ? 'Dark mode' : 'Light mode'; renderer.light = on;
+  if (doc) { setMode(); drawPanel(); refresh(); }
+}
+// A page opened from disk may have no storage; the choice then lasts until it is closed.
+const saved = () => { try { return localStorage.getItem('pistology-theme'); } catch { return null; } };
+$('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pistology-theme', light ? 'light' : 'dark'); } catch {} };
+
 // ---- Input ----
 $('open').onclick = () => ask('any'); $('plan').onclick = () => ask('plan'); $('compare').onclick = () => ask('compare');
 $('sample').onclick = () => loadSample();
@@ -681,7 +694,7 @@ function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingC
 new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner('The graphics card dropped the 3D view. Reload the page to get it back.', true); });
 
-try { core.start(); renderer = new Renderer(canvas); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }
+try { core.start(); renderer = new Renderer(canvas); setTheme(saved() === 'light'); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }
 
 }
 </script>
