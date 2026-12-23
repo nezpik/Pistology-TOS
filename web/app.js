@@ -38,7 +38,8 @@ const core = {
   },
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   compare: (a, b) => JSON.parse(core.text([a, b], 'bv_compare')),
-  port: (berth, turned, L) => JSON.parse(core.text([], 'bv_port', berth, turned ? 1 : 0, L.loa, L.beam, (L.bow + L.stern) / 2, L.depth - L.draft)),
+  port: alone => JSON.parse(core.text([], 'bv_port', alone)),
+  sail: (tide, ships) => JSON.parse(core.text([new Float64Array(ships.flat())], 'bv_sail', tide)),
   fit: (loa, draft, tide) => JSON.parse(core.text([], 'bv_fit', loa, draft, tide)),
   sample: i => enc(core.text([], 'bv_sample', i)),
   camera: c => core.call([c, new Float32Array(25)], (a, e) => { e.bv_camera(...a); return new Float32Array(e.memory.buffer, a[2], 25).slice(); }),
@@ -61,7 +62,17 @@ const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
 let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
 let renderer;
-const harbour = { on: false, berth: 0, turned: false, tide: 2.2, scene: null };
+const harbour = { on: false, tide: 2.2, scene: null, alone: -1, plan: null, time: 0, playing: false };
+// Every open ship. The variables above belong to the one on screen, `fleet[active]`; the others keep theirs here.
+let fleet = [], active = 0, ride = true, follow = null;
+const MAX_SHIPS = 12, OWN = {
+  edi: [() => edi, v => edi = v], ship: [() => ship, v => ship = v], isSample: [() => isSample, v => isSample = v], doc: [() => doc, v => doc = v], diff: [() => diff, v => diff = v],
+  order: [() => order, v => order = v], stop: [() => stop, v => stop = v], hidden: [() => hidden, v => hidden = v], status: [() => status, v => status = v],
+};
+const stash = () => { if (fleet[active]) for (const k in OWN) fleet[active][k] = OWN[k][0](); };
+const wake = i => { active = i; for (const k in OWN) OWN[k][1](fleet[i][k]); renderer.ship = fleet[i].gpu; };
+const here = () => fleet[active], sailing = () => harbour.plan?.ships[active];
+const shipName = f => f.doc.vessel || 'Unnamed vessel';
 // Ships in the port authority's list of authorised movements at Agadir, 14 February to 23 December 2026.
 const CALLED = [['Costa Fortuna', 'cruise ship', 1, 272, 36], ['MSC Alabama III', 'container ship', 1, 243, 32], ['MSC Nederland III', 'container ship', 1, 237, 32], ['MSC Olia', 'container ship', 1, 231, 32], ['Pan Topaz', 'bulk carrier', 1, 230, 32], ['MSC Cordelia III', 'container ship', 2, 222, 30], ['Songa Panther', 'container ship', 4, 172, 29], ['Ghana Express', 'reefer', 4, 158, 25], ['CMA CGM Dakhla', 'container ship', 6, 152, 24], ['Rix Onyx', 'dry cargo', 15, 90, 15]];
 
@@ -117,41 +128,123 @@ function refresh() {
     if (s.kind === 'lashing' || marked.size && s.kind === 'hatch') ghost.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint.lashing, marked.size ? .3 : .8); else solid.push(s.x, s.y, s.z, s.l, s.h, s.w, ...paint[s.kind], 3);
   }
   if (freeSlots) for (let i = 0; i < L.empty.length; i += 7) if (!only || only.has(L.empty[i])) ghost.push(L.empty[i + 3], L.empty[i + 4], L.empty[i + 5], 6.06, 2.55, 2.44, ...(L.empty[i + 6] ? (light ? [.08, .4, .8] : [.35, .75, 1]) : light ? [.3, .38, .4] : [.75, .82, .8]), .4);
-  renderer.setBoxes(solid, ghost); redraw();
+  renderer.setBoxes(here().gpu, solid, ghost); redraw();
 }
 let queued = false;
 const camArray = () => new Float64Array([cam.yaw, cam.pitch, cam.dist, cam.x, cam.y, cam.z, $('gl').clientWidth / Math.max(1, $('gl').clientHeight)]);
 function redraw() { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (doc) { const m = core.camera(camArray()); renderer.draw(m, !isolate); placeBerths(m); } }); }
-// ---- Port ----
-function setHarbour() {
-  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = !harbour.on;
-  if (harbour.on) {
-    harbour.scene = core.port(harbour.berth, harbour.turned, doc.layout); renderer.setPort(harbour.scene);
-    $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => { const b = el('button', { onclick: () => berthAt(i) }, l.name); b.setAttribute('aria-pressed', i === harbour.berth); return b; }));
-  }
-  setTide();
+// ---- Port and sailing ----
+// The view is drawn from the ship on screen, so the port and the other ships are placed against it.
+const turnBy = (x, z, a) => [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
+let last = null;
+function poseAt(k, t) {
+  let lo = 0, hi = k.length / 4 - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (k[m * 4] <= t) lo = m; else hi = m - 1; }
+  const a = lo * 4, b = a + 4, f = b < k.length && t > k[a] ? (t - k[a]) / (k[b] - k[a]) : 0;
+  return [1, 2, 3].map(n => k[a + n] + (f && (k[b + n] - k[a + n]) * f));
 }
-// The ship floats at its draught, so the port moves down past it as the tide rises.
-function setTide() { renderer.port = harbour.on ? { up: doc.layout.draft - harbour.tide, tide: harbour.tide } : null; redraw(); }
-function berthAt(i) { harbour.berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); drawPanel(); if (far) look('port'); }
+const moored = (s, t) => s.berth >= 0 && t >= s.from && t < s.until;
+function place() {
+  if (!harbour.on) { renderer.port = null; last = null; return redraw(); }
+  const t = harbour.time, at = harbour.plan.ships.map(s => poseAt(s.keys, t)), me = at[active], L = doc.layout;
+  // Off the ship, the camera stays where it is while the ship moves on.
+  if (last && !ride) moveCam(last, me);
+  last = me;
+  const from = (x, z) => turnBy(x - me[0], z - me[1], -me[2]);
+  fleet.forEach((f, i) => { const [x, z] = from(at[i][0], at[i][1]); f.gpu.pose = [x, L.draft - f.doc.layout.draft, z, at[i][2] - me[2]]; f.gpu.moored = moored(harbour.plan.ships[i], t); });
+  const [x, z] = from(0, 0);
+  renderer.port = { pose: [x, L.draft - harbour.tide, z, -me[2]], tide: harbour.tide, working: harbour.plan.ships.some(s => s.berth === 0 && moored(s, t)) };
+  if (follow) keepInView(at, me, t); else redraw();
+}
+// Frames every ship under way or alongside, seen from the sea. `follow` holds the point looked at and the distance, in the port's frame.
+function keepInView(at, me, t) {
+  const up = .62, yaw = -2.867, C = Math.cos(yaw), S = Math.sin(yaw), w = $('gl').clientWidth, h = $('gl').clientHeight, tan = Math.tan(.35), a = w / Math.max(1, h), [cp, sp] = [Math.cos(up), Math.sin(up)];
+  const P = harbour.plan.ships, all = fleet.map((_, i) => i), busy = all.filter(i => t >= P[i].start && t <= P[i].end && P[i].end > P[i].start || moored(P[i], t)), pts = [];
+  for (const i of busy.length ? busy : all) { const [x, z, q] = at[i], half = fleet[i].doc.layout.loa / 2; for (const d of [-half, half]) for (const y of [0, 75]) pts.push([x + Math.cos(q) * d, y, z + Math.sin(q) * d]); }
+  // The free part of the picture: beside or under the colour key, over the time bar, with room for a name tag.
+  const key = $('colours'), band = key.offsetWidth > w * .7, l = band ? 0 : key.offsetWidth + 12, top = band ? key.offsetHeight : 0, low = Math.max(top + 80, $('sail').offsetTop), cx = l / w, cy = 1 - (top + low) / h, rx = (w - l) / w * .8, ry = (low - top) / h * .8;
+  let x = pts[0][0], z = pts[0][2], dist = 3000;
+  for (let n = 0; n < 14; n++) {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const p of pts) { const dx = p[0] - x, dz = p[2] - z, back = dx * C + dz * S, far = Math.max(1, dist - back * cp - p[1] * sp), u = (dx * S - dz * C) / far / tan / a, v = (p[1] * cp - back * sp) / far / tan; x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+    const ox = ((x0 + x1) / 2 - cx) * dist * tan * a, oy = ((y0 + y1) / 2 - cy) * dist * tan / sp;
+    x += S * ox - C * oy; z += -C * ox - S * oy;
+    dist = Math.min(6000, Math.max(750, dist * Math.max((x1 - x0) / 2 / rx, (y1 - y0) / 2 / ry)));
+  }
+  const now = performance.now(), k = harbour.playing && follow.dist ? 1 - Math.exp(-Math.min(200, now - follow.at) / 500) : 1, mix = (from, to) => k === 1 ? to : from + (to - from) * k;
+  follow = { x: mix(follow.x, x), z: mix(follow.z, z), dist: mix(follow.dist, dist), at: now };
+  const [u, v] = turnBy(follow.x - me[0], follow.z - me[1], -me[2]);
+  Object.assign(cam, { yaw: yaw - me[2], pitch: up, dist: follow.dist, x: u, y: 0, z: v }); redraw();
+}
+function moveCam(a, b) { const [x, z] = turnBy(cam.x, cam.z, a[2]), [u, w] = turnBy(x + a[0] - b[0], z + a[1] - b[1], -b[2]); cam.x = u; cam.z = w; cam.yaw += a[2] - b[2]; }
+function setHarbour() {
+  $('agadir').setAttribute('aria-pressed', harbour.on); $('harbour').hidden = $('sail').hidden = !harbour.on; renderer.ships = fleet.map(f => f.gpu);
+  if (!harbour.on) { play(false); return place(); }
+  harbour.plan = core.sail(harbour.tide, fleet.map(f => { const L = f.doc.layout; return [L.loa, L.beam, L.draft, (L.bow + L.stern) / 2, L.depth - L.draft, f.does, f.berth, f.turned ? 1 : 0]; }));
+  harbour.plan.ships.forEach((s, i) => renderer.setMesh(fleet[i].gpu.lines, s.vertices, s.indexes));
+  const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
+  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); }
+  const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
+  $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, l.name), i === sailing().berth)),
+    ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
+  setTime(Math.min(harbour.time, harbour.plan.length));
+}
+// Alongside, if it ever is.
+const settle = () => { harbour.time = fleet.length === 1 && harbour.plan ? sailing().from : 0; };
+function setTime(t) {
+  harbour.time = t; const n = harbour.plan.length, c = $('clock');
+  $('when').max = Math.max(1, n); $('when').value = t; $('play').disabled = $('when').disabled = !n;
+  c.textContent = `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}`; place(); shipStates();
+}
+let clock = 0;
+function play(on) {
+  harbour.playing = on; $('play').textContent = on ? 'Pause' : 'Sail'; if (!on) return;
+  if (harbour.time >= harbour.plan.length) harbour.time = 0;
+  clock = performance.now();
+  const step = now => {
+    if (!harbour.playing) return;
+    const t = harbour.time + Math.min(200, Math.max(0, now - clock)) / 1000 * $('speed').value; clock = now;
+    if (t >= harbour.plan.length) { setTime(harbour.plan.length); return play(false); }
+    setTime(t); requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function berthAt(i) { here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 function placeBerths(m) {
   const box = $('berths'), show = harbour.on && !isolate && cam.dist > 420; box.hidden = !show; if (!show) return;
-  const w = $('gl').clientWidth, h = $('gl').clientHeight;
-  harbour.scene.labels.forEach((l, i) => {
-    const p = [l.x, l.y + doc.layout.draft - harbour.tide, l.z], at = r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r], d = at(3), x = (at(0) / d + 1) / 2 * w, y = (1 - at(1) / d) / 2 * h, b = box.children[i];
-    b.hidden = d <= 0 || x < 0 || x > w || y < 20 || y > h; b.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-  });
+  const w = $('gl').clientWidth, h = $('gl').clientHeight, P = renderer.port.pose, n = harbour.scene.labels.length;
+  const put = (b, p) => {
+    const at = r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r], d = at(3), x = (at(0) / d + 1) / 2 * w, y = (1 - at(1) / d) / 2 * h;
+    b.hidden = d <= 0 || x < 0 || x > w || y < 20 || y > h; b.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; return [x, y];
+  };
+  // Ships close together get their names stacked.
+  const seen = [];
+  for (let i = n; i < box.children.length; i++) {
+    const b = box.children[i], p = fleet[i - n].gpu.pose, at = put(b, [p[0], p[1] + 62, p[2]]); if (b.hidden) continue;
+    const half = b.offsetWidth / 2; let y = at[1];
+    for (let again = true; again;) { again = false; for (const o of seen) if (Math.abs(o[0] - at[0]) < o[2] + half && Math.abs(o[1] - y) < 30) { y = o[1] - 30; again = true; } }
+    seen.push([at[0], y, half]); b.style.transform = `translate(${at[0]}px,${y}px) translate(-50%,-100%)`;
+  }
+  // A berth's name gives way to a ship's.
+  harbour.scene.labels.forEach((l, i) => { const b = box.children[i]; if (cam.dist > 2600) return b.hidden = true; const [x, z] = turnBy(l.x, l.z, P[3]); const [u, v] = put(b, [x + P[0], l.y + P[1], z + P[2]]), half = b.offsetWidth / 2; if (seen.some(o => Math.abs(o[0] - u) < o[2] + half && Math.abs(o[1] - v) < 30)) b.hidden = true; });
 }
 function look(view) {
-  if (view === 'port') { const s = harbour.scene, a = $('gl').clientWidth / $('gl').clientHeight; Object.assign(cam, { yaw: s.yaw, pitch: .78, dist: 1650 * Math.max(1, 1.25 / a), x: s.x, y: 0, z: s.z }); return redraw(); }
-  const L = doc.layout, a = $('gl').clientWidth / $('gl').clientHeight, half = Math.tan(.35), wide = L.loa * .56 / (half * a);
+  const a = $('gl').clientWidth / $('gl').clientHeight;
+  ride = view !== 'port'; follow = null;
+  if (!ride) {
+    if (harbour.plan.length > 0) { follow = {}; return place(); }
+    const P = renderer.port.pose, [x, z] = turnBy(-67, -6, P[3]);
+    Object.assign(cam, { yaw: -2.867 + P[3], pitch: .78, dist: 1650 * Math.max(1, 1.25 / a), x: x + P[0], y: 0, z: z + P[2] }); return redraw();
+  }
+  const L = doc.layout, half = Math.tan(.35), wide = L.loa * .56 / (half * a);
   const to = { iso: [.78, .36, wide * .98, 14], side: [Math.PI / 2, .03, wide * 1.06, 20], top: [Math.PI / 2, 1.5, wide * 1.1, 10], bow: [0, .12, L.loa * .5 + Math.max(62, L.beam * .8 / (half * a)), 22] }[view];
   // Alongside, look from the water.
-  if (harbour.on && harbour.turned && view !== 'top') to[0] = -to[0];
+  if (harbour.on && here().turned && view !== 'top') to[0] = -to[0];
   Object.assign(cam, { yaw: to[0], pitch: to[1], dist: to[2], x: (L.bow + L.stern) / 2, y: to[3], z: 0 }); redraw();
 }
 function flyTo(list) {
   if (!list.length) return;
+  follow = null; ride = true;
   const us = list.map(i => doc.units[i]), mean = k => us.reduce((s, u) => s + u[k], 0) / us.length, reach = Math.max(...us.map(u => Math.abs(u.x - mean('x'))));
   Object.assign(cam, { x: mean('x'), y: mean('y'), z: mean('z'), dist: Math.min(cam.dist, Math.max(70, reach * 3.4)) });
 }
@@ -179,7 +272,7 @@ function drawUnit() {
 // ---- Panels ----
 function drawPanel() {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
-  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel }[tab]());
+  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel, ships: shipsPanel }[tab]());
 }
 const openGroups = new Set();
 function checksPanel() {
@@ -206,7 +299,7 @@ function bayPanel() {
   const at = Math.max(0, starts.indexOf(bay)), go = d => { bay = starts[at + d]; if (isolate) flyBay(); drawPanel(); refresh(); };
   const pair = bayPair(), names = pair.map(b => String(b.bay).padStart(2, '0'));
   const title = pair.length > 1 ? `Bay ${names[0]} (${String(pair[0].bay + 1).padStart(2, '0')}) ${names[1]}` : `Bay ${names[0]}`;
-  const flyBay = () => { const p = bayPair(); Object.assign(cam, { yaw: 2.6, pitch: .25, dist: 88, x: (p[0].x + p.at(-1).x) / 2, y: 20, z: 0 }); };
+  const flyBay = () => { follow = null; ride = true; const p = bayPair(); Object.assign(cam, { yaw: 2.6, pitch: .25, dist: 88, x: (p[0].x + p.at(-1).x) / 2, y: 20, z: 0 }); };
   const iso = el('button', { onclick: () => { isolate = !isolate; isolate ? flyBay() : look('iso'); drawPanel(); refresh(); } }, 'Isolate'); iso.setAttribute('aria-pressed', isolate);
   return [el('div', { className: 'bar' }, el('h2', {}, title), el('button', { ariaLabel: 'Bay ahead', disabled: at === 0, onclick: () => go(-1) }, 'Fore'), el('button', { ariaLabel: 'Bay behind', disabled: at === starts.length - 1, onclick: () => go(1) }, 'Aft'), iso), ...pair.map(b => bayDrawing(b.bay)), el('p', { className: 'note' }, 'Seen from astern, port side on the left. Numbers are tonnes. A cross marks a 40 ft unit.')];
 }
@@ -254,25 +347,92 @@ function changesPanel() {
 }
 
 function portPanel() {
-  const L = doc.layout, fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[harbour.berth], m = v => num(v, 1) + ' m';
+  const L = doc.layout, m = v => num(v, 1) + ' m';
   if (!harbour.on) return [el('h2', {}, 'Port of Agadir'), el('p', { className: 'note' }, 'Draw the commercial port around the ship and see which berths can take it.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  const at = sailing().berth >= 0 ? sailing().berth : Math.max(0, here().berth), fits = core.fit(L.loa, L.draft, harbour.tide), f = fits[at], why = sailing().why;
   const keel = el('p', { className: 'keel' });
   const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
   under(f.under_keel);
-  const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[harbour.berth].under_keel); setTide(); } });
-  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = v; renderer.setShip(L); setHarbour(); } drawPanel(); } });
-  const turn = el('button', { onclick: () => { harbour.turned = !harbour.turned; setHarbour(); look('iso'); drawPanel(); } }, 'Turn the ship');
+  const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[at].under_keel); setHarbour(); }, onchange: () => { if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } });
+  const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = v; renderer.setHull(here().gpu, L); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } } drawPanel(); } });
+  const turn = el('button', { onclick: () => { here().turned = !here().turned; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } look('iso'); drawPanel(); } }, 'Turn the ship');
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
-  return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), keel,
+  return [el('div', { className: 'bar' }, el('h2', {}, f.name), turn), el('p', { className: 'fit ' + f.level }, f.verdict), why && why !== f.verdict ? el('p', { className: 'warn' }, why) : null, keel,
     el('p', { className: 'note' }, `${f.cargo}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
     el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
     el('p', { className: 'note' }, 'A BAPLIE does not carry the draught. It starts as an estimate, so enter the real one.'),
-    el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === harbour.berth ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
+    el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
     el('h3', {}, 'Ships that called in 2026'), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || 'This ship', 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, r[1])), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, c)))))),
     L.loa > 243.5 ? el('p', { className: 'note warn' }, 'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.') : null,
-    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale. Where they lie, the building heights, cranes and yard stacks are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
+    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. ' + (fleet.length === 1 ? 'The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up. ' : '') + 'Building heights, cranes and yard stacks are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
-function showHarbour(on) { harbour.on = on; if (on) tab = 'port'; else if (cam.dist > 700) look('iso'); setHarbour(); drawPanel(); }
+function showHarbour(on) { harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
+
+// ---- Ships ----
+const DOES = ['Leaves', 'Arrives', 'Stays'];
+let states = [];
+function stateOf(i) {
+  const s = harbour.plan.ships[i], t = harbour.time, does = fleet[i].does, b = s.berth >= 0 ? harbour.scene.labels[s.berth].name : '';
+  if (s.why) return [`${b ? 'Alongside, ' + b : 'Waiting outside'}. ${s.why}`, 'warn'];
+  if (does === 2 || does === 0 && t < s.start || does === 1 && t >= s.end) return [`Alongside, ${b}`, 'good'];
+  if (does === 0) return t >= s.end ? ['At sea', ''] : [t < s.pass ? `Leaving ${b}` : 'Sailing out', 'info'];
+  return t < s.start ? [`Waiting outside for ${b}`, ''] : [t < s.pass ? `Sailing in for ${b}` : `Berthing, ${b}`, 'info'];
+}
+function shipStates() { if (tab === 'ships' && harbour.on) states.forEach((e, i) => { if (!fleet[i]) return; const [text, cls] = stateOf(i); if (e.textContent !== text) { e.textContent = text; e.className = cls; } }); }
+function shipsPanel() {
+  const add = el('button', { onclick: () => ask('add'), disabled: fleet.length >= MAX_SHIPS }, 'Add ships'), only = fleet.length === 1;
+  const sample = only && isSample ? el('button', { onclick: addSamples }, 'Add two sample ships') : null;
+  const head = el('div', { className: 'bar' }, el('h2', {}, only ? '1 ship' : `${fleet.length} ships`), sample, add);
+  if (!harbour.on) return [head, el('p', { className: 'note' }, 'Show the port to see ships sail in and out.'), el('button', { className: 'main', onclick: () => showHarbour(true) }, 'Show the port')];
+  states = fleet.map(() => el('span', {}));
+  const pick = (label, options, value, set) => { const e = el('select', { ariaLabel: label, onchange: () => { set(+e.value); setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); } }, ...options.map(([v, t]) => el('option', { value: v }, t))); e.value = value; return e; };
+  const swap = (i, d) => { stash(); const me = here();[fleet[i], fleet[i + d]] = [fleet[i + d], fleet[i]]; active = fleet.indexOf(me); last = null; setHarbour(); drawPanel(); };
+  const cards = fleet.map((f, i) => {
+    const L = f.doc.layout, n = shipName(f);
+    return el('li', { className: i === active ? 'on' : '' }, el('button', { className: 'row', onclick: () => goAboard(i) }, el('b', {}, n), el('small', {}, `${num(L.loa)} × ${num(L.beam)} m, draught ${num(L.draft, 1)} m, ${num(f.doc.units.length)} units`)), states[i],
+      el('div', { className: 'bar' }, pick(`${n}: movement`, DOES.map((t, v) => [v, t]), f.does, v => f.does = v), pick(`${n}: berth`, [[-1, 'Any berth'], ...harbour.scene.labels.map((l, v) => [v, l.name])], f.berth, v => f.berth = v),
+        ...(only ? [] : [el('button', { ariaLabel: `${n}: earlier`, title: 'Earlier', disabled: !i, onclick: () => swap(i, -1) }, '▲'), el('button', { ariaLabel: `${n}: later`, title: 'Later', disabled: i === fleet.length - 1, onclick: () => swap(i, 1) }, '▼'), el('button', { ariaLabel: `Remove ${n}`, title: 'Remove', onclick: () => remove(i) }, '✕')])));
+  });
+  queueMicrotask(shipStates);
+  return [head, el('ol', { className: 'ships' }, ...cards), el('p', { className: 'note' }, 'Ships go in this order. As the port rules require, one ship at a time uses the entrance, and one at a time berths or leaves. The next one in is already on its way outside. The tide stands still: set it in the Port tab. Lanes, speeds and waiting places are made up.')];
+}
+// Puts another ship on screen. From far off, the view stays put.
+function goAboard(i) {
+  if (i !== active) { const was = harbour.on ? last : null; calm(); stash(); wake(i); last = null; if (was && !ride) moveCam(was, poseAt(harbour.plan.ships[i].keys, harbour.time)); board(); }
+  if (ride) look('iso');
+}
+// Leaves the ship on screen with nothing picked out.
+function calm() { selected = -1; marked.clear(); bay = -1; isolate = false; refresh(); }
+function remove(i) {
+  calm(); stash(); const me = here(), [gone] = fleet.splice(i, 1);
+  wake(Math.max(0, fleet.indexOf(me))); last = null; renderer.dropShip(gone.gpu); harbour.time = 0; board(); if (fleet.length === 1) { settle(); setHarbour(); } look(harbour.on ? 'port' : 'iso');
+}
+const newShip = (e, s, sample, d) => ({ edi: e, ship: s, isSample: sample, doc: d, diff: null, order: [], stop: 0, hidden: new Set(), status: [], gpu: renderer.addShip(), does: d.port === 'MAAGA' ? 0 : d.next_port === 'MAAGA' ? 1 : 2, berth: -1, turned: false });
+// Opens plans beside the ones there, or in their place. `list` holds [file name, BAPLIE, ship plan, rotation, sample].
+function openMany(list, add) {
+  const good = [], bad = [];
+  for (const [name, e, s, ports, sample] of list) { const d = core.open(e, s, ports); d.ok ? good.push(newShip(e, s, sample, d)) : bad.push(`${name}: ${d.error}`); }
+  if (!good.length) return banner(bad.join(' '), true);
+  stash(); if (doc) calm();
+  const old = add ? [] : fleet, twice = [], same = (a, b) => (a.doc.imo && a.doc.imo === b.doc.imo) || (a.doc.vessel && norm(a.doc.vessel) === norm(b.doc.vessel));
+  if (!add) fleet = [];
+  for (const f of good) {
+    const at = fleet.findIndex(x => same(x, f));
+    if (at >= 0) { old.push(fleet[at]); fleet[at] = f; twice.push(shipName(f)); }
+    else if (fleet.length < MAX_SHIPS) fleet.push(f);
+    else { renderer.dropShip(f.gpu); bad.push(`Only ${MAX_SHIPS} ships fit, so ${shipName(f)} was left out.`); }
+  }
+  for (const f of old) renderer.dropShip(f.gpu);
+  // Out of `Any other port`, a ship among several is taken to be coming in.
+  if (fleet.length > 1) for (const f of good) if (f.does === 2) f.does = 1;
+  // Departures first, so their berths are free for the arrivals.
+  if (!add) fleet.sort((a, b) => a.does - b.does);
+  for (let i = 0; i < fleet.length; i++) if (good.includes(fleet[i])) { wake(i); ready(); setMode(); refresh(); stash(); }
+  wake(0); last = null; tab = 'ships'; harbour.on = true; harbour.time = 0; play(false); board(); if (fleet.length === 1) { settle(); setHarbour(); } look('port');
+  if (twice.length) bad.push(`${twice.join(', ')} came twice, so the later plan is used.`);
+  banner(bad.join(' '));
+}
+function addSamples() { openMany([3, 4].map(i => ['Sample', core.sample(i), new Uint8Array(0), [], true]), true); }
 
 // ---- Header and voyage ----
 function drawHeader() {
@@ -293,14 +453,20 @@ function drawVoyage() {
 
 // ---- Loading ----
 function banner(text, bad) { const b = $('banner'); b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : ''; }
-function show(d) {
-  doc = d; order = d.ports.map(p => p.code); status = [];
+// Works out what the ship on screen needs from its plan.
+function ready() {
+  const d = doc; order = d.ports.map(p => p.code); status = [];
   const w = { info: 1, warn: 2, error: 3 }; for (const f of d.findings) for (const i of f.units) if (!status[i] || w[f.level] > w[status[i]]) status[i] = f.level;
+  renderer.setHull(here().gpu, d.layout);
+}
+function show(d) { doc = d; if (draughtKept) d.layout.draft = draughtKept; ready(); board(); }
+// Draws everything there is about the ship on screen.
+function board() {
+  const d = doc;
   $('ids').replaceChildren(...d.units.slice(0, 5000).map(u => el('option', { value: u.id })));
   if (selected >= d.units.length) selected = -1;
   $('slots').disabled = !d.layout.empty.length;
-  if (draughtKept) d.layout.draft = draughtKept;
-  renderer.setShip(d.layout); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
+  stash(); setHarbour(); setMode(); drawHeader(); drawUnit(); drawPanel(); drawVoyage(); refresh();
 }
 let draughtKept = 0;
 const reload = () => { draughtKept = doc.layout.draft; show(core.open(edi, ship, order)); draughtKept = 0; };
@@ -309,17 +475,42 @@ function load(next, ports = []) {
   const e = next.edi ?? edi, s = next.ship ?? ship, d = core.open(e, s, ports);
   if (!d.ok) return banner(d.error, true);
   if (d.ship_error && next.ship) return banner(d.ship_error, true);
+  if (next.edi) { const f = newShip(e, s, isSample, d); for (const x of fleet) renderer.dropShip(x.gpu); fleet = [f]; active = 0; renderer.ship = f.gpu; harbour.on = [d.port, d.next_port].includes('MAAGA'); harbour.time = 0; last = null; play(false); }
   edi = e; ship = s; diff = null; tab = 'checks'; selected = -1; marked.clear(); stop = 0; bay = -1; isolate = false; hidden.clear();
   if ($('mode').value === 'change') $('mode').value = 'pod';
   const other = d.ship_plan && d.vessel && !isSample && norm(d.ship_plan) !== norm(d.vessel);
   banner(other ? `The ship plan is for ${d.ship_plan}, the BAPLIE for ${d.vessel}. Check that they are the same ship.` : d.findings.some(f => f.code === 'TRUNCATED') ? 'This file ends early, so units may be missing.' : '');
-  harbour.on = [d.port, d.next_port].includes('MAAGA');
-  show(d); look('iso');
+  show(d); if (harbour.on && fleet.length === 1) { settle(); setHarbour(); } look('iso');
 }
 const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 function loadSample() { isSample = true; load({ edi: core.sample(0), ship: core.sample(2) }, ['NLRTM', 'DEHAM', 'BEANR', 'GBLGP', 'FRLEH']); }
 let want = 'any';
-function ask(kind) { want = kind; $('file').value = ''; $('file').click(); }
+function ask(kind) { want = kind; $('file').multiple = kind === 'any' || kind === 'add'; $('file').value = ''; $('file').click(); }
+// Several files at once: every BAPLIE is a ship, and a ship plan goes to the ship it names.
+async function takeAll(files, kind) {
+  files = [...files]; const add = kind === 'add';
+  if (files.length < 2 && !add) return take(files[0], kind);
+  const plans = [], list = [], bad = [];
+  for (const f of files) {
+    if (f.size > 64e6) { bad.push(`${f.name} is too big to be a bayplan.`); continue; }
+    const raw = new Uint8Array(await f.arrayBuffer());
+    if (!/^[\s\ufeff]*\{/.test(new TextDecoder().decode(raw.subarray(0, 64)))) { list.push([f.name, raw, new Uint8Array(0), [], false]); continue; }
+    try { const s = JSON.parse(new TextDecoder().decode(raw)).shipData ?? {}; plans.push({ raw, name: norm(s.shipName || ''), imo: String(s.imoCode || ''), file: f.name }); } catch { bad.push(`${f.name} is not a ship plan.`); }
+  }
+  try {
+    const wants = (p, vessel, imo) => p.imo && p.imo === imo || p.name && p.name === norm(vessel), left = [];
+    const names = list.map(x => { const d = core.open(x[1], x[2], []); return d.ok ? [d.vessel, d.imo] : ['', '']; });
+    for (const p of plans) { let i = names.findIndex(n => wants(p, ...n)); if (i < 0 && list.length === 1 && plans.length === 1) i = 0; if (i >= 0) list[i][2] = p.raw; else left.push(p); }
+    if (list.length) { openMany(list, add); if (!$('banner').hidden) bad.push($('banner').textContent); }
+    stash();
+    for (const p of left) {
+      const i = fleet.findIndex(f => wants(p, f.doc.vessel, f.doc.imo)); if (i < 0) { bad.push(`${p.file} names none of these ships.`); continue; }
+      const f = fleet[i], d = core.open(f.edi, p.raw, f.order); if (d.ship_error) { bad.push(d.ship_error); continue; }
+      calm(); stash(); const me = active; wake(i); ship = p.raw; doc = d; ready(); setMode(); refresh(); stash(); wake(me); last = null; board();
+    }
+    banner(bad.join(' '), !list.length && !plans.length);
+  } catch (err) { console.error(err); banner(`These files could not be read: ${err.message}`, true); }
+}
 async function take(file, kind) {
   if (!file) return;
   if (file.size > 64e6) return banner(`${file.name} is ${num(file.size / 1e6)} MB. A bayplan is far smaller, so this is probably another file.`, true);
@@ -338,8 +529,10 @@ async function take(file, kind) {
 // ---- Light and dark ----
 function setTheme(on) {
   light = on; document.documentElement.classList.toggle('light', on); $('theme').textContent = on ? 'Dark mode' : 'Light mode'; renderer.light = on;
-  if (doc) { setMode(); drawPanel(); refresh(); }
+  if (doc) { repaint(); drawPanel(); }
 }
+// Paints every ship again after a change of colours.
+function repaint() { stash(); const me = active; fleet.forEach((_, i) => { if (i !== me) { wake(i); setMode(); const m = marked, s = selected; marked = new Set(); selected = -1; const iso = isolate; isolate = false; refresh(); marked = m; selected = s; isolate = iso; } }); wake(me); setMode(); refresh(); }
 // A page opened from disk may have no storage; the choice then lasts until it is closed.
 const saved = () => { try { return localStorage.getItem('pistology-theme'); } catch { return null; } };
 $('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pistology-theme', light ? 'light' : 'dark'); } catch {} };
@@ -347,14 +540,16 @@ $('theme').onclick = () => { setTheme(!light); try { localStorage.setItem('pisto
 // ---- Input ----
 $('open').onclick = () => ask('any'); $('plan').onclick = () => ask('plan'); $('compare').onclick = () => ask('compare');
 $('sample').onclick = () => loadSample();
-$('file').onchange = e => take(e.target.files[0], want);
+$('file').onchange = e => takeAll(e.target.files, want);
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
-addEventListener('drop', async e => { e.preventDefault(); document.body.classList.remove('drop'); const fs = [...e.dataTransfer.files]; fs.sort((a, b) => /json$/i.test(a.name) - /json$/i.test(b.name)); for (const f of fs) await take(f, 'any'); });
-$('mode').onchange = () => { hidden.clear(); setMode(); drawPanel(); refresh(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); takeAll(e.dataTransfer.files, tab === 'ships' ? 'add' : 'any'); });
+$('mode').onchange = () => { for (const f of fleet) f.hidden.clear(); repaint(); drawPanel(); if ($('mode').value === 'change' && !diff) { tab = 'changes'; drawPanel(); } };
 $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; drawPanel(); } };
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
 $('agadir').onclick = () => showHarbour(!harbour.on);
+$('play').onclick = () => { if (!harbour.playing && ride && fleet.length > 1) look('port'); play(!harbour.playing); };
+$('when').oninput = () => { play(false); setTime(+$('when').value); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
 $('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
@@ -363,24 +558,35 @@ const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
 const pickAt = e => { const r = canvas.getBoundingClientRect(); return core.pick(camArray(), boxes, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
 function pan(dx, dy) { const m = core.camera(camArray()), k = cam.dist * 2 * Math.tan(.35) / canvas.clientHeight; ['x', 'y', 'z'].forEach((a, i) => { cam[a] += (-dx * m[19 + i] + dy * m[22 + i]) * k; }); }
-const zoom = f => { cam.dist = Math.min(harbour.on ? 3200 : 1200, Math.max(12, cam.dist * f)); };
+// Another ship under the pointer, or -1.
+function shipAt(e) {
+  if (!harbour.on || isolate) return -1;
+  const r = canvas.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2; let best = -1, near = 1e9;
+  fleet.forEach((f, i) => {
+    const p = f.gpu.pose, L = f.doc.layout, c = camArray(), far = Math.hypot(cam.x + Math.cos(cam.pitch) * Math.cos(cam.yaw) * cam.dist - p[0], cam.z + Math.cos(cam.pitch) * Math.sin(cam.yaw) * cam.dist - p[2]); if (i === active || far > near) return;
+    const [u, w] = turnBy(cam.x - p[0], cam.z - p[2], -p[3]); c[0] -= p[3]; c[3] = u; c[4] -= p[1]; c[5] = w;
+    if (core.pick(c, new Float32Array([(L.bow + L.stern) / 2, L.depth / 2 + 8, 0, L.loa, L.depth + 16, L.beam, 1]), x, y) === 0) { best = i; near = far; }
+  });
+  return best;
+}
+const zoom = f => { follow = null; cam.dist = Math.min(harbour.on ? 6000 : 1200, Math.max(12, cam.dist * f)); };
 canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (pointers.size === 1) moved = 0; spread = 0; $('tip').hidden = true; };
 canvas.onpointermove = e => {
   const p = pointers.get(e.pointerId);
   if (!p) { if (!hover) requestAnimationFrame(() => { const h = hover; hover = null; if (h && !pointers.size) tip(h); }); hover = e; return; }
-  const dx = e.clientX - p[0], dy = e.clientY - p[1]; pointers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
+  follow = null; const dx = e.clientX - p[0], dy = e.clientY - p[1]; pointers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
   if (pointers.size === 2) { const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (spread) zoom(spread / d); spread = d; pan(dx / 2, dy / 2); }
   else if (e.shiftKey || e.buttons & 6) pan(dx, dy);
   else { cam.yaw += dx * .006; cam.pitch = Math.min(1.5, Math.max(-.35, cam.pitch + dy * .006)); }
   redraw();
 };
-const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e); if (i >= 0 || selected >= 0) select(i); } };
+const lift = e => { const one = pointers.size === 1; pointers.delete(e.pointerId); spread = 0; if (e.type === 'pointerup' && one && moved < 6 && e.button === 0) { const i = pickAt(e), other = i < 0 ? shipAt(e) : -1; if (other >= 0) goAboard(other); else if (i >= 0 || selected >= 0) select(i); } };
 canvas.onpointerup = lift; canvas.onpointercancel = lift; canvas.onpointerleave = () => { hover = null; $('tip').hidden = true; };
 canvas.oncontextmenu = e => e.preventDefault();
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * (e.deltaMode ? .04 : .0012))); redraw(); }, { passive: false });
-canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); k(); redraw(); } };
+canvas.onkeydown = e => { const k = { ArrowLeft: () => cam.yaw -= .08, ArrowRight: () => cam.yaw += .08, ArrowUp: () => cam.pitch = Math.min(1.5, cam.pitch + .06), ArrowDown: () => cam.pitch = Math.max(-.35, cam.pitch - .06), '+': () => zoom(.9), '=': () => zoom(.9), '-': () => zoom(1.1), Escape: () => select(-1) }[e.key]; if (k) { e.preventDefault(); follow = null; k(); redraw(); } };
 function tip(e) { const i = pickAt(e), t = $('tip'), s = $('stage').getBoundingClientRect(); t.hidden = i < 0; canvas.style.cursor = i < 0 ? '' : 'pointer'; if (i < 0) return; t.textContent = tipText(doc.units[i]); t.style.left = Math.min(e.clientX - s.left + 14, s.width - t.offsetWidth - 6) + 'px'; t.style.top = Math.min(e.clientY - s.top + 14, s.height - t.offsetHeight - 6) + 'px'; }
-new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); redraw(); }).observe(canvas);
+new ResizeObserver(() => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, canvas.clientWidth * d); canvas.height = Math.max(1, canvas.clientHeight * d); if (follow) place(); else redraw(); }).observe(canvas);
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); banner('The graphics card dropped the 3D view. Reload the page to get it back.', true); });
 
 try { core.start(); renderer = new Renderer(canvas); setTheme(saved() === 'light'); loadSample(); } catch (err) { console.error(err); banner(err.message, true); }

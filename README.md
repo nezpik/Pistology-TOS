@@ -13,7 +13,7 @@ A 3D viewer for BAPLIE bayplans. Open a BAPLIE file and see the ship with every 
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
 
-Without a ship plan, the hull is estimated from the cargo. It is a sketch for orientation, not the vessel's lines. `examples/` has two port calls, the first at Agadir, and a ship plan for a made-up ship.
+Without a ship plan, the hull is estimated from the cargo. It is a sketch for orientation, not the vessel's lines. `examples/` has two port calls of a made-up ship, the first at Agadir, with its ship plan, and two smaller ships coming to Agadir.
 
 ## What it does
 
@@ -23,6 +23,7 @@ Without a ship plan, the hull is estimated from the cargo. It is a sketch for or
 - Steps through the voyage: pick a port to see what is left on board, or reorder the ports and see which units then block others.
 - Has a dark and a light mode, and remembers the choice.
 - Puts the ship in the port of Agadir, to scale, and shows which berths can take it.
+- Opens several plans at once and sails the ships in and out of the port together.
 - Compares with the plan from the previous port: loaded, discharged and shifted.
 
 ## The port of Agadir
@@ -47,7 +48,19 @@ Where the figures come from:
 - **Inferred:** which berth is where, from the order of the list and those lengths.
 - **Made up:** building heights, crane positions, yard stacks and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
 
-The fit check compares length with the quay, and draught plus 10% with the depth and tide. The 10% is a rule of thumb, not a port rule. It does not cover the approach channel, turning room or crane reach. Not for navigation.
+### Several ships
+
+Select or drop several BAPLIE files together, up to 12 ships. Ship plans in the same selection are matched by ship name or IMO number. **Add ships** in the Ships tab adds more. To try it, open the three Agadir plans in `examples/`: `departure-agadir.edi`, `arrival-algeciras.edi` and `arrival-lisbon.edi`.
+
+A plan from `MAAGA` leaves, one with next port `MAAGA` arrives, and any other is taken as an arrival. Change that, the berth and the order in the Ships tab, then press **Sail**. Click a ship to open its plan. A ship that has no room or not enough water stays put and says why.
+
+- **From the port's [operating regulation](https://www.anp.org.ma/fra/Documents%20partages/Lois_et_reglementation/Reglementations_portuaires/Reglement_dexploitation_port_Agadir.pdf):** one ship at a time in the entrance (article 13), one berthing or leaving at a time (article 17), and the fairway buoy's position (article 7).
+- **Not published by ANP:** the channel's width and depth and the turning circle. Its berth, project and regulation pages, financial reports and public tender notices for Agadir do not give them. Only the depth at the berth is checked, and the room to swing is measured on the map.
+- **Made up:** lanes, speeds, time between ships and waiting places. The tide stands still while ships sail.
+
+The three grey ships are left out when there are several.
+
+The fit check compares length with the quay, and draught plus 10% with the depth and tide. The 10% is a rule of thumb, not a port rule. It does not cover the depth of the approach channel or crane reach. Not for navigation.
 
 ## Checks
 

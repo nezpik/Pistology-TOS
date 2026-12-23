@@ -103,6 +103,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             std.sys.Fs.make_dir_all(args[1])?
             std.sys.write_text("${args[1]}/departure-agadir.edi", pistology.sample.baplie(0))?
             std.sys.write_text("${args[1]}/departure-rotterdam.edi", pistology.sample.baplie(1))?
+            std.sys.write_text("${args[1]}/arrival-algeciras.edi", pistology.sample.visitor(0))?
+            std.sys.write_text("${args[1]}/arrival-lisbon.edi", pistology.sample.visitor(1))?
             std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
             return 0
         }

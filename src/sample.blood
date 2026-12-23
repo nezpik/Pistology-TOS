@@ -1,5 +1,6 @@
-/// A made-up 2,800 TEU ship and voyage, sized like the larger container ships linked to Agadir, the same on every run. It carries a few planted faults so
-/// each check has something to show.
+/// Made-up ships and voyages, the same on every run. The first is a 2,800 TEU ship sized like the larger
+/// container ships that call at Agadir, with a few planted faults so each check has something to show.
+/// Two feeders come in while it leaves.
 namespace pistology.sample
 
 const PAIRS: u64 = 12
@@ -9,6 +10,18 @@ const HOLD_FROM: [u64; 12] = [6, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4]
 const DECK_TOP: u64 = 90
 const HOLD_TOP: u64 = 12
 const PORTS: [str; 5] = ["NLRTM", "DEHAM", "BEANR", "GBLGP", "FRLEH"]
+
+/// A ship's size in 40 ft bays and rows, and its voyage.
+priv struct Trip { seed: u64, first: u64, bays: u64, rows: u64, deck_top: u64, hold_top: u64, port: str, next: str, ports: [str; 5], vessel: str, imo: str, voyage: str }
+
+priv fn main_trip() -> Trip {
+    Trip { seed: 20261223, first: 200417, bays: PAIRS, rows: 12, deck_top: DECK_TOP, hold_top: HOLD_TOP, port: "MAAGA", next: "NLRTM", ports: PORTS, vessel: "PISTOLOGY ONE", imo: "9990001", voyage: "2651W" }
+}
+
+priv fn visitor_trip(which: u64) -> Trip {
+    if which == 0 { Trip { seed: 41, first: 310233, bays: 9, rows: 10, deck_top: 86, hold_top: 10, port: "ESALG", next: "MAAGA", ports: ["MAAGA", "MACAS", "SNDKR", "ESLPA", "ESSCT"], vessel: "PISTOLOGY TWO", imo: "9990013", voyage: "2652S" } }
+    else { Trip { seed: 97, first: 520871, bays: 8, rows: 8, deck_top: 86, hold_top: 8, port: "PTLIS", next: "MAAGA", ports: ["MAAGA", "MACAS", "MAPTM", "ESLPA", "MRNKC"], vessel: "PISTOLOGY THREE", imo: "9990025", voyage: "0147S" } }
+}
 const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
 const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
 const CLASSES: [str; 7] = ["3", "8", "9", "2.1", "5.1", "6.1", "4.1"]
@@ -46,11 +59,11 @@ priv fn hold_from(pair: u64, row: u64) -> u64 {
 /// The bays with reefer plugs: tiers 82 and 84 on deck.
 priv fn has_plug(pair: u64, tier: u64) -> bool { (tier == 82 || tier == 84) && pair >= 6 && pair <= 9 }
 
-priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64, deck: bool, pod: str, serial0: u64) -> u64 {
+priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64, deck: bool, pod: str, serial0: u64, trip: Trip) -> u64 {
     let serial = serial0
     let fwd = pair * 4 + 1
     let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
-    let top: u64 = if deck { DECK_TOP } else { HOLD_TOP }
+    let top: u64 = if deck { trip.deck_top } else { trip.hold_top }
     let twenties: u64 = if dice.roll(10) < 3 { 2 + dice.roll(2) } else { 0 }
     let height = if deck { 3 + dice.roll(4) } else { 5 + dice.roll(2) }
     let level: u64 = 0
@@ -60,7 +73,7 @@ priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64
         for e in 0..ends {
             let who = dice.roll(4)
             serial += 7 + dice.roll(90)
-            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: "MAAGA", pod: pod.clone(), dest: pod.clone(), vgm: true }
+            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: trip.port.clone(), pod: pod.clone(), dest: pod.clone(), vgm: true }
             u.bay = if small { fwd + e * 2 } else { fwd + 1 }
             let base: u64 = if small { 21000 } else { 27500 }
             u.kg = (base - level * (if deck { 3400 } else { 1900 }) + dice.roll(1800)).to_f64()
@@ -94,16 +107,16 @@ priv fn block_port(pair: u64, row: u64, deck: bool) -> u64 {
     if deck { (pair * 2 + (if row > 6 { 1 } else { 0 })) % 5 } else { 1 + (pair * 3 + 1) % 4 }
 }
 
-priv fn cargo() -> Vec<pistology.Unit> {
+priv fn cargo(trip: Trip) -> Vec<pistology.Unit> {
     let units: Vec<pistology.Unit> = []
-    let dice = Dice { s: 20261223 }
-    let serial: u64 = 200417
-    for pair in 0..PAIRS {
-        for row in 1..=HOLD_ROWS[pair] {
-            serial = fill(mut units, mut dice, pair, row, false, PORTS[block_port(pair, row, false)], serial)
+    let dice = Dice { s: trip.seed }
+    let serial = trip.first
+    for pair in 0..trip.bays {
+        for row in 1..=std.num.min(HOLD_ROWS[pair], trip.rows - 2) {
+            serial = fill(mut units, mut dice, pair, row, false, trip.ports[block_port(pair, row, false)], serial, trip)
         }
-        for row in 1..=DECK_ROWS[pair] {
-            serial = fill(mut units, mut dice, pair, row, true, PORTS[block_port(pair, row, true)], serial)
+        for row in 1..=std.num.min(DECK_ROWS[pair], trip.rows) {
+            serial = fill(mut units, mut dice, pair, row, true, trip.ports[block_port(pair, row, true)], serial, trip)
         }
     }
     move units
@@ -167,15 +180,28 @@ priv fn after_first_port(move units: Vec<pistology.Unit>) -> Vec<pistology.Unit>
 
 /// BAPLIE 2.2 text. `leg` 0 is the plan on departure from Agadir, 1 the one after Rotterdam.
 pub fn baplie(leg: u64) -> str {
-    let units = cargo()
+    let trip = main_trip()
+    let units = cargo(trip)
     plant_faults(mut units)
-    if leg == 1 { units = after_first_port(move units) }
-    let port: str = if leg == 1 { PORTS[0].clone() } else { "MAAGA" }
-    let next: str = if leg == 1 { PORTS[1].clone() } else { PORTS[0].clone() }
+    if leg == 1 {
+        units = after_first_port(move units)
+        trip.port = PORTS[0].clone()
+        trip.next = PORTS[1].clone()
+    }
+    write(trip, units, leg)
+}
+
+/// A feeder on its way to Agadir, 0 or 1.
+pub fn visitor(which: u64) -> str {
+    let trip = visitor_trip(which)
+    write(trip, cargo(trip), 0)
+}
+
+priv fn write(trip: Trip, units: Vec<pistology.Unit>, leg: u64) -> str {
     let b = std.bytes.Bytes.new()
     let n: u64 = 7
     b.push_str("UNB+UNOA:2+PXL+TERMINAL+261220:0900+PX2651'\nUNH+1+BAPLIE:D:95B:UN:SMDG22'\nBGM++PX2651$leg+9'\nDTM+137:2612200900:201'\n")
-    b.push_str("TDT+20+2651W+++PXL:172:20+++9990001:146::PISTOLOGY ONE'\nLOC+5+$port:139:6'\nLOC+61+$next:139:6'\n")
+    b.push_str("TDT+20+${trip.voyage}+++PXL:172:20+++${trip.imo}:146::${trip.vessel}'\nLOC+5+${trip.port}:139:6'\nLOC+61+${trip.next}:139:6'\n")
     for u in units {
         b.push_str("LOC+147+${u.cell()}::5'\nMEA+${if u.vgm { "VGM" } else { "WT" }}++KGM:${u.kg.to_u64()}'\n")
         n += 7

@@ -31,16 +31,29 @@ pub fn compare(before: [u8], after: [u8], mut out: [u8]) -> u32 {
     put(std.json.encode(pistology.document.compare(before, after)), mut out)
 }
 
-/// 0 and 1 are the two sample plans, 2 their ship plan.
+/// 0 and 1 are the first ship's two plans, 2 its ship plan, 3 and 4 the plans of two more ships.
 @export("bv_sample")
 pub fn sample(which: u32, mut out: [u8]) -> u32 {
-    put(if which == 2 { pistology.sample.ship_plan() } else { pistology.sample.baplie(which.to_u64()) }, mut out)
+    put(if which == 2 { pistology.sample.ship_plan() } else if which > 2 { pistology.sample.visitor(which.to_u64() - 3) } else { pistology.sample.baplie(which.to_u64()) }, mut out)
 }
 
-/// The port around a ship at one of its berths. See `pistology.port.scene`.
+/// The port. See `pistology.port.scene`.
 @export("bv_port")
-pub fn port(berth: u32, turned: u32, loa: f64, beam: f64, mid: f64, freeboard: f64, mut out: [u8]) -> u32 {
-    put(std.json.encode(pistology.port.scene(berth.to_u64(), turned == 1, loa, beam, mid, freeboard)), mut out)
+pub fn port(alone: u32, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.scene(alone.to_u64())), mut out)
+}
+
+/// Plans the ships' movements. `ships` holds loa, beam, draught, middle, freeboard, move, berth (-1 for
+/// any) and turned for each one. See `pistology.traffic.plan`.
+@export("bv_sail")
+pub fn sail(tide: f64, ships: [f64], mut out: [u8]) -> u32 {
+    let all: Vec<pistology.traffic.Vessel> = []
+    for i in 0..ships.len() / 8 {
+        let o = i * 8
+        let does: pistology.traffic.Does = if ships[o + 5] == 0.0 { .Leaves } else if ships[o + 5] == 1.0 { .Arrives } else { .Stays }
+        all.push(pistology.traffic.Vessel { loa: ships[o], beam: ships[o + 1], draft: ships[o + 2], mid: ships[o + 3], freeboard: ships[o + 4], does, berth: if ships[o + 6] < 0.0 { .None } else { .Some(ships[o + 6].to_u64()) }, turned: ships[o + 7] == 1.0 })
+    }
+    put(std.json.encode(pistology.traffic.plan(all, tide)), mut out)
 }
 
 /// How the ship fits each berth.

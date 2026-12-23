@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Pistology stowage viewer</title>
-<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, the port of Agadir around the ship, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, several ships sailing in and out of the port of Agadir, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
 <style>
 /*STYLE*/
 </style>
@@ -25,6 +25,7 @@
 <main>
   <section id="stage" aria-label="Ship in 3D">
     <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
+    <div id="berths"></div>
     <div id="colours">
       <label for="mode">Colour by</label>
       <select id="mode">
@@ -46,13 +47,16 @@
       <button id="slots" aria-pressed="false">Free slots</button>
       <button id="agadir" aria-pressed="false">Agadir</button>
     </div>
-    <div id="berths"></div>
+    <div id="sail" hidden>
+      <button id="play" class="main">Sail</button><input id="when" type="range" min="0" max="1" step="any" value="0" aria-label="Time"><output id="clock">0:00</output>
+      <select id="speed" aria-label="Speed"><option value="30">30×</option><option value="60" selected>60×</option><option value="180">180×</option></select>
+    </div>
     <div id="tip" hidden></div>
   </section>
   <aside>
     <div id="unit" hidden></div>
     <div id="tabs" role="tablist">
-      <button role="tab" data-tab="checks">Checks</button><button role="tab" data-tab="bay">Bay plan</button><button role="tab" data-tab="weights">Weights</button><button role="tab" data-tab="changes">Changes</button><button role="tab" data-tab="port">Port</button>
+      <button role="tab" data-tab="checks">Checks</button><button role="tab" data-tab="bay">Bay plan</button><button role="tab" data-tab="weights">Weights</button><button role="tab" data-tab="changes">Changes</button><button role="tab" data-tab="port">Port</button><button role="tab" data-tab="ships">Ships</button>
     </div>
     <div id="panel" role="tabpanel" tabindex="0"></div>
   </aside>

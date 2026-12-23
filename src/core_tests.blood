@@ -335,7 +335,7 @@ test "the outline of the port is cut into triangles without losing or adding gro
     assert ring > 4000000.0 && std.f64.abs(sum - ring) < 1.0
 }
 
-/// Whether the port's ground lies under a point in the ship's axes.
+/// Whether the port's ground lies under a point of the scene.
 priv fn ashore(s: pistology.port.Scene, x: f64, z: f64) -> bool {
     for t in 0..s.indexes.len() / 3 {
         let plus = false
@@ -354,17 +354,118 @@ priv fn ashore(s: pistology.port.Scene, x: f64, z: f64) -> bool {
     false
 }
 
+/// A point of a ship in the scene at key `k`: `x` forward and `z` to starboard of its origin.
+priv fn aboard(p: pistology.traffic.Passage, k: u64, x: f64, z: f64) -> (f64, f64) {
+    let c = std.f64.cos(p.keys[k * 4 + 3])
+    let s = std.f64.sin(p.keys[k * 4 + 3])
+    (p.keys[k * 4 + 1] + x * c - z * s, p.keys[k * 4 + 2] + x * s + z * c)
+}
+
+priv fn vessel(loa: f64, beam: f64, draft: f64, does: pistology.traffic.Does) -> pistology.traffic.Vessel {
+    pistology.traffic.Vessel { loa, beam, draft, mid: 5.0, freeboard: 7.0, does, berth: .None, turned: false }
+}
+
 test "at every berth and either way round the ship floats beside the quay" {
+    let s = pistology.port.scene(9)
     for i in 0..5 {
         for turned in [false, true] {
-            let s = pistology.port.scene(i, turned, 222.0, 30.0, 5.0, 7.0)
+            let p = pistology.traffic.plan([pistology.traffic.Vessel { berth: .Some(i), turned, ..vessel(if i == 2 { 150.0 } else { 222.0 }, 30.0, 10.0, .Stays) }], 1.0)
+            assert p.ships[0].berth == i.to_i64()
             // Port side to, unless turned. The hull ends 15 m out and the fender is 1.2 m.
             let shore: f64 = if turned { 1.0 } else { -1.0 }
             for x in [-60.0f64, 5.0, 70.0] {
-                assert ashore(s, x, shore * 20.0)
-                assert !ashore(s, x, shore * 14.5)
-                assert !ashore(s, x, 0.0 - shore * 60.0)
+                let quay = aboard(p.ships[0], 0, x, shore * 20.0)
+                let side = aboard(p.ships[0], 0, x, shore * 14.5)
+                let water = aboard(p.ships[0], 0, x, 0.0 - shore * 60.0)
+                assert ashore(s, quay.0, quay.1)
+                assert !ashore(s, side.0, side.1)
+                assert !ashore(s, water.0, water.1)
             }
         }
+    }
+}
+
+/// The ship's key at or just before a time.
+priv fn at_time(p: pistology.traffic.Passage, t: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.keys.len() / 4 - 1
+    while lo < hi {
+        let m = (lo + hi + 1) / 2
+        if p.keys[m * 4] <= t { lo = m } else { hi = m - 1 }
+    }
+    lo
+}
+
+/// No point of the first ship's outline comes within 8 m of the second.
+priv fn apart(p: pistology.traffic.Passage, a: u64, v: pistology.traffic.Vessel, q: pistology.traffic.Passage, b: u64, w: pistology.traffic.Vessel) -> bool {
+    let c = std.f64.cos(q.keys[b * 4 + 3])
+    let s = std.f64.sin(q.keys[b * 4 + 3])
+    for e in 0..13 {
+        for side in [-0.5f64, 0.5] {
+            let m = aboard(p, a, v.mid + v.loa * (e.to_f64() / 12.0 - 0.5), v.beam * side)
+            let dx = m.0 - q.keys[b * 4 + 1]
+            let dz = m.1 - q.keys[b * 4 + 2]
+            if std.f64.abs(dx * c + dz * s - w.mid) < w.loa / 2.0 + 8.0 && std.f64.abs(dz * c - dx * s) < w.beam / 2.0 + 8.0 { return false }
+        }
+    }
+    true
+}
+
+test "ships sail one at a time through the entrance and never touch each other or the land" {
+    let ships: Vec<pistology.traffic.Vessel> = [
+        vessel(222.0, 30.0, 10.3, .Leaves), vessel(243.0, 32.0, 10.0, .Arrives), vessel(172.0, 29.0, 9.0, .Leaves),
+        vessel(152.0, 24.0, 8.0, .Arrives), vessel(230.0, 32.0, 12.0, .Arrives), vessel(222.0, 30.0, 9.0, .Stays),
+    ]
+    let plan = pistology.traffic.plan(ships, 2.2)
+    for i in 0..ships.len() { assert plan.ships[i].why == "" && plan.ships[i].berth >= 0 }
+    let s = pistology.port.scene(9)
+    let gate: f64 = 0.0
+    for i in 0..ships.len() {
+        let p = plan.ships[i].clone()
+        if ships[i].does is .Stays { continue }
+        // In order through the entrance, and nobody there while another is berthing.
+        assert p.pass > gate
+        gate = if ships[i].does is .Arrives { p.end } else { p.pass }
+        let half = ships[i].loa / 2.0
+        let wide = ships[i].beam / 2.0
+        for k in 0..p.keys.len() / 4 {
+            if k % 6 != 0 { continue }
+            for e in [-0.98f64, -0.5, 0.0, 0.5, 0.98] {
+                for z in [0.0 - wide, wide] {
+                    let a = aboard(p, k, 5.0 + half * e, z)
+                    assert !ashore(s, a.0, a.1)
+                }
+            }
+        }
+    }
+    let t: f64 = 0.0
+    while t < plan.length + 1.0 {
+        for i in 0..ships.len() {
+            for j in 0..i {
+                let a = at_time(plan.ships[i], t)
+                let b = at_time(plan.ships[j], t)
+                assert apart(plan.ships[i], a, ships[i], plan.ships[j], b, ships[j]) && apart(plan.ships[j], b, ships[j], plan.ships[i], a, ships[i])
+            }
+        }
+        t += 30.0
+    }
+}
+
+test "a ship without water or room stays where it is and says why" {
+    let deep = pistology.traffic.plan([vessel(222.0, 30.0, 16.5, .Arrives)], 1.0)
+    assert deep.ships[0].berth == -1 && deep.ships[0].why == "Needs 2.7 m of tide" && deep.length == 0.0
+    let v = pistology.traffic.Vessel { berth: .Some(2), ..vessel(150.0, 24.0, 8.0, .Stays) }
+    let two = pistology.traffic.plan([v.clone(), pistology.traffic.Vessel { does: .Arrives, ..v.clone() }], 1.0)
+    assert two.ships[0].berth == 2 && two.ships[1].why == "No room at the berth"
+    // Once the first has left, the second takes its place.
+    let swap = pistology.traffic.plan([pistology.traffic.Vessel { does: .Leaves, ..v.clone() }, pistology.traffic.Vessel { does: .Arrives, ..v.clone() }], 1.0)
+    assert swap.ships[1].berth == 2 && swap.ships[1].from > swap.ships[0].until
+}
+
+test "the visiting feeders open cleanly and are bound for Agadir" {
+    for i in 0..2 {
+        let d = pistology.document.open(std.bytes.of_str(pistology.sample.visitor(i)), [], [])
+        assert d.ok && d.next_port == "MAAGA" && d.units.len() > 300
+        for f in d.findings { assert f.code != "CHECK_DIGIT" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" }
     }
 }

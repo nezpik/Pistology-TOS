@@ -1,0 +1,409 @@
+/// Ships sailing in and out of Agadir: who goes when, where each one berths, and its track.
+///
+/// The order is the port's operating regulation. Only one ship may be in the entrance at a time (article
+/// 13), and only one may berth, shift or sail in the commercial port at a time (article 17). Speeds,
+/// lanes and waiting places are made up, for want of a published figure.
+namespace pistology.traffic
+
+@derive(Copy)
+pub enum Does { Leaves, Arrives, Stays }
+
+@derive(Copy)
+pub struct Vessel {
+    pub loa: f64
+    pub beam: f64
+    pub draft: f64
+    /// x of the ship's middle in its own axes.
+    pub mid: f64
+    pub freeboard: f64
+    pub does: Does
+    /// A chosen berth, or the first that takes the ship.
+    pub berth: Option<u64>
+    /// Starboard side to the quay.
+    pub turned: bool
+}
+
+@derive(std.Json)
+pub struct Passage {
+    /// Number of the berth, -1 if it has none.
+    pub berth: i64 = -1
+    /// Why a ship that should move does not, "" if it does.
+    pub why: str = ""
+    /// Seconds from the start: first and last movement, and the bow in the entrance.
+    pub start: f64 = 0.0
+    pub end: f64 = 0.0
+    pub pass: f64 = 0.0
+    /// When it lies alongside, both 0 if never.
+    pub from: f64 = 0.0
+    pub until: f64 = 0.0
+    /// Seconds, the ship's origin x and z in the scene, and its heading in radians from x to z.
+    pub keys: Vec<f64> = []
+    pub vertices: Vec<f64> = []
+    pub indexes: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct Schedule {
+    pub ships: Vec<Passage> = []
+    /// Seconds until everything has stopped.
+    pub length: f64 = 0.0
+}
+
+const NEVER: f64 = 1.0e9
+/// Water between two ships at a quay, metres.
+const GAP: f64 = 15.0
+/// Beside the swinging circle, metres.
+const CLEAR: f64 = 20.0
+/// Seconds an incoming ship keeps behind one going out, so they meet where the lanes are apart.
+const BEHIND: f64 = 600.0
+/// Seconds to make fast or let go.
+const LINES: f64 = 300.0
+
+// Metres a second: 6 knots outside, 4 inside, and a tug's push at the berth.
+const SEA_SPEED: f64 = 3.1
+const PORT_SPEED: f64 = 2.1
+const SHIFT_SPEED: f64 = 0.8
+const PUSH_SPEED: f64 = 0.35
+const SWING_RATE: f64 = 0.0052
+
+/// The channel from the fairway buoy (30 24.4 N, 9 38.3 W in article 7) to the basin. Each point has
+/// the half-width of its lanes: ships keep to starboard outside and to the middle in the entrance.
+const CHANNEL: [(f64, f64, f64); 7] = [
+    (-800.0, -2050.0, 110.0), (-800.0, -1755.0, 110.0), (-800.0, -1150.0, 90.0), (-815.0, -720.0, 0.0),
+    (-930.0, -420.0, 0.0), (-1105.0, -170.0, 0.0), (-1228.5, 105.4, 0.0),
+]
+/// The point of `CHANNEL` that counts as the entrance, off the west breakwater's head.
+const ENTRANCE: u64 = 3
+
+/// An upright box in the scene.
+@derive(Copy)
+priv struct Box { x0: f64, x1: f64, z0: f64, z1: f64 }
+
+priv fn Box.meets(a: Box, b: Box) -> bool {
+    a.x0 < b.x1 + GAP && b.x0 < a.x1 + GAP && a.z0 < b.z1 + GAP && b.z0 < a.z1 + GAP
+}
+
+/// A place alongside: the ship's middle in the scene, its box, and the water it crosses to get there.
+@derive(Copy)
+priv struct Place { berth: u64, along: f64, at: pistology.port.P, own: Box, sweep: Box, from: f64, until: f64 }
+
+priv fn place(n: u64, b: pistology.port.Berth, along: f64, loa: f64, beam: f64) -> Place {
+    let on = pistology.port.quay(b.quay)
+    let at = pistology.port.frame().put(pistology.port.go(pistology.port.go(on.at, on.dir, along), pistology.port.right(on.dir), 0.0 - beam / 2.0 - pistology.port.FENDER))
+    let hx = if b.quay == 1 { beam / 2.0 } else { loa / 2.0 }
+    let hz = if b.quay == 1 { loa / 2.0 } else { beam / 2.0 }
+    let own = Box { x0: at.x - hx, x1: at.x + hx, z0: at.y - hz, z1: at.y + hz }
+    // Ships come in square to the quay, from the middle of the basin.
+    let sweep = if b.quay == 1 { Box { x0: 0.0, ..own } } else { Box { z0: std.f64.min(own.z0, 0.0), z1: std.f64.max(own.z1, 0.0), ..own } }
+    Place { berth: n, along, at, own, sweep, from: 0.0, until: NEVER }
+}
+
+/// Room at a berth among the ships there after `now`, which keep their way out.
+priv fn room(n: u64, b: pistology.port.Berth, v: Vessel, taken: Vec<Place>, now: f64, alone: bool) -> Option<Place> {
+    if alone { return .Some(place(n, b, pistology.port.middle(b, v.loa), v.loa, v.beam)) }
+    let half = v.loa / 2.0
+    let q = pistology.port.quay(b.quay)
+    let along = b.from + half
+    let last = b.from + b.length - half
+    if b.quay != 0 { along = std.f64.max(along, half + 8.0) }
+    if b.quay != 2 { last = std.f64.min(last, q.length - half - 8.0) }
+    while along <= last + 0.01 {
+        let p = place(n, b, along, v.loa, v.beam)
+        let free = true
+        for t in taken {
+            if t.until > now && (p.sweep.meets(t.own) || p.own.meets(t.sweep)) { free = false }
+        }
+        if free { return .Some(p) }
+        along += 4.0
+    }
+    .None
+}
+
+priv struct Choice { place: Option<Place>, why: str }
+
+/// The berth for a ship, chosen or first free. `tide` is what it needs to reach it, .None if it is there.
+priv fn choose(v: Vessel, taken: Vec<Place>, now: f64, tide: Option<f64>, alone: bool) -> Choice {
+    let all = pistology.port.berths()
+    // Container quay first, the deep new quay next, the bulk and Ro-Ro berths last.
+    let order: Vec<u64> = [0, 4, 1, 3, 2]
+    if v.berth is .Some(n) { order = [n] }
+    let short = false
+    let dry = NEVER
+    let full = false
+    for n in order {
+        if n >= all.len() { continue }
+        let b = all[n]
+        let need = v.draft * (1.0 + pistology.port.KEEL_SHARE) - b.depth
+        if v.loa > b.length {
+            short = true
+            continue
+        }
+        if tide is .Some(t) {
+            if need > t {
+                dry = std.f64.min(dry, need)
+                continue
+            }
+        }
+        if room(n, b, v, taken, now, alone) is .Some(p) { return Choice { place: .Some(p), why: "" } }
+        full = true
+    }
+    let why: str = if full && v.berth.is_none() { "No free berth" } else if full { "No room at the berth" } else if dry < NEVER { "Needs ${pistology.port.metres(dry)} of tide" } else if short && v.berth.is_none() { "Too long for every berth" } else if short { "Too long for the berth" } else { "No berth" }
+    Choice { place: .None, why }
+}
+
+/// A track being written: seconds, the ship's middle and heading.
+priv struct Track { keys: Vec<f64>, t: f64, at: pistology.port.P, head: f64, mid: f64 }
+
+const PI: f64 = 3.141592653589793
+
+/// `h` turned by whole circles to lie within half a circle of `near`.
+priv fn wind(h: f64, near: f64) -> f64 {
+    let a = h
+    while a > near + PI { a -= 2.0 * PI }
+    while a < near - PI { a += 2.0 * PI }
+    a
+}
+
+priv fn Track.key(mut k: Track) {
+    let c = std.f64.cos(k.head)
+    let s = std.f64.sin(k.head)
+    k.keys.push(std.f64.round(k.t * 10.0) / 10.0)
+    k.keys.push(pistology.round2(k.at.x - c * k.mid))
+    k.keys.push(pistology.round2(k.at.y - s * k.mid))
+    k.keys.push(std.f64.round(k.head * 100000.0) / 100000.0)
+}
+
+/// Eases to a place and heading, starting and ending at rest.
+priv fn Track.ease(mut k: Track, to: pistology.port.P, head: f64, seconds: f64) {
+    let a = k.at
+    let h = k.head
+    let t = k.t
+    let turn = wind(head, h) - h
+    for i in 1..=24 {
+        let f = i.to_f64() / 24.0
+        let e = f * f * (3.0 - 2.0 * f)
+        k.t = t + seconds * f
+        k.at = pistology.port.go(a, pistology.port.less(to, a), e)
+        k.head = h + turn * e
+        k.key()
+    }
+}
+
+priv fn Track.shift(mut k: Track, to: pistology.port.P, speed: f64) {
+    let d = pistology.port.less(to, k.at)
+    let far = std.f64.sqrt(pistology.port.dot(d, d))
+    if far > 0.5 { k.ease(to, k.head, far / speed + 30.0) }
+}
+
+priv fn Track.swing(mut k: Track, head: f64) {
+    let turn = std.f64.abs(wind(head, k.head) - k.head)
+    let here = k.at
+    if turn > 0.01 { k.ease(here, head, turn / SWING_RATE + 60.0) }
+}
+
+/// Rounds off the corners of a line, keeping its ends.
+priv fn rounded(line: Vec<pistology.port.P>) -> Vec<pistology.port.P> {
+    let now = line.clone()
+    for _ in 0..5 {
+        let next: Vec<pistology.port.P> = [now[0]]
+        for i in 0..now.len() - 1 {
+            next.push(pistology.port.go(now[i], pistology.port.less(now[i + 1], now[i]), 0.25))
+            next.push(pistology.port.go(now[i], pistology.port.less(now[i + 1], now[i]), 0.75))
+        }
+        next.push(now[now.len() - 1])
+        now = move next
+    }
+    move now
+}
+
+/// Sails a line bow first, from rest to rest. Answers when it comes within reach of `gate`.
+priv fn Track.sail(mut k: Track, line: Vec<pistology.port.P>, gate: pistology.port.P, inbound: bool) -> f64 {
+    let path = rounded(line)
+    let whole: f64 = 0.0
+    for i in 1..path.len() {
+        let d = pistology.port.less(path[i], path[i - 1])
+        whole += std.f64.sqrt(pistology.port.dot(d, d))
+    }
+    let done: f64 = 0.0
+    let near = NEVER
+    let when = k.t
+    let last = k.t
+    for i in 1..path.len() {
+        let d = pistology.port.less(path[i], path[i - 1])
+        let step = std.f64.sqrt(pistology.port.dot(d, d))
+        if step < 0.000001 { continue }
+        // Slow within 1,500 m of the basin, and easy at both ends.
+        let inside = if inbound { whole - done } else { done }
+        let top = if inside < 1500.0 { PORT_SPEED } else { SEA_SPEED }
+        let gain = std.f64.sqrt(0.004 * (done + step / 2.0)) + 0.1
+        let brake = std.f64.sqrt(0.004 * (whole - done - step / 2.0)) + 0.1
+        k.t += step / std.f64.min(top, std.f64.min(gain, brake))
+        done += step
+        k.at = path[i]
+        k.head = wind(std.f64.atan2(d.y, d.x), k.head)
+        let g = pistology.port.less(path[i], gate)
+        let off = std.f64.sqrt(pistology.port.dot(g, g))
+        if off < near {
+            near = off
+            when = k.t
+        }
+        if k.t - last >= 6.0 || i + 1 == path.len() {
+            k.key()
+            last = k.t
+        }
+    }
+    when
+}
+
+/// Where a ship waits outside, or goes once it has left: rows either side of the channel.
+priv fn waiting(i: u64) -> pistology.port.P { pistology.port.P { x: -420.0 + (i % 5).to_f64() * 430.0, y: -2560.0 - (i / 5).to_f64() * 480.0 } }
+priv fn away(i: u64) -> pistology.port.P { pistology.port.P { x: -1350.0 - (i % 5).to_f64() * 430.0, y: -2560.0 - (i / 5).to_f64() * 480.0 } }
+
+/// The way in from `from`, or out to it, in the scene.
+priv fn route(from: pistology.port.P, inbound: bool) -> Vec<pistology.port.P> {
+    let f = pistology.port.frame()
+    let out: Vec<pistology.port.P> = [f.put(from)]
+    for c in CHANNEL {
+        // Starboard is east on the way in and west on the way out.
+        out.push(f.put(pistology.port.P { x: c.0 + (if inbound { c.2 } else { 0.0 - c.2 }), y: c.1 }))
+    }
+    out.push(pistology.port.P { x: 0.0, y: 0.0 })
+    if !inbound {
+        let back: Vec<pistology.port.P> = []
+        for i in 0..out.len() { back.push(out[out.len() - 1 - i]) }
+        return move back
+    }
+    move out
+}
+
+/// The heading of a ship alongside: against the walk of the quay, or with it when turned.
+priv fn lie(b: pistology.port.Berth, turned: bool) -> f64 {
+    let d = pistology.port.quay(b.quay).dir
+    let a = if turned { d } else { pistology.port.P { x: 0.0 - d.x, y: 0.0 - d.y } }
+    std.f64.atan2(pistology.port.dot(a, pistology.port.right(pistology.port.ALONG)), pistology.port.dot(a, pistology.port.ALONG))
+}
+
+/// Square off the berth, in the middle of the basin.
+priv fn abreast(p: Place, b: pistology.port.Berth) -> pistology.port.P { if b.quay == 1 { pistology.port.P { x: 0.0, y: p.at.y } } else { pistology.port.P { x: p.at.x, y: 0.0 } } }
+
+priv fn swings(v: Vessel) -> bool { v.loa / 2.0 + CLEAR < 249.0 - 36.0 }
+
+priv fn Passage.still(mut p: Passage, v: Vessel, at: pistology.port.P, head: f64) {
+    let k = Track { keys: [], t: 0.0, at, head, mid: v.mid }
+    k.key()
+    p.keys = k.keys.clone()
+}
+
+/// Plans every ship in the order given. The tide is taken to stand still.
+pub fn plan(ships: Vec<Vessel>, tide: f64) -> Schedule {
+    let out = Schedule {}
+    let all = pistology.port.berths()
+    let taken: Vec<Place> = []
+    // Each ship's own place in `taken`.
+    let spot: Vec<Option<u64>> = []
+    let one = ships.len() == 1
+    let leaving: u64 = 0
+    for v in ships {
+        out.ships.push(Passage {})
+        if v.does is .Arrives {
+            spot.push(.None)
+            continue
+        }
+        if v.does is .Leaves { leaving += 1 }
+        let c = choose(v, taken, 0.0, .None, one)
+        if c.place is .Some(p) {
+            spot.push(.Some(taken.len()))
+            taken.push(p)
+        } else {
+            out.ships[spot.len()].why = c.why.clone()
+            spot.push(.None)
+        }
+    }
+    let gate = pistology.port.frame().put(pistology.port.P { x: CHANNEL[ENTRANCE].0, y: CHANNEL[ENTRANCE].1 })
+    // When the entrance and the basin are free again.
+    let free: f64 = 0.0
+    let last_out = 0.0 - NEVER
+    let queue: u64 = 0
+    let gone: u64 = 0
+    for i in 0..ships.len() {
+        let v = ships[i]
+        if v.does is .Arrives {
+            let c = if swings(v) { choose(v, taken, free, .Some(tide), one) } else { Choice { place: .None, why: "No room to swing in the basin" } }
+            if c.place is .Some(p0) {
+                let b = all[p0.berth]
+                let line = route(waiting(queue), true)
+                queue += 1
+                let d = pistology.port.less(line[1], line[0])
+                let k = Track { keys: [], t: 0.0, at: line[0], head: std.f64.atan2(d.y, d.x), mid: v.mid }
+                k.key()
+                let pass = k.sail(line, gate, true)
+                let start = std.f64.max(0.0, std.f64.max(free, last_out + BEHIND) - pass)
+                k.swing(lie(b, v.turned))
+                k.shift(abreast(p0, b), SHIFT_SPEED)
+                k.shift(p0.at, PUSH_SPEED)
+                // The sailing was timed from 0; put it where the entrance is free.
+                for j in 0..k.keys.len() / 4 { k.keys[j * 4] += start }
+                out.ships[i].keys = k.keys.clone()
+                out.ships[i].start = start
+                out.ships[i].pass = start + pass
+                out.ships[i].end = start + k.t
+                free = start + k.t + LINES
+                let p = p0
+                p.from = start + k.t
+                spot[i] = .Some(taken.len())
+                taken.push(p)
+            } else {
+                out.ships[i].why = c.why.clone()
+            }
+            continue
+        }
+        if spot[i] is .Some(n) {
+            let b = all[taken[n].berth]
+            let lies = lie(b, v.turned)
+            out.ships[i].still(v, taken[n].at, lies)
+            if v.does is .Stays { continue }
+            let need = v.draft * (1.0 + pistology.port.KEEL_SHARE) - b.depth
+            if need > tide || !swings(v) {
+                out.ships[i].why = if swings(v) { "Needs ${pistology.port.metres(need)} of tide" } else { "No room to swing in the basin" }
+                leaving -= 1
+                continue
+            }
+            let start = free + LINES
+            let k = Track { keys: [], t: start, at: taken[n].at, head: lies, mid: v.mid }
+            k.key()
+            k.shift(abreast(taken[n], b), PUSH_SPEED)
+            k.shift(pistology.port.P { x: 0.0, y: 0.0 }, SHIFT_SPEED)
+            // The first to leave goes furthest, so nobody passes a ship that has stopped.
+            let line = route(away(leaving - 1 - gone), false)
+            gone += 1
+            let d = pistology.port.less(line[1], line[0])
+            k.swing(std.f64.atan2(d.y, d.x))
+            let pass = k.sail(line, gate, false)
+            out.ships[i].keys = k.keys.clone()
+            out.ships[i].start = start
+            out.ships[i].pass = pass
+            out.ships[i].end = k.t
+            taken[n].until = start
+            last_out = pass
+            // The stern has to clear the breakwater too.
+            free = pass + (v.loa + 100.0) / PORT_SPEED
+        }
+    }
+    // Ships that found no berth stay out, behind those that sail.
+    for i in 0..ships.len() {
+        if spot[i] is .Some(n) {
+            let p = taken[n]
+            out.ships[i].berth = p.berth.to_i64()
+            out.ships[i].from = p.from
+            out.ships[i].until = p.until
+            let m = pistology.port.mooring(all[p.berth], p.along, ships[i].loa, ships[i].beam, ships[i].freeboard)
+            out.ships[i].vertices = m.vertices.clone()
+            out.ships[i].indexes = m.indexes.clone()
+        } else {
+            out.ships[i].still(ships[i], pistology.port.frame().put(waiting(queue)), PI)
+            queue += 1
+        }
+        out.length = std.f64.max(out.length, out.ships[i].end)
+    }
+    move out
+}
