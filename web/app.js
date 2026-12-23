@@ -540,7 +540,7 @@ function changesPanel() {
     el('h3', {}, t('Stowage instructions (MOVINS)')), el('p', { className: 'note' }, t('Open a MOVINS to see what to discharge, shift, restow and load, and the ship before and after the work. It belongs to the open plan.')), el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('orders') }, t('Open MOVINS')), el('button', { onclick: sampleOrders }, t('Example')))];
   const byId = new Map(doc.units.map(u => [u.id, u.i])), item = (id, text) => el('button', { className: 'row' + (byId.get(id) === selected ? ' on' : ''), disabled: !byId.has(id), onclick: () => { flyTo([byId.get(id)]); select(byId.get(id), [byId.get(id)]); } }, text);
   const group = (name, list) => el('details', { open: list.length > 0 && list.length < 30 }, el('summary', {}, el('b', {}, name), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null);
-  const save = () => { const m = core.movins(prior, edi); if (!m.ok) return banner([() => say(m.error)], true); download(m.text, `movins-${doc.voyage || 'plan'}.edi`); };
+  const save = () => { const m = core.movins(prior, edi); if (!m.ok) return banner([() => say(m.error)], true); download(m.text, `movins-${doc.voyage || 'plan'}.edi`); banner(m.skipped ? [() => t`${num(m.skipped)} without a number are left out.`] : []); };
   return [el('h2', {}, t`${num(diff.loaded.length)} loaded, ${num(diff.discharged.length)} discharged, ${num(diff.shifted.length)} shifted`), el('p', { className: 'note' }, t`${num(diff.stayed)} containers kept their cell.` + (diff.unnumbered ? ' ' + t`${num(diff.unnumbered)} without a number are left out.` : '')),
     el('div', { className: 'bar' }, el('button', { onclick: save }, t('Save as MOVINS'))), el('p', { className: 'note' }, t('The MOVINS holds the orders that turn the earlier plan into this one.')),
     group(t('Shifted'), diff.shifted.map(m => item(m.id, `${m.id}  ${t`${m.from} to ${m.to}`}`))), group(t('Loaded'), diff.loaded.map(i => item(i, i))), group(t('Discharged'), diff.discharged.map(i => item(i, i)))];
@@ -548,7 +548,7 @@ function changesPanel() {
 
 function download(text, name) { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name.replace(/[^\w.-]/g, '_') }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 // Shows the ship before the orders of its MOVINS or `after` them.
-function showWork(after) { done = after; selected = -1; marked.clear(); stop = 0; reload(); }
+function showWork(after) { const d = openPlan(edi, ship, order, job, after); if (!d.ok) return banner([() => say(d.error)], true); calm(); done = after; stop = 0; show(d); }
 function ordersPanel() {
   const w = doc.work, count = (...k) => w.tasks.filter(o => k.includes(o.does)).length, here = new Map(yard.containers.map(c => [c.id, c])), loads = w.tasks.filter(o => o.does === 'LOA' && o.id), there = loads.filter(o => here.has(o.id));
   const side = (after, name) => { const b = el('button', { onclick: () => showWork(after) }, t(name)); b.setAttribute('aria-pressed', done === after); return b; };
@@ -761,18 +761,26 @@ async function takeYard(file, quiet) {
     banner([...kept, () => t`${file.name}: ${num(y.containers.length)} containers in the yard.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : [])]);
   } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
-const isOrders = async f => /UNH.{1,40}MOVINS/s.test(new TextDecoder('latin1').decode(await f.slice(0, 1200).arrayBuffer()));
+const isOrders = async f => /UNH\W[^'+]*\WMOVINS\W/.test(new TextDecoder('latin1').decode(await f.slice(0, 1200).arrayBuffer()));
 async function takeOrders(file, quiet) {
   const kept = quiet ? onShow : [];
+  if (file.size > 64e6) return banner([...kept, () => t`${file.name} is not a MOVINS.`], true);
   try { carryOut(new Uint8Array(await file.arrayBuffer()), file.name, kept); } catch (err) { console.error(err); banner([...kept, () => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 // Carries out a MOVINS on the ship it is for: the one on screen, or another open one.
 function carryOut(raw, name, kept = []) {
-  stash(); let d, at = -1;
-  for (const i of [active, ...fleet.keys()]) { const f = fleet[i], got = core.orders(f.edi, f.ship, f.order, raw, true); d ??= got; if (got.ok) { d = got; at = i; break; } }
+  stash(); let d, at = -1, left = true, least = Infinity;
+  for (const i of new Set([active, ...fleet.keys()])) {
+    const f = fleet[i]; let got = core.orders(f.edi, f.ship, f.order, raw, true), after = true;
+    // A ship that ends up empty is shown before the work.
+    if (!got.ok) { const b = core.orders(f.edi, f.ship, f.order, raw, false); if (b.ok) { got = b; after = false; } }
+    // The name may be missing or a code, so the ship is the one the orders fit best.
+    const off = got.ok ? got.findings.filter(x => ['ORDER_MISSING', 'ORDER_CELL', 'ORDER_PORT'].includes(x.code)).length : Infinity;
+    if (!d || off < least) { d = got; least = off; if (got.ok) { at = i; left = after; } }
+  }
   if (at < 0) return banner([...kept, () => `${name}: ${say(d.error)}`], true);
   calm(); stash(); if (at !== active) { wake(at); last = null; }
-  job = raw; done = true; diff = null; stop = 0; hidden.clear(); tab = 'changes'; $('mode').value = 'change'; show(d);
+  job = raw; done = left; diff = null; stop = 0; hidden.clear(); tab = 'changes'; $('mode').value = 'change'; show(d);
   const n = d.findings.filter(f => f.code.startsWith('ORDER_') && f.level !== 'info').length;
   banner([...kept, () => t`${name}: ${num(d.work.tasks.length)} orders for ${d.vessel || t('Unnamed vessel')}.`, ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Checks tab.' : '{} points to check, listed in the Checks tab.', num(n))] : [])]);
 }

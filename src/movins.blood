@@ -34,6 +34,9 @@ pub fn other_ship(plan: pistology.Plan, job: pistology.Plan) -> bool {
     !a.is_empty() && !b.is_empty() && !plan.coded && !job.coded && a != b
 }
 
+/// How the reader names the cells beside a wide piece, before the cell that holds it.
+const TAKEN: str = "taken by cargo in "
+
 priv fn letters(s: str) -> str { std.text.ascii_upper_str(s).replace(" ", "").replace("-", "").replace(".", "") }
 
 priv fn note(mut p: pistology.Plan, code: str, level: str, text: str, units: Vec<u64>) {
@@ -86,7 +89,7 @@ pub fn apply(mut p: pistology.Plan, job: pistology.Plan, after: bool) -> Work {
             found = by_id.get_cloned(o.unit.id)
             if found is .Some(i) {
                 let at = p.units[i].cell()
-                if at != cell { note(mut p, "ORDER_CELL", "warn", "The order to ${verb(o.does)} ${o.unit.id} gives cell $cell, but it is in $at", [i]) }
+                if at != cell && goes[i] != cell { note(mut p, "ORDER_CELL", "warn", "The order to ${verb(o.does)} ${o.unit.id} gives cell $cell, but it is in $at", [i]) }
             } else { note(mut p, "ORDER_MISSING", "error", "${o.unit.id} is to ${verb(o.does)} from cell $cell but is not on board", by_cell.get_cloned(cell) ?? []) }
         } else {
             // Flats share a cell, so take the first that has no order yet.
@@ -174,6 +177,7 @@ pub fn apply(mut p: pistology.Plan, job: pistology.Plan, after: bool) -> Work {
             u.bay = c.0
             u.row = c.1
             u.tier = c.2
+            if u.kind == "bulk" { u.rows = [c.1] }
         }
         units.push(move u)
         now.push(marks[i].clone())
@@ -192,6 +196,16 @@ pub fn apply(mut p: pistology.Plan, job: pistology.Plan, after: bool) -> Work {
         now.push("LOA")
     }
     p.units = move units
+    // The cells a wide piece takes are free once it has gone, and taken where one is loaded.
+    let blocked: Vec<pistology.Blocked> = []
+    let leads: Set<str> = Set.new()
+    for i in 0..p.units.len() { if p.units[i].kind == "bulk" && !moves(now[i]) && now[i] != "LOA" { leads.insert(p.units[i].cell()) } }
+    for b in p.blocked { if !b.why.starts_with(TAKEN) || leads.contains(b.why[TAKEN.len()..b.why.len()].clone()) { blocked.push(b.clone()) } }
+    for b in job.blocked {
+        blocked.push(b.clone())
+        for u in mut p.units { if u.kind == "bulk" && b.why == "$TAKEN${u.cell()}" && !u.rows.contains(b.row) { u.rows.push(b.row) } }
+    }
+    p.blocked = move blocked
     if !port.is_empty() { p.port = port.clone() }
     p.next_port = job.next_port.clone()
     if !job.voyage.is_empty() { p.voyage = job.voyage.clone() }
@@ -254,7 +268,7 @@ priv fn Pen.order(mut p: Pen, cell: str, u: pistology.Unit, pod: str, to: str, w
         if u.oog.right > 0.0 { p.put("DIM+7+CMT::${u.oog.right.to_u64()}") }
         if u.oog.left > 0.0 { p.put("DIM+8+CMT::${u.oog.left.to_u64()}") }
         if u.oog.height > 0.0 { p.put("DIM+9+CMT:::${u.oog.height.to_u64()}") }
-        if u.temp is .Some(t) { p.put("TMP+2+$t:CEL") }
+        if u.temp is .Some(t) { p.put("TMP+2+$t:CEL") } else if u.live { p.put("TMP+2+-999:CEL") }
         if !u.pol.is_empty() { p.put("LOC+9+${safe(u.pol)}:139:6") }
     }
     p.put("LOC+11+${safe(pod)}:139:6")
@@ -268,7 +282,14 @@ priv fn Pen.order(mut p: Pen, cell: str, u: pistology.Unit, pod: str, to: str, w
         for a in u.attached { p.put("EQA+CN+${safe(a)}") }
     }
     if !u.carrier.is_empty() { p.put("NAD+CF+${safe(u.carrier)}:172:20") }
-    if whole { for d in u.dg { p.put("DGS+IMD+${safe(d.class)}+${safe(d.un)}") } }
+    if !whole { return }
+    for d in u.dg {
+        // Labels of further risks stand in the tenth element.
+        let subs: str = ""
+        for s in d.subs { subs = if subs.is_empty() { "+++++++${safe(s)}" } else { "$subs:${safe(s)}" } }
+        p.put("DGS+IMD+${safe(d.class)}+${safe(d.un)}$subs")
+        if d.limited { p.put("FTX+AAD++TLQ+NIL") }
+    }
 }
 
 /// The orders that turn `a` into `b`, matched on container number, in the guide's sequence.

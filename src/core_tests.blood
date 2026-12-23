@@ -865,6 +865,45 @@ test "a MOVINS written from two plans turns the first into the second" {
     for f in d.findings { assert !f.code.starts_with("ORDER") && f.level != "error" }
 }
 
+test "a MOVINS keeps the risks of dangerous goods and the cells of a wide piece" {
+    let stow: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+ESALG'LOC+61+MAAGA'"
+    let box: str = "LOC+147+0010182::5'MEA+WT++KGM:9000'LOC+9+ESALG'LOC+11+MACAS'RFF+BM:1'EQD+CN+MGBU2433591+22G1+++5'"
+    let tank: str = "LOC+147+0010282::5'MEA+WT++KGM:9000'TMP+2+-999:CEL'LOC+9+MAAGA'LOC+11+MACAS'RFF+BM:1'EQD+CN+PXLU6103933+22R1+++5'DGS+IMD+3+1230+++++++6.1:8'FTX+AAD++TLQ+NIL'"
+    let m = pistology.movins.between(std.bytes.of_str("$stow$box"), std.bytes.of_str("$stow$box$tank"), 29_000_000)
+    let d = pistology.document.instruct(std.bytes.of_str("$stow$box"), [], [], std.bytes.of_str(m.text), true)
+    assert m.ok && d.units.len() == 2 && d.units[1].dg.len() == 1
+    assert d.units[1].dg[0].subs.len() == 2 && d.units[1].dg[0].subs[1] == "8" && d.units[1].dg[0].limited && d.units[1].live
+
+    // Break-bulk in rows 01 and 03, as in the guide: the second cell only points to the first.
+    let piece: str = "LOC+147+0030182::5'MEA+WT++KGM:32500'LOC+9+ESALG'LOC+11+MAAGA'RFF+ET:0030182'EQD+BB+ESALG00001'LOC+147+0030382::5'LOC+9+ESALG'RFF+ET:0030182'EQD+BB+ESALG00001'"
+    let ship = std.bytes.of_str("$stow$box$piece")
+    let off = pistology.document.instruct(ship, [], [], job("HAN+DIS'LOC+147+0030182::5'RFF+ET:0030182'LOC+147+0030382::5'RFF+ET:0030182'HAN+LOA'LOC+147+0030382::5'LOC+11+MACAS'RFF+BM:1'EQD+CN+PXLU6101062+22G1+++5'LOC+147+0030384::5'LOC+11+MACAS'RFF+BM:1'EQD+CN+NORU6103302+22G1+++5'UNT+21+1'"), true)
+    assert off.ok && off.units.len() == 3 && work_codes(off) == ""
+    let on = pistology.document.instruct(std.bytes.of_str("$stow$box"), [], [], job("HAN+LOA'$piece'UNT+20+1'"), true)
+    assert on.ok && on.units.len() == 2 && on.units[1].kind == "bulk" && on.units[1].rows.len() == 2 && work_codes(on) == ""
+}
+
+test "the findings do not depend on the order of the file" {
+    let text = pistology.sample.baplie(1)
+    let cut = text.split("LOC+147+")
+    let last = cut[cut.len() - 1].clone()
+    let ends = last.split("UNT+")
+    let back: str = cut[0].clone()
+    let n = cut.len() - 1
+    // The last unit first, and so on.
+    back.push("LOC+147+${ends[0]}")
+    for i in 1..n { back.push("LOC+147+${cut[n - i]}") }
+    back.push("UNT+${ends[1]}")
+    let a = pistology.document.open(std.bytes.of_str(text), [], [])
+    let b = pistology.document.open(std.bytes.of_str(back), [], [])
+    assert a.units.len() == b.units.len() && a.units[0].id == b.units[n - 1].id && a.ports.len() == b.ports.len()
+    for i in 0..a.ports.len() { assert a.ports[i].code == b.ports[i].code }
+    let said: Set<str> = Set.new()
+    // Which of two containers is named first may differ where they are equals.
+    for f in a.findings { if f.code != "DG_SEGREGATION" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" { said.insert(f.text.clone()) } }
+    for f in b.findings { if f.code != "DG_SEGREGATION" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" { assert said.contains(f.text) } }
+}
+
 test "a damaged MOVINS never traps" (_seed: u64, mut random: std.Tape) {
     let m = job("HAN+DIS'LOC+147+0010186::5'RFF+BM:1'HAN+SHI'LOC+147+0010282::5'RFF+DSI:0010184'HAN+LOA'LOC+147+0010184::5'EQD+BB+X'RFF+ET+0010184'HAN+RES'LOC+147+0010182::5'RFF+DSI+001****'UNT+20+1'")
     for _ in 0..random.pick(5) + 1 { m[60 + random.pick(m.len() - 60)] = random.pick(256).to_u8() }

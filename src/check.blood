@@ -204,7 +204,9 @@ priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mu
     // A 40 ft unit is in two columns: report it once.
     let blockers: Map<u64, u64> = Map.new()
     let heavy: Set<u64> = Set.new()
+    // In bay order, so that the same cargo gives the same findings however the file lists it.
     let keys = cols.keys()
+    keys.sort()
     for k in keys {
         let col = cols.lookup(k) ?? []
         col.sort_by { a, b => p.units[a].height_key().cmp(p.units[b].height_key()) }
@@ -366,11 +368,11 @@ pub fn rotation(p: pistology.Plan, wanted: Vec<str>) -> Vec<str> {
     let index: Map<str, u64> = Map.new()
     let codes: Vec<str> = []
     for u in p.units {
-        if !u.pod.is_empty() && !index.contains(u.pod) {
-            index.insert(u.pod.clone(), codes.len())
-            codes.push(u.pod.clone())
-        }
+        if !u.pod.is_empty() && !codes.contains(u.pod) { codes.push(u.pod.clone()) }
     }
+    // Ports that score the same go by name, not by their place in the file.
+    codes.sort()
+    for i in 0..codes.len() { index.insert(codes[i].clone(), i) }
     let n = codes.len()
     // above[a * n + b]: how often a unit for port a stands on one for port b.
     let above: Vec<i64> = []

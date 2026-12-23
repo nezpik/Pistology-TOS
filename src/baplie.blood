@@ -161,7 +161,8 @@ priv fn finish_order(mut p: pistology.Plan, move d: Draft) {
 priv fn finish(mut p: pistology.Plan, move d: Draft) {
     let u = d.unit.clone()
     if d.has_cell && !d.leader.is_empty() && d.leader != u.cell() {
-        p.blocked.push(pistology.Blocked { bay: u.bay, row: u.row, tier: u.tier, why: "taken by cargo in ${d.leader}" })
+        // To discharge or move a wide piece frees its other cells too.
+        if d.does.is_empty() || d.does == "LOA" { p.blocked.push(pistology.Blocked { bay: u.bay, row: u.row, tier: u.tier, why: "taken by cargo in ${d.leader}" }) }
         return
     }
     if !d.does.is_empty() {
