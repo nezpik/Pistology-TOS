@@ -514,6 +514,7 @@ priv fn report_bay(x: f64, title: str, first: bool) -> str {
     }
     s.push(say_at(x + 5.2, 80.0, 6.6, "2"))
     if first {
+        s.push("${x + 7.0} 57.8 m\n${x + 0.3} 54 l\n${x + 7.0} 50.2 l\n${x + 13.7} 54 l\ns\n")
         s.push(say_at(x + 3.0, 55.0, 3.9, "2"))
         s.push(say_at(x + 3.0, 53.0, 3.9, "AGA"))
         s.push(say_at(x + 3.0, 51.0, 3.9, "APM"))
@@ -538,6 +539,8 @@ priv fn report_pdf(total: str, cut: bool) -> Vec<u8> {
     list.push(say_at(10.0, 390.0, 8.0, "XYZ"))
     list.push(say_at(44.0, 390.0, 8.0, "ESAPM"))
     list.push(say_at(195.0, 390.0, 8.0, "2"))
+    list.push(say_at(44.0, 385.0, 8.0, "FRLEH"))
+    list.push(say_at(195.0, 385.0, 8.0, "0"))
     list.push(say_at(10.0, 380.0, 8.0, "Total"))
     list.push(say_at(44.0, 380.0, 8.0, "Total"))
     col = 90.0
@@ -549,6 +552,12 @@ priv fn report_pdf(total: str, cut: bool) -> Vec<u8> {
     for h in [("Position", "020182"), ("POD", "ESAPM"), ("Serial Number", "TEST 000001 0"), ("Type", "4530"), ("Weight", "30.4"), ("Setpoint", "-20.0"), ("MinTemperature", "-20"), ("MaxTemperature", "-20")] {
         list.push(say_at(x, 300.0, 7.0, h.0))
         list.push(say_at(x, 289.0, 7.0, h.1))
+        x += 90.0
+    }
+    x = 10.0
+    for h in [("Pos.", "010282"), ("UN", "1263"), ("Class", "3")] {
+        list.push(say_at(x, 270.0, 7.0, h.0))
+        list.push(say_at(x, 259.0, 7.0, h.1))
         x += 90.0
     }
     let packed = std.compress.deflate.deflate_zlib(std.bytes.of_str(plan))
@@ -574,7 +583,7 @@ test "a load report is read from its drawing, and its totals agree" {
             if cell == "0020182" {
                 assert u.feet == 40 && u.h == 2.9 && u.kind == "reefer" && u.live && u.id == "TEST0000010" && u.kg == 30400.0
                 assert u.temp == .Some(-20.0) && u.pol == "MAAGA" && u.pod == "ESAPM" && u.carrier == "XYZ" && u.full && u.known
-            } else if cell == "0010282" { assert u.feet == 20 && u.kg == 2000.0 && !u.full && u.known }
+            } else if cell == "0010282" { assert u.feet == 20 && u.kg == 2000.0 && !u.full && u.known && u.dg.len() == 1 && u.dg[0].class == "3" && u.dg[0].un == "1263" }
             else if cell == "0020102" { assert u.feet == 40 && !u.known && u.pod == "" }
             else if cell == "0010202" { assert u.feet == 20 && !u.known }
             else { continue }

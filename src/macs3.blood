@@ -307,7 +307,8 @@ priv fn summary(sheet: pistology.pdf.Sheet, mut s: Sums) {
             }
         }
         if l[0].text != "Total" {
-            if !got.is_empty() && count_of(l[0].text) is .None && l[0].x0 < heads[0].x0 && !s.operators.contains(l[0].text) { s.operators.push(l[0].text.clone()) }
+            // An operator is followed by a port. A port further down the operator's rows stands first itself.
+            if !got.is_empty() && count_of(l[0].text) is .None && count_of(l[1].text) is .None && l[0].x0 < heads[0].x0 && !s.operators.contains(l[0].text) { s.operators.push(l[0].text.clone()) }
             continue
         }
         if l[1].text != "Total" || s.found { continue }
@@ -357,6 +358,8 @@ priv fn list_line(mut p: pistology.Plan, at: Map<u64, u64>, heads: Vec<pistology
         if low != high { p.units[i].range = "$low to $high °C" }
     }
     let class = under(heads, line, "Class")
+    // The diamond in the drawing only says that there is something.
+    if !class.is_empty() && p.units[i].dg.len() == 1 && p.units[i].dg[0].class == "?" { p.units[i].dg = [] }
     if !class.is_empty() { p.units[i].dg.push(pistology.Dg { class, un: under(heads, line, "UN"), limited: !under(heads, line, "LQ").is_empty() }) }
 }
 
