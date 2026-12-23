@@ -1,0 +1,237 @@
+/// A made-up 4,000 TEU ship and voyage, the same on every run. It carries a few planted faults so
+/// each check has something to show.
+namespace pistology.sample
+
+const PAIRS: u64 = 13
+const DECK_ROWS: [u64; 13] = [8, 10, 12, 14, 14, 14, 14, 14, 14, 14, 14, 14, 12]
+const HOLD_ROWS: [u64; 13] = [4, 6, 10, 12, 12, 12, 12, 12, 12, 12, 12, 10, 8]
+const HOLD_FROM: [u64; 13] = [6, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4]
+const DECK_TOP: u64 = 92
+const HOLD_TOP: u64 = 14
+const PORTS: [str; 5] = ["NLRTM", "DEHAM", "BEANR", "GBLGP", "FRLEH"]
+const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
+const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
+const CLASSES: [str; 7] = ["3", "8", "9", "2.1", "5.1", "6.1", "4.1"]
+const NUMBERS: [str; 7] = ["1263", "1760", "3082", "1950", "1942", "2810", "1325"]
+
+@derive(Copy)
+priv struct Dice { s: u64 }
+
+/// 0 to n - 1 from a linear congruential generator.
+@overflow(wrap)
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.s = d.s * 6364136223846793005 + 1442695040888963407
+    (d.s >> 33) % n
+}
+
+priv fn check_digit(body: str) -> u64 {
+    for d in 0..10 {
+        if pistology.check.valid_id("$body$d") { return d }
+    }
+    0
+}
+
+priv fn unit_id(owner: str, serial: u64) -> str {
+    let digits: str = "$serial"
+    while digits.len() < 6 { digits = "0$digits" }
+    let body: str = "$owner$digits"
+    "$body${check_digit(body)}"
+}
+
+priv fn hold_from(pair: u64, row: u64) -> u64 {
+    // The bilge cuts the outer rows short.
+    HOLD_FROM[pair] + (if (row + 1) / 2 == HOLD_ROWS[pair] / 2 { 2 } else { 0 })
+}
+
+/// The bays with reefer plugs: tiers 82 and 84 on deck.
+priv fn has_plug(pair: u64, tier: u64) -> bool { (tier == 82 || tier == 84) && pair >= 6 && pair <= 9 }
+
+priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64, deck: bool, pod: str, serial0: u64) -> u64 {
+    let serial = serial0
+    let fwd = pair * 4 + 1
+    let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
+    let top: u64 = if deck { DECK_TOP } else { HOLD_TOP }
+    let twenties: u64 = if dice.roll(10) < 3 { 2 + dice.roll(2) } else { 0 }
+    let height = if deck { 3 + dice.roll(4) } else { 6 + dice.roll(2) }
+    let level: u64 = 0
+    while tier <= top && level < height {
+        let small = level < twenties
+        let ends: u64 = if small { 2 } else { 1 }
+        for e in 0..ends {
+            let who = dice.roll(4)
+            serial += 7 + dice.roll(90)
+            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: "MAPTM", pod: pod.clone(), dest: pod.clone(), vgm: true }
+            u.bay = if small { fwd + e * 2 } else { fwd + 1 }
+            let base: u64 = if small { 21000 } else { 27500 }
+            u.kg = (base - level * (if deck { 3400 } else { 1900 }) + dice.roll(1800)).to_f64()
+            let reefer = !small && has_plug(pair, tier) && dice.roll(10) < 7
+            let kind = dice.roll(100)
+            let code: str = if small { if kind < 6 { "22T1" } else if kind < 9 { "22U1" } else { "22G1" } }
+                else if reefer { "45R1" }
+                else if kind < 3 { "42U1" } else if kind < 40 { "42G1" } else if kind < 44 && deck && level + 1 == height { "L5G1" } else { "45G1" }
+            pistology.baplie.apply_iso(mut u, code)
+            if reefer { u.temp = .Some(if dice.roll(3) == 0 { 4.0 } else { -18.0 }) }
+            if !reefer && dice.roll(100) < 2 {
+                let c = dice.roll(7)
+                u.dg.push(pistology.Dg { class: CLASSES[c].clone(), un: NUMBERS[c].clone() })
+            }
+            if deck && level >= 3 && !reefer && dice.roll(10) < 5 {
+                u.full = false
+                u.vgm = false
+                u.kg = if small { 2250.0 } else { 3850.0 }
+            }
+            if u.kind == "open" && level + 1 == height { u.oog.height = 45.0 }
+            units.push(move u)
+        }
+        level += 1
+        tier += 2
+    }
+    serial
+}
+
+/// The port block a column belongs to: far ports low and aft, near ports on deck.
+priv fn block_port(pair: u64, row: u64, deck: bool) -> u64 {
+    if deck { (pair * 2 + (if row > 6 { 1 } else { 0 })) % 5 } else { 1 + (pair * 3 + 1) % 4 }
+}
+
+priv fn cargo() -> Vec<pistology.Unit> {
+    let units: Vec<pistology.Unit> = []
+    let dice = Dice { s: 20261223 }
+    let serial: u64 = 200417
+    for pair in 0..PAIRS {
+        for row in 1..=HOLD_ROWS[pair] {
+            serial = fill(mut units, mut dice, pair, row, false, PORTS[block_port(pair, row, false)], serial)
+        }
+        for row in 1..=DECK_ROWS[pair] {
+            serial = fill(mut units, mut dice, pair, row, true, PORTS[block_port(pair, row, true)], serial)
+        }
+    }
+    move units
+}
+
+priv fn plant_faults(mut units: Vec<pistology.Unit>) {
+    let done_restow: u64 = 0
+    let lifted = false
+    let heated = false
+    for i in 0..units.len() {
+        let last = i + 1 == units.len() || units[i + 1].row != units[i].row || pistology.on_deck(units[i + 1].tier) != pistology.on_deck(units[i].tier)
+        if !last || units[i].feet != 40 { continue }
+        if done_restow < 6 && units[i].pod == PORTS[0] && i % 5 == 0 {
+            units[i].pod = PORTS[4].clone()
+            units[i].dest = PORTS[4].clone()
+            done_restow += 1
+        } else if !lifted && units[i].bay == 30 && units[i].tier == 88 {
+            units[i].tier = 92
+            lifted = true
+        } else if !heated && units[i].bay == 14 && units[i].tier >= 88 {
+            pistology.baplie.apply_iso(mut units[i], "45R1")
+            units[i].temp = .Some(-18.0)
+            heated = true
+        }
+    }
+    units[40].id = "PXLU1234560"
+}
+
+/// The same ship after its first port: that port's cargo is off, new cargo is on, some units moved.
+priv fn after_first_port(move units: Vec<pistology.Unit>) -> Vec<pistology.Unit> {
+    let dice = Dice { s: 77 }
+    let out: Vec<pistology.Unit> = []
+    let serial: u64 = 700123
+    for u in units {
+        if u.pod != PORTS[0] {
+            out.push(u.clone())
+            continue
+        }
+        if u.row % 4 == 0 { continue }
+        serial += 11 + dice.roll(60)
+        let who = dice.roll(4)
+        out.push(pistology.Unit { id: unit_id(OWNERS[who], serial), carrier: LINES[who].clone(), pol: "NLRTM", pod: PORTS[4].clone(), dest: PORTS[4].clone(), dg: [], ..u.clone() })
+    }
+    let moved: u64 = 0
+    for i in 0..out.len() - 40 {
+        if moved == 8 { break }
+        let j = i + 23
+        if i % 97 == 5 && out[i].feet == out[j].feet && out[i].bay % 2 == out[j].bay % 2 && out[i].temp.is_none() && out[j].temp.is_none() {
+            let a = (out[i].bay, out[i].row, out[i].tier)
+            out[i].bay = out[j].bay
+            out[i].row = out[j].row
+            out[i].tier = out[j].tier
+            out[j].bay = a.0
+            out[j].row = a.1
+            out[j].tier = a.2
+            moved += 1
+        }
+    }
+    move out
+}
+
+/// BAPLIE 2.2 text. `leg` 0 is the plan on departure from Tanger Med, 1 the one after Rotterdam.
+pub fn baplie(leg: u64) -> str {
+    let units = cargo()
+    plant_faults(mut units)
+    if leg == 1 { units = after_first_port(move units) }
+    let port: str = if leg == 1 { PORTS[0].clone() } else { "MAPTM" }
+    let next: str = if leg == 1 { PORTS[1].clone() } else { PORTS[0].clone() }
+    let b = std.bytes.Bytes.new()
+    let n: u64 = 7
+    b.push_str("UNB+UNOA:2+PXL+TERMINAL+261220:0900+PX2651'\nUNH+1+BAPLIE:D:95B:UN:SMDG22'\nBGM++PX2651$leg+9'\nDTM+137:2612200900:201'\n")
+    b.push_str("TDT+20+2651W+++PXL:172:20+++9990001:146::PISTOLOGY ONE'\nLOC+5+$port:139:6'\nLOC+61+$next:139:6'\n")
+    for u in units {
+        b.push_str("LOC+147+${u.cell()}::5'\nMEA+${if u.vgm { "VGM" } else { "WT" }}++KGM:${u.kg.to_u64()}'\n")
+        n += 7
+        if u.oog.height > 0.0 {
+            b.push_str("DIM+9+CMT:::${u.oog.height.to_u64()}'\n")
+            n += 1
+        }
+        if u.temp is .Some(t) {
+            b.push_str("TMP+2+${t.to_i64()}:CEL'\n")
+            n += 1
+        }
+        b.push_str("LOC+9+${u.pol}:139:6'\nLOC+11+${u.pod}:139:6'\nRFF+BM:1'\nEQD+CN+${u.id}+${u.iso}+++${if u.full { "5" } else { "4" }}'\nNAD+CA+${u.carrier}:172:20'\n")
+        for d in u.dg {
+            b.push_str("DGS+IMD+${d.class}+${d.un}'\n")
+            n += 1
+        }
+    }
+    b.push_str("UNT+$n+1'\nUNZ+1+PX2651'\n")
+    b.to_str() ?? ""
+}
+
+priv fn put_level(mut b: std.bytes.Bytes, pair: u64, aft: u64, deck: bool) {
+    let bay = pair * 4 + 1 + aft * 2
+    let name: str = if bay < 10 { "00$bay" } else { "0$bay" }
+    let rows = if deck { DECK_ROWS[pair] } else { HOLD_ROWS[pair] }
+    let w20: u64 = if deck { 90_000_000 } else { 170_000_000 }
+    let w40: u64 = if deck { 150_000_000 } else { 230_000_000 }
+    b.push_str("{\"isoBay\":\"$name\",\"level\":${if deck { "1" } else { "2" }},\"pairedBay\":${if aft == 0 { "2" } else { "1" }},")
+    b.push_str("\"infoByContLength\":{\"20\":{\"size\":20,\"rowWeight\":$w20},\"40\":{\"size\":40,\"rowWeight\":$w40}},\"perSlotInfo\":{")
+    let first = true
+    for row in 1..=rows {
+        let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
+        while tier <= (if deck { DECK_TOP } else { HOLD_TOP }) {
+            let pos: str = "${if row < 10 { "0" } else { "" }}$row${if tier < 10 { "0" } else { "" }}$tier"
+            if !first { b.push_str(",") }
+            first = false
+            b.push_str("\"$pos\":{\"pos\":\"$pos\",\"sizes\":{\"20\":1,\"40\":1${if deck && tier >= 86 { ",\"45\":1" } else { "" }}}${if has_plug(pair, tier) { ",\"reefer\":1" } else { "" }}}")
+            tier += 2
+        }
+    }
+    b.push_str("}}")
+}
+
+/// The ship plan as Open Vessel Definition JSON.
+pub fn ship_plan() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"$$schema\":\"https://raw.githubusercontent.com/tedivo/OpenVesselDefinition/master/schema.json\",\"$$schemaId\":\"OpenVesselDefinition\",\"version\":\"2.0.0\",")
+    b.push_str("\"shipData\":{\"shipName\":\"PISTOLOGY ONE\",\"imoCode\":\"9990001\",\"shipClass\":\"PISTOLOGY\",\"loa\":262000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
+    for pair in 0..PAIRS {
+        for aft in 0..2 {
+            for deck in [true, false] {
+                if pair + aft > 0 || !deck { b.push_str(",\n") }
+                put_level(mut b, pair, aft, deck)
+            }
+        }
+    }
+    b.push_str("],\n\"vesselPartsData\":[{\"type\":\"BRG\",\"label\":\"Bridge\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":14000},{\"type\":\"SMK\",\"label\":\"Funnel\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":8000}]}\n")
+    b.to_str() ?? ""
+}

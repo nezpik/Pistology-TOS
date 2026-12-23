@@ -1,0 +1,223 @@
+/// BAPLIE, the bayplan message: SMDG 2.x (D.95B) and 3.x (D.13B). Also reads the layout where `EQD`
+/// comes before its `LOC+147`, which some exporters write.
+namespace pistology.baplie
+
+pub struct NotBaplie { pub why: str }
+
+pub fn number(s: str) -> Option<f64> {
+    let t = s.trim().replace(",", ".")
+    if t.is_empty() { return .None }
+    let v = std.num.parse_f64(t) ?? std.f64.NAN
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+priv fn kilos(value: str, unit: str) -> Option<f64> {
+    let .Some(v) = number(value) else { return .None }
+    if v < 0.0 { return .None }
+    if unit == "TNE" { .Some(v * 1000.0) } else if unit == "LBR" { .Some(v * 0.45359237) } else { .Some(v) }
+}
+
+priv fn centimetres(value: str, unit: str) -> f64 {
+    let v = number(value) ?? 0.0
+    if unit == "MTR" { v * 100.0 } else if unit == "MMT" { v / 10.0 } else if unit == "INH" { v * 2.54 } else { v }
+}
+
+/// Length, height and kind from an ISO 6346 size-type code, the 1984 numeric types included.
+pub fn apply_iso(mut u: pistology.Unit, code: str) {
+    u.iso = code.trim()
+    if u.iso.len() < 2 { return }
+    let c = u.iso.byte(0)
+    u.feet = if c == '1' { 10 } else if c == '2' { 20 } else if c == '3' { 30 } else if c == '4' { 40 } else if c == 'L' || c == '9' { 45 } else if c == 'M' { 48 } else if c == 'P' { 53 } else { 20 }
+    let g = u.iso.byte(1)
+    u.h = if g == '0' { 2.44 } else if g == '4' || g == '5' || g == '6' || g == 'E' || g == 'F' { 2.9 } else if g == '8' || g == '9' { 1.3 } else { 2.59 }
+    if u.iso.len() < 3 { return }
+    let t = u.iso.byte(2)
+    u.kind = if t == 'G' || t == 'V' || t == 'B' || t == '0' || t == '1' { "dry" } else if t == 'R' || t == 'H' || t == '3' || t == '4' { "reefer" } else if t == 'U' || t == 'O' || t == '5' { "open" } else if t == 'P' || t == '6' { "flat" } else if t == 'T' || t == 'K' || t == '7' { "tank" } else { "other" }
+}
+
+/// `BBBRRTT`, or `BBRRTT` from older systems.
+pub fn cell(code: str) -> Option<(u64, u64, u64)> {
+    let digits = code.trim()
+    if digits.len() != 7 && digits.len() != 6 { return .None }
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        if b < '0' || b > '9' { return .None }
+    }
+    let n = std.num.parse_u64(digits) ?? 0
+    let out = (n / 10_000, n / 100 % 100, n % 100)
+    if out.0 == 0 || out.2 == 0 { .None } else { .Some(out) }
+}
+
+priv fn note(mut p: pistology.Plan, code: str, level: str, text: str, units: Vec<u64>) {
+    p.notes.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
+}
+
+priv fn read_dg(s: pistology.edifact.Segment) -> pistology.Dg {
+    pistology.Dg { class: s.at(1, 0), un: s.at(2, 0) }
+}
+
+priv fn read_dim(mut u: pistology.Unit, s: pistology.edifact.Segment) {
+    let q = s.at(0, 0)
+    let unit = s.at(1, 0)
+    let l = centimetres(s.at(1, 1), unit)
+    let w = centimetres(s.at(1, 2), unit)
+    let h = centimetres(s.at(1, 3), unit)
+    if q == "5" { u.oog.fore = l }
+    if q == "6" { u.oog.aft = l }
+    if q == "7" { u.oog.right = w }
+    if q == "8" { u.oog.left = w }
+    if q == "9" || q == "13" { u.oog.height = h }
+}
+
+priv fn read_weight(mut u: pistology.Unit, s: pistology.edifact.Segment) {
+    let purpose = s.at(0, 0)
+    let what = s.at(1, 0)
+    let is_vgm = purpose == "VGM" || what == "VGM"
+    let gross = purpose == "WT" || (purpose == "AAE" && (what == "G" || what == "AET" || what.is_empty()))
+    if !is_vgm && (!gross || u.vgm) { return }
+    if kilos(s.at(2, 1), s.at(2, 0)) is .Some(kg) {
+        u.kg = kg
+        u.vgm = is_vgm
+    }
+}
+
+priv fn read_header(mut p: pistology.Plan, s: pistology.edifact.Segment) {
+    if s.tag == "TDT" && p.voyage.is_empty() {
+        p.voyage = s.at(1, 0)
+        p.carrier = s.at(4, 0)
+        // C222 is the eighth element. Look for it by shape, because senders miscount the empty ones.
+        for i in 5..s.elements.len() {
+            let name = s.at(i, 3)
+            if !name.is_empty() {
+                p.vessel = name
+                p.imo = s.at(i, 0)
+            } else if p.vessel.is_empty() && !s.at(i, 0).is_empty() {
+                p.vessel = s.at(i, 0)
+            }
+        }
+    }
+    if s.tag == "LOC" {
+        if s.at(0, 0) == "5" { p.port = s.at(1, 0) }
+        if s.at(0, 0) == "61" { p.next_port = s.at(1, 0) }
+    }
+}
+
+/// One stowage location while its segments are being read.
+priv struct Draft {
+    unit: pistology.Unit
+    has_cell: bool = false
+    bad_cell: str = ""
+    has_unit: bool = false
+}
+
+priv fn finish(mut p: pistology.Plan, move d: Draft) {
+    if !d.has_unit { return }
+    if !d.has_cell {
+        let where_: str = if d.bad_cell.is_empty() { "no stowage cell" } else { "unreadable stowage cell ${d.bad_cell}" }
+        note(mut p, "NO_CELL", "error", "${d.unit.id}: $where_, not drawn", [])
+        return
+    }
+    p.units.push(d.unit.clone())
+}
+
+pub fn parse(raw: [u8]) -> pistology.Plan fails { NotBaplie } {
+    let scan = pistology.edifact.scan(raw)
+    let p = pistology.Plan {}
+    let start: u64 = 0
+    let found = false
+    for i in 0..scan.segments.len() {
+        if scan.segments[i].tag == "UNH" {
+            let kind = scan.segments[i].at(1, 0)
+            if kind == "BAPLIE" {
+                start = i
+                found = true
+                break
+            }
+            fail NotBaplie { why: "This is a $kind message, not BAPLIE." }
+        }
+    }
+    if !found { fail NotBaplie { why: "No BAPLIE message header (UNH) in this file." } }
+    let head = scan.segments[start].elements.clone()
+    let release: str = if head.len() > 1 && head[1].len() > 2 { "${head[1][1]}.${head[1][2]}" } else { "" }
+    p.version = if head.len() > 1 && head[1].len() > 4 { "$release ${head[1][4]}" } else { release }
+
+    // Whichever of LOC+147 and EQD comes first opens every group in this file.
+    let eqd_first = false
+    for i in start..scan.segments.len() {
+        let s = scan.segments[i].at(0, 0)
+        if scan.segments[i].tag == "EQD" {
+            eqd_first = true
+            break
+        }
+        if scan.segments[i].tag == "LOC" && s == "147" { break }
+    }
+
+    let d = Draft { unit: pistology.Unit {} }
+    let in_group = false
+    let end: u64 = 0
+    for i in start + 1..scan.segments.len() {
+        let s = scan.segments[i].clone()
+        let q = s.at(0, 0)
+        if s.tag == "UNT" {
+            end = i
+            let said = number(s.at(0, 0)) ?? 0.0
+            let counted = (i - start + 1).to_f64()
+            if said != counted {
+                note(mut p, "COUNT", "warn", "Trailer says ${said.to_u64()} segments, the message has ${counted.to_u64()}", [])
+            }
+            break
+        }
+        let is_cell = s.tag == "LOC" && q == "147"
+        if (is_cell && !eqd_first) || (s.tag == "EQD" && eqd_first) {
+            finish(mut p, std.mem.replace(mut d, Draft { unit: pistology.Unit {} }))
+            in_group = true
+        }
+        if !in_group {
+            read_header(mut p, s)
+            continue
+        }
+        if is_cell {
+            if cell(s.at(1, 0)) is .Some(c) {
+                d.unit.bay = c.0
+                d.unit.row = c.1
+                d.unit.tier = c.2
+                d.has_cell = true
+            } else {
+                d.bad_cell = s.at(1, 0)
+            }
+        } else if s.tag == "EQD" {
+            // A second EQD under one cell is attached equipment (a flat-rack bundle, a genset).
+            if !d.has_unit {
+                d.unit.id = s.at(1, 0).replace(" ", "")
+                apply_iso(mut d.unit, s.at(2, 0))
+                d.unit.full = s.at(5, 0) != "4"
+                d.has_unit = true
+            }
+        } else if s.tag == "LOC" {
+            let place = s.at(1, 0)
+            if q == "9" || q == "6" { d.unit.pol = place }
+            else if q == "11" || q == "12" { d.unit.pod = place }
+            else if q == "83" || q == "7" { d.unit.dest = place }
+        } else if s.tag == "MEA" { read_weight(mut d.unit, s) }
+        else if s.tag == "TMP" {
+            if number(s.at(1, 0)) is .Some(t) {
+                d.unit.temp = .Some(if s.at(1, 1) == "FAH" { (t - 32.0) / 1.8 } else { t })
+            }
+        } else if s.tag == "DIM" { read_dim(mut d.unit, s) }
+        else if s.tag == "DGS" { d.unit.dg.push(read_dg(s)) }
+        else if s.tag == "NAD" {
+            if q == "CA" || q == "CF" { d.unit.carrier = s.at(1, 0) }
+        } else if s.tag == "FTX" && d.unit.remark.is_empty() { d.unit.remark = s.last(3) }
+    }
+    finish(mut p, move d)
+    if end == 0 {
+        note(mut p, "TRUNCATED", "error", "The message has no trailer (UNT): the file was cut short, and units may be missing", [])
+    }
+    for i in end + 1..scan.segments.len() {
+        if end > 0 && scan.segments[i].tag == "UNH" {
+            note(mut p, "EXTRA", "warn", "The file holds more than one message. Only the first is shown", [])
+            break
+        }
+    }
+    move p
+}

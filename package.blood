@@ -1,0 +1,10 @@
+/// Pistology: a BAPLIE stowage viewer. One Blood core, built twice: to WebAssembly for the
+/// browser (`pistology.web`) and to a native command (`pistology.cli`).
+Package {
+    name: "pistology"
+    version: "0.1.0"
+    toolchain: "0.0.19"
+    entry: "pistology.cli.main"
+    caps: [.Fs, .Stdio, .Env]
+    ffi: Ffi { symbols: ["bv_*"] }
+}

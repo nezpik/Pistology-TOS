@@ -1,0 +1,107 @@
+/// `pistology`: the same core on the command line.
+namespace pistology.cli
+
+const USAGE: str = """
+    pistology check PLAN.edi [SHIP.json]   print the findings; exit 1 if any is an error
+    pistology json PLAN.edi [SHIP.json]    print the whole document as JSON
+    pistology diff BEFORE.edi AFTER.edi    print what was loaded, discharged and shifted
+    pistology sample DIR                   write the sample plans and ship plan
+    pistology bundle CORE.wasm WEB OUT     build the single-file viewer
+
+    """
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(s)? }
+
+priv fn read_plan(args: Vec<str>) -> pistology.document.Document needs { std.sys.Fs } fails { std.sys.IoError } {
+    let edi = std.sys.Fs.read(args[1])?
+    let ship: Vec<u8> = if args.len() > 2 { std.sys.Fs.read(args[2])? } else { [] }
+    pistology.document.open(edi, ship, [])
+}
+
+priv fn check(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let d = read_plan(args)?
+    if !d.ok {
+        say("${d.error}\n")?
+        return 2
+    }
+    if !d.ship_error.is_empty() { say("${d.ship_error}\n")? }
+    if d.totals is .Some(t) {
+        say("${d.vessel} ${d.voyage} (${d.version}): ${t.units} units, ${t.teu.to_u64()} TEU, ${pistology.tonnes(t.kg)}\n")?
+    }
+    let errors: u64 = 0
+    for f in d.findings {
+        if f.level == "error" { errors += 1 }
+        say("${f.level}\t${f.code}\t${f.text}\n")?
+    }
+    say("${d.findings.len()} findings, $errors errors\n")?
+    if errors > 0 { 1 } else { 0 }
+}
+
+priv fn diff(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let d = pistology.document.compare(std.sys.Fs.read(args[1])?, std.sys.Fs.read(args[2])?)
+    if !d.ok {
+        say("${d.error}\n")?
+        return 2
+    }
+    for id in d.discharged { say("discharged\t$id\n")? }
+    for id in d.loaded { say("loaded\t$id\n")? }
+    for m in d.shifted { say("shifted\t${m.id}\t${m.from}\t${m.to}\n")? }
+    say("${d.discharged.len()} discharged, ${d.loaded.len()} loaded, ${d.shifted.len()} shifted, ${d.stayed} stayed\n")?
+    0
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    pistology.edifact.decode(std.sys.Fs.read(path)?)
+}
+
+priv fn base64(bytes: [u8]) -> str {
+    let n = std.enc.base64_encoded_len(bytes.len(), .Standard)
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(0) }
+    let _ = std.enc.base64_encode_into(bytes, .Standard, mut out)
+    pistology.edifact.decode(out)
+}
+
+/// Inlines the module, scripts and styles, so the viewer opens from disk with no server.
+priv fn bundle(args: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let wasm = std.sys.Fs.read(args[1])?
+    let web = args[2].clone()
+    let page = text("$web/index.html")?
+        .replace("/*STYLE*/", text("$web/style.css")?)
+        .replace("/*WASM*/", base64(wasm))
+        .replace("/*GL*/", text("$web/gl.js")?)
+        .replace("/*APP*/", text("$web/app.js")?)
+    std.sys.write_text(args[3], page)?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let n = args.len()
+    try {
+        if n >= 2 && args[0] == "check" { return check(args)? }
+        if n >= 2 && args[0] == "json" {
+            say(std.json.encode(read_plan(args)?))?
+            say("\n")?
+            return 0
+        }
+        if n == 3 && args[0] == "diff" { return diff(args)? }
+        if n == 2 && args[0] == "sample" {
+            std.sys.Fs.make_dir_all(args[1])?
+            std.sys.write_text("${args[1]}/departure-tanger.edi", pistology.sample.baplie(0))?
+            std.sys.write_text("${args[1]}/departure-rotterdam.edi", pistology.sample.baplie(1))?
+            std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
+            return 0
+        }
+        if n == 4 && args[0] == "bundle" {
+            bundle(args)?
+            return 0
+        }
+        say(USAGE)?
+        2
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            2
+        }
+    }
+}

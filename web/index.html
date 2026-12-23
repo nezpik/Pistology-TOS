@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pistology stowage viewer</title>
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, a port-by-port voyage view and plan comparison. Dark interface. Also called a bayplan or stowage plan viewer.">
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<header>
+  <div id="ship"><h1 id="name">Pistology</h1><p id="route"></p></div>
+  <form id="find" role="search"><input id="q" type="search" placeholder="Find a container" aria-label="Container number" autocomplete="off" spellcheck="false" list="ids"><datalist id="ids"></datalist></form>
+  <nav>
+    <button id="open" class="main">Open BAPLIE</button>
+    <button id="plan">Import ship plan</button>
+    <button id="compare">Compare</button>
+    <button id="sample">Sample</button>
+  </nav>
+</header>
+<p id="banner" role="status" hidden></p>
+<main>
+  <section id="stage" aria-label="Ship in 3D">
+    <canvas id="gl" tabindex="0" aria-label="3D ship. Drag to turn, scroll to zoom, shift-drag to move, click a container for details."></canvas>
+    <div id="colours">
+      <label for="mode">Colour by</label>
+      <select id="mode">
+        <option value="pod">Discharge port</option>
+        <option value="weight">Weight</option>
+        <option value="kind">Container type</option>
+        <option value="carrier">Carrier</option>
+        <option value="dg">Dangerous goods</option>
+        <option value="check">Check result</option>
+        <option value="change">Change since earlier plan</option>
+      </select>
+      <div id="legend"></div>
+    </div>
+    <div id="tools">
+      <div class="set" role="group" aria-label="View">
+        <button data-view="iso">3D</button><button data-view="side">Side</button><button data-view="top">Top</button><button data-view="bow">Bow</button>
+      </div>
+      <button id="hull" aria-pressed="false">Solid hull</button>
+      <button id="slots" aria-pressed="false">Free slots</button>
+    </div>
+    <div id="tip" hidden></div>
+  </section>
+  <aside>
+    <div id="unit" hidden></div>
+    <div id="tabs" role="tablist">
+      <button role="tab" data-tab="checks">Checks</button><button role="tab" data-tab="bay">Bay plan</button><button role="tab" data-tab="weights">Weights</button><button role="tab" data-tab="changes">Changes</button>
+    </div>
+    <div id="panel" role="tabpanel" tabindex="0"></div>
+  </aside>
+</main>
+<footer>
+  <div id="figures"></div>
+  <ol id="voyage"></ol>
+</footer>
+<input id="file" type="file" hidden>
+<script id="wasm" type="application/octet-stream">/*WASM*/</script>
+<script>
+{
+/*GL*/
+/*APP*/
+}
+</script>
+</body>
+</html>

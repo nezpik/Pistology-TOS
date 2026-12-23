@@ -1,0 +1,240 @@
+namespace pistology.tests
+
+const V31: str = """
+    UNB+UNOA:2+A+B+261220:0900+1'
+    UNH+1+BAPLIE:D:13B:UN:SMDG31'
+    BGM+659+R1+9'
+    TDT+20+051W+++MSC:172:20+++9839430:146::EXAMPLE STAR'
+    LOC+5+MAPTM:139:6'
+    LOC+61+NLRTM:139:6'
+    LOC+147+0020282::5'
+    EQD+CN+MSCU6639870:6346:5+45R1:6346:5+++5'
+    NAD+CF+MSC:LINES:306'
+    MEA+AAE+VGM+KGM:28450.5'
+    TMP+2+-18.0:CEL'
+    LOC+9+MAPTM:139:6'
+    LOC+11+NLRTM:139:6'
+    LOC+147+0010202::5'
+    EQD+CN+CSQU3054383:6346:5+22G1:6346:5+++4'
+    MEA+AAE+VGM+KGM:2200'
+    LOC+9+MAPTM:139:6'
+    LOC+11+DEHAM:139:6'
+    DGS+IMD+3+1263'
+    UNT+19+1'
+    UNZ+1+1'
+    """
+
+/// `EQD` before its cell, a weight coded `AAE+G`, blank lines and a fourth-element vessel name.
+const EQD_FIRST: str = """
+    UNH+1+BAPLIE:D:15A:UN'
+    TDT+20+1234567+1++NYK+++EXAMPLE VESSEL:GB'
+    LOC+61+NLRTM'
+
+    EQD+CN+CSQU3054383+42G1:102:5++5+2'
+    LOC+147+0200404'
+    MEA+AAE+G+KGM:26400'
+
+    EQD+CN+MSCU6639870+22G1:102:5++5+2'
+    LOC+147+0190202'
+    MEA+AAE+G+TNE:28'
+    UNT+10+1'
+    """
+
+/// A one-cell-per-line plan: cell, ISO type, tonnes, port, class.
+priv fn plan(rows: Vec<(str, str, u64, str, str)>) -> str {
+    let s: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'"
+    let n: u64 = 2
+    let k: u64 = 0
+    for r in rows {
+        s.push("LOC+147+${r.0}::5'MEA+WT++TNE:${r.2}'LOC+11+${r.3}'EQD+CN+TEST${k}+${r.1}+++5'")
+        n += 4
+        k += 1
+        if !r.4.is_empty() {
+            s.push("DGS+IMD+${r.4}+1'")
+            n += 1
+        }
+    }
+    s.push("UNT+$n+1'")
+    s
+}
+
+priv fn codes(edi: str, ship: str, ports: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in pistology.document.open(std.bytes.of_str(edi), std.bytes.of_str(ship), ports).findings {
+        if f.code != "CHECK_DIGIT" { out.push(f.code.clone()) }
+    }
+    move out
+}
+
+test "scan honours UNA, release characters and line breaks" {
+    let s = pistology.edifact.scan(std.bytes.of_str("UNA:+.? '\r\nFTX+AAI+++IT?'S 5?+5:B'\nLOC+9'TAIL"))
+    assert s.segments.len() == 2
+    assert s.segments[0].at(3, 0) == "IT'S 5+5"
+    assert s.segments[0].at(3, 1) == "B"
+    assert s.segments[1].at(7, 7) == ""
+    assert s.unterminated
+}
+
+test "scan uses the separators UNA gives" {
+    let s = pistology.edifact.scan(std.bytes.of_str("UNA|*.\\ ~LOC*147*0010202||5~"))
+    assert s.segments[0].at(1, 0) == "0010202"
+    assert s.segments[0].at(1, 2) == "5"
+}
+
+test "scan survives any bytes" (_seed: u64, mut random: std.Tape) {
+    let raw: Vec<u8> = []
+    let alphabet: [u8; 10] = b"U+:'?\n\xffA1 "
+    for _ in 0..random.pick(60) { raw.push(alphabet[random.pick(10)]) }
+    let s = pistology.edifact.scan(raw)
+    assert s.segments.len() <= raw.len()
+}
+
+test "read BAPLIE 3.1" {
+    let p = pistology.baplie.parse(std.bytes.of_str(V31))?
+    assert p.notes.is_empty()
+    assert p.vessel == "EXAMPLE STAR" && p.imo == "9839430" && p.voyage == "051W" && p.next_port == "NLRTM"
+    assert p.units.len() == 2
+    let r = p.units[0].clone()
+    assert r.id == "MSCU6639870" && r.bay == 2 && r.row == 2 && r.tier == 82
+    assert r.feet == 40 && r.h == 2.9 && r.kind == "reefer" && r.vgm && r.kg == 28450.5 && r.carrier == "MSC"
+    assert r.temp is .Some(_)
+    assert !p.units[1].full && p.units[1].dg[0].un == "1263" && p.units[1].pod == "DEHAM"
+}
+
+test "read a file that puts EQD before its cell" {
+    let p = pistology.baplie.parse(std.bytes.of_str(EQD_FIRST))?
+    assert p.units.len() == 2 && p.vessel == "EXAMPLE VESSEL"
+    assert p.units[0].bay == 20 && p.units[0].kg == 26400.0
+    assert p.units[1].bay == 19 && p.units[1].kg == 28000.0
+}
+
+test "refuse other files with a reason" {
+    let d = pistology.document.open(std.bytes.of_str("hello"), [], [])
+    assert !d.ok && d.error.contains("No BAPLIE")
+    let c = pistology.document.open(std.bytes.of_str("UNH+1+COARRI:D:95B:UN'"), [], [])
+    assert !c.ok && c.error.contains("COARRI")
+}
+
+test "report a file cut short" {
+    let cut = V31[0..V31.len() - 30]
+    assert codes(cut, "", []).contains("TRUNCATED")
+}
+
+test "every prefix of a file parses or is refused" {
+    for n in 0..V31.len() {
+        let d = pistology.document.open(std.bytes.of_str(V31[0..n]), [], [])
+        assert d.ok || !d.error.is_empty()
+    }
+}
+
+test "check digits" {
+    assert pistology.check.valid_id("CSQU3054383")
+    assert pistology.check.valid_id("MSCU6639870")
+    assert !pistology.check.valid_id("CSQU3054384")
+    assert !pistology.check.valid_id("CSQ3054383")
+}
+
+test "a sound stack has no findings" {
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 10, "A", "")]), "", []).is_empty()
+}
+
+test "stack faults" {
+    assert codes(plan([("0010186", "22G1", 9, "A", ""), ("0010182", "22G1", 9, "A", "")]), "", []) == ["FLOATING"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0010182", "22G1", 9, "A", "")]), "", []) == ["CELL_TWICE"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0020182", "42G1", 9, "A", "")]), "", []) == ["CELL_TWICE"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0020184", "42G1", 9, "A", "")]), "", []) == ["HALF_SUPPORT"]
+    assert codes(plan([("0020182", "42G1", 9, "A", ""), ("0010184", "22G1", 9, "A", "")]), "", []) == ["TWENTY_ON_FORTY"]
+    assert codes(plan([("0010182", "42G1", 9, "A", "")]), "", []) == ["BAY_PARITY"]
+    assert codes(plan([("0010182", "22G1", 5, "A", ""), ("0010184", "22G1", 20, "A", "")]), "", []) == ["TOP_HEAVY"]
+}
+
+test "restows follow the rotation" {
+    let edi = plan([("0010182", "22G1", 9, "A", ""), ("0010184", "22G1", 9, "B", "")])
+    assert codes(edi, "", ["A", "B"]) == ["RESTOW"]
+    assert codes(edi, "", ["B", "A"]).is_empty()
+}
+
+test "the rotation is estimated from the stow" {
+    let edi = plan([("0010182", "22G1", 9, "C", ""), ("0010184", "22G1", 9, "B", ""), ("0010186", "22G1", 9, "A", "")])
+    let d = pistology.document.open(std.bytes.of_str(edi), [], [])
+    assert d.ports[0].code == "A" && d.ports[1].code == "B" && d.ports[2].code == "C"
+    assert d.findings.len() == 3
+}
+
+test "the segregation table is symmetric" {
+    for a in pistology.check.CLASSES {
+        for b in pistology.check.CLASSES { assert pistology.check.segregation(a, b) == pistology.check.segregation(b, a) }
+    }
+    assert pistology.check.segregation("3", "5.1") == 2
+    assert pistology.check.segregation("2.1", "3") == 2
+    assert pistology.check.segregation("8", "3") == 0
+}
+
+test "segregation needs a container space on deck" {
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010382", "22G1", 9, "A", "5.1")]), "", []) == ["DG_SEGREGATION"]
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010582", "22G1", 9, "A", "5.1")]), "", []).is_empty()
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010382", "22G1", 9, "A", "8")]), "", []).is_empty()
+}
+
+const SHIP: str = """
+    {"shipData":{"shipName":"T"},"baysData":[{"isoBay":"001","level":1,"pairedBay":2,
+    "infoByContLength":{"20":{"size":20,"rowWeight":30000000}},
+    "perSlotInfo":{"0182":{"pos":"0182","sizes":{"20":1},"reefer":1},"0184":{"pos":"0184","sizes":{"20":{"cone":1}}}}}]}
+    """
+
+test "check against the ship plan" {
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 9, "A", "")]), SHIP, []).is_empty()
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 15, "A", "")]), SHIP, []) == ["STACK_WEIGHT"]
+    assert codes(plan([("0010382", "22G1", 20, "A", "")]), SHIP, []) == ["NO_SLOT"]
+    let d = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", "")])), std.bytes.of_str("{}"), [])
+    assert d.ok && !d.ship_error.is_empty() && d.ship_plan.is_empty()
+}
+
+test "the sample opens with the planted faults and no box inside another" {
+    let d = pistology.document.open(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.ship_plan()), [])
+    assert d.ok && d.ship_error.is_empty() && d.units.len() > 1500
+    let found: Set<str> = Set.new()
+    for f in d.findings { found.insert(f.code.clone()) }
+    for c in ["CHECK_DIGIT", "FLOATING", "NO_PLUG", "RESTOW", "DG_SEGREGATION"] { assert found.contains(c) }
+    for c in ["CELL_TWICE", "ID_TWICE", "NO_SLOT", "COUNT", "TRUNCATED", "BAY_PARITY"] { assert !found.contains(c) }
+    let overlaps: u64 = 0
+    for i in 0..d.units.len() {
+        for j in i + 1..d.units.len() {
+            let a = d.units[i].x - d.units[j].x
+            let b = d.units[i].y - d.units[j].y
+            let c = d.units[i].z - d.units[j].z
+            if std.f64.abs(a) < (d.units[i].l + d.units[j].l) / 2.0 - 0.05 && std.f64.abs(b) < (d.units[i].h + d.units[j].h) / 2.0 - 0.05 && std.f64.abs(c) < 2.4 { overlaps += 1 }
+        }
+    }
+    assert overlaps == 0
+}
+
+test "compare two plans" {
+    let d = pistology.document.compare(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.baplie(1)))
+    assert d.ok && d.loaded.len() > 100 && d.discharged.len() > 100 && d.shifted.len() > 8
+    let same = pistology.document.compare(std.bytes.of_str(V31), std.bytes.of_str(V31))
+    assert same.stayed == 2 && same.loaded.is_empty()
+}
+
+test "the camera projects its target to the centre and picks what it draws" (_seed: u64, mut random: std.Tape) {
+    let cam = pistology.view.Camera {
+        yaw: random.pick(628).to_f64() / 100.0
+        pitch: random.pick(157).to_f64() / 100.0
+        dist: 40.0 + random.pick(300).to_f64()
+        target: pistology.view.V3 { x: 0.0, y: 10.0, z: 0.0 }
+        aspect: 1.6
+    }
+    let m = cam.matrix()
+    let px = random.pick(20).to_f64() - 10.0
+    let row = project(m, px, 10.0, 0.0)
+    let box: Vec<f32> = [px.to_f32(), 10.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    assert cam.pick(box, row.0, row.1) == .Some(0)
+    box[6] = 0.0
+    assert cam.pick(box, row.0, row.1) == .None
+}
+
+/// Clip-space x and y of a point.
+priv fn project(m: [f64; 25], x: f64, y: f64, z: f64) -> (f64, f64) {
+    let w = m[3] * x + m[7] * y + m[11] * z + m[15]
+    ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w)
+}

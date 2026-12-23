@@ -1,0 +1,57 @@
+/// The WebAssembly boundary. Every call is a pure function of its arguments. Calls that return text
+/// write it to `out` and answer its length; if that is more than `out` holds, nothing is written and
+/// the caller retries with a bigger buffer.
+namespace pistology.web
+
+priv fn put(text: str, mut out: [u8]) -> u32 {
+    let n = text.len()
+    if n <= out.len() {
+        for i in 0..n { out[i] = text.byte(i) }
+    }
+    n.to_u32()
+}
+
+priv fn port_list(raw: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in pistology.edifact.decode(raw).split(",") {
+        let t = s.trim()
+        if !t.is_empty() { out.push(t) }
+    }
+    move out
+}
+
+/// Parses, lays out and checks a plan. `ship` may be empty; `ports` is a comma-separated rotation.
+@export("bv_open")
+pub fn open(edi: [u8], ship: [u8], ports: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.open(edi, ship, port_list(ports))), mut out)
+}
+
+@export("bv_compare")
+pub fn compare(before: [u8], after: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.compare(before, after)), mut out)
+}
+
+/// 0 and 1 are the two sample plans, 2 their ship plan.
+@export("bv_sample")
+pub fn sample(which: u32, mut out: [u8]) -> u32 {
+    put(if which == 2 { pistology.sample.ship_plan() } else { pistology.sample.baplie(which.to_u64()) }, mut out)
+}
+
+priv fn camera(c: [f64]) -> pistology.view.Camera {
+    pistology.view.Camera { yaw: c[0], pitch: c[1], dist: c[2], target: pistology.view.V3 { x: c[3], y: c[4], z: c[5] }, aspect: c[6] }
+}
+
+/// `c` is yaw, pitch, distance, target x, y, z and aspect. `out` takes 25 numbers.
+@export("bv_camera")
+pub fn view(c: [f64], mut out: [f32]) {
+    let m = camera(c).matrix()
+    for i in 0..25 { out[i] = m[i].to_f32() }
+}
+
+/// Index of the box under the pointer, or -1.
+@export("bv_pick")
+pub fn pick(c: [f64], boxes: [f32], x: f64, y: f64) -> i32 {
+    if camera(c).pick(boxes, x, y) is .Some(i) { i.to_i32() } else { -1 }
+}
+
+pub fn main() {}

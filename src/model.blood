@@ -1,0 +1,112 @@
+/// The stowage plan every other module reads.
+namespace pistology
+
+@derive(std.Json)
+pub struct Dg {
+    pub class: str
+    pub un: str
+}
+
+/// Out-of-gauge excess in centimetres.
+@derive(Copy, std.Json)
+pub struct Oog {
+    pub fore: f64 = 0.0
+    pub aft: f64 = 0.0
+    pub right: f64 = 0.0
+    pub left: f64 = 0.0
+    pub height: f64 = 0.0
+}
+
+pub fn Oog.any(o: Oog) -> bool {
+    o.fore > 0.0 || o.aft > 0.0 || o.right > 0.0 || o.left > 0.0 || o.height > 0.0
+}
+
+@derive(std.Json)
+pub struct Unit {
+    pub id: str = ""
+    pub iso: str = ""
+    /// Nominal length in feet: 20, 40, 45...
+    pub feet: u64 = 20
+    /// dry, reefer, open, flat, tank or other
+    pub kind: str = "dry"
+    pub full: bool = true
+    pub kg: f64 = 0.0
+    pub vgm: bool = false
+    pub bay: u64 = 0
+    pub row: u64 = 0
+    pub tier: u64 = 0
+    pub pol: str = ""
+    pub pod: str = ""
+    pub dest: str = ""
+    pub carrier: str = ""
+    pub temp: Option<f64> = .None
+    pub dg: Vec<Dg> = []
+    pub oog: Oog = Oog {}
+    pub remark: str = ""
+    // Centre and size in metres, set by `pistology.layout`.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub l: f64 = 6.06
+    pub h: f64 = 2.59
+}
+
+/// Tiers from 70 up are on deck.
+pub fn on_deck(tier: u64) -> bool { tier >= 70 }
+
+/// The odd (20 ft) bays a unit occupies. An even bay stands on the two odd ones around it.
+pub fn Unit.bays(u: Unit) -> Vec<u64> {
+    if u.bay % 2 == 0 && u.bay > 0 { [u.bay - 1, u.bay + 1] } else { [u.bay] }
+}
+
+@derive(std.Json)
+pub struct Finding {
+    pub code: str
+    /// error, warn or info
+    pub level: str
+    pub text: str
+    /// Indexes into the plan's units.
+    pub units: Vec<u64>
+}
+
+pub struct Plan {
+    pub version: str = ""
+    pub vessel: str = ""
+    pub imo: str = ""
+    pub voyage: str = ""
+    pub carrier: str = ""
+    pub port: str = ""
+    pub next_port: str = ""
+    pub units: Vec<Unit> = []
+    pub notes: Vec<Finding> = []
+}
+
+/// A stowage cell as one map key.
+pub fn cell_key(bay: u64, row: u64, tier: u64) -> u64 { bay * 1_000_000 + row * 1000 + tier }
+
+/// `0380482`, the way BAPLIE writes a cell.
+pub fn cell_name(bay: u64, row: u64, tier: u64) -> str {
+    let out: str = ""
+    if bay < 100 { out.push("0") }
+    if bay < 10 { out.push("0") }
+    out.push("$bay")
+    if row < 10 { out.push("0") }
+    out.push("$row")
+    if tier < 10 { out.push("0") }
+    out.push("$tier")
+    out
+}
+
+pub fn Unit.cell(u: Unit) -> str { cell_name(u.bay, u.row, u.tier) }
+
+/// Two decimals are plenty for metres and keep the JSON small.
+pub fn round2(v: f64) -> f64 {
+    let s: f64 = if v < 0.0 { -0.5 } else { 0.5 }
+    (v * 100.0 + s).to_i64().to_f64() / 100.0
+}
+
+/// Tonnes with one decimal, for messages.
+pub fn tonnes(kg: f64) -> str {
+    let tenths = (kg / 100.0 + 0.5).to_i64()
+    "${tenths / 10}.${tenths % 10} t"
+}

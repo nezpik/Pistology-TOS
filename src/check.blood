@@ -1,0 +1,387 @@
+/// Stowage checks. Each one is a screening aid built from the file alone; none replaces the loading
+/// computer or the cargo documents.
+namespace pistology.check
+
+priv fn add(mut out: Vec<pistology.Finding>, code: str, level: str, text: str, units: Vec<u64>) {
+    out.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
+}
+
+/// ISO 6346: four letters, six digits and a check digit that agrees with them.
+pub fn valid_id(id: str) -> bool {
+    if id.len() != 11 { return false }
+    let sum: u64 = 0
+    let weight: u64 = 1
+    for i in 0..10 {
+        let c = id.byte(i)
+        let v: u64 = 0
+        if i < 4 {
+            if c < 'A' || c > 'Z' { return false }
+            // A is 10, and the values skip the multiples of 11.
+            let n = (c - 'A').to_u64()
+            v = 10 + n + (if n >= 21 { 3 } else if n >= 11 { 2 } else if n >= 1 { 1 } else { 0 })
+        } else {
+            if c < '0' || c > '9' { return false }
+            v = (c - '0').to_u64()
+        }
+        sum += v * weight
+        weight *= 2
+    }
+    let last = id.byte(10)
+    last >= '0' && last <= '9' && (last - '0').to_u64() == sum % 11 % 10
+}
+
+/// Which unit fills each odd-bay cell.
+priv fn occupancy(p: pistology.Plan) -> Map<u64, u64> {
+    let m: Map<u64, u64> = Map.new()
+    for i in 0..p.units.len() {
+        for b in p.units[i].bays() { m.insert(pistology.cell_key(b, p.units[i].row, p.units[i].tier), i) }
+    }
+    move m
+}
+
+priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
+    let seen: Map<str, u64> = Map.new()
+    let taken: Map<u64, u64> = Map.new()
+    let bad: Vec<u64> = []
+    let unweighed: Vec<u64> = []
+    for i in 0..p.units.len() {
+        let u = p.units[i].clone()
+        if u.id.is_empty() {
+            add(mut out, "NO_ID", "warn", "Cell ${u.cell()} has a unit without a number", [i])
+        } else {
+            if seen.lookup(u.id) is .Some(j) {
+                add(mut out, "ID_TWICE", "error", "${u.id} is stowed twice: ${p.units[j].cell()} and ${u.cell()}", [j, i])
+            }
+            seen.insert(u.id.clone(), i)
+            if !valid_id(u.id) { bad.push(i) }
+        }
+        let clashes: Vec<u64> = []
+        for b in u.bays() {
+            let k = pistology.cell_key(b, u.row, u.tier)
+            if taken.lookup(k) is .Some(j) {
+                if !clashes.contains(j) {
+                    clashes.push(j)
+                    add(mut out, "CELL_TWICE", "error", "${p.units[j].id} and ${u.id} share cell ${u.cell()}", [j, i])
+                }
+            } else {
+                taken.insert(k, i)
+            }
+        }
+        if u.kg <= 0.0 { unweighed.push(i) }
+        if u.feet >= 40 && u.bay % 2 == 1 {
+            add(mut out, "BAY_PARITY", "error", "${u.id} is ${u.feet} ft but sits in 20 ft bay ${u.bay}", [i])
+        }
+        if u.feet <= 20 && u.bay % 2 == 0 {
+            add(mut out, "BAY_PARITY", "error", "${u.id} is ${u.feet} ft but sits in 40 ft bay ${u.bay}", [i])
+        }
+        if u.pod.is_empty() { add(mut out, "NO_POD", "warn", "${u.id} has no port of discharge", [i]) }
+    }
+    for i in bad { add(mut out, "CHECK_DIGIT", "warn", "${p.units[i].id} fails the ISO 6346 check digit", [i]) }
+    if !unweighed.is_empty() {
+        add(mut out, "NO_WEIGHT", "warn", "${unweighed.len()} units have no gross weight", unweighed)
+    }
+}
+
+/// Lowest slot of each (bay, row, level) in the ship plan.
+priv fn floors(ship: pistology.ship.Ship) -> Map<u64, u64> {
+    let m: Map<u64, u64> = Map.new()
+    for s in ship.slots {
+        let k = pistology.cell_key(s.bay, s.row, if pistology.on_deck(s.tier) { 1 } else { 0 })
+        let low = m.lookup(k) ?? 999
+        m.insert(k, std.num.min(low, s.tier))
+    }
+    move m
+}
+
+priv fn support(p: pistology.Plan, ship: pistology.ship.Ship, cells: Map<u64, u64>, mut out: Vec<pistology.Finding>) {
+    let floor_of = floors(ship)
+    let first_deck: u64 = 82
+    for u in p.units {
+        if u.tier >= 70 { first_deck = std.num.min(first_deck, u.tier) }
+    }
+    // Without a ship plan the shape of the hold is unknown: a stack may start above tier 02.
+    let lowest: Map<u64, u64> = Map.new()
+    for u in p.units {
+        for b in u.bays() {
+            let k = pistology.cell_key(b, u.row, if pistology.on_deck(u.tier) { 1 } else { 0 })
+            let low = lowest.lookup(k) ?? 999
+            lowest.insert(k, std.num.min(low, u.tier))
+        }
+    }
+    for i in 0..p.units.len() {
+        let u = p.units[i].clone()
+        let deck = pistology.on_deck(u.tier)
+        let bare: u64 = 0
+        let on_forty = false
+        let bays = u.bays()
+        for b in bays {
+            let k = pistology.cell_key(b, u.row, if deck { 1 } else { 0 })
+            let low: u64 = if floor_of.lookup(k) is .Some(f) { f } else if deck { first_deck } else { lowest.lookup(k) ?? u.tier }
+            if u.tier <= low { continue }
+            if cells.lookup(pistology.cell_key(b, u.row, u.tier - 2)) is .Some(j) {
+                if u.feet <= 20 && p.units[j].feet >= 40 { on_forty = true }
+                if p.units[j].oog.height > 0.0 {
+                    add(mut out, "OVERHEIGHT", "error", "${u.id} is stowed on ${p.units[j].id}, which is ${p.units[j].oog.height.to_u64()} cm over height", [i, j])
+                }
+            } else {
+                bare += 1
+            }
+        }
+        if bare == bays.len() {
+            add(mut out, "FLOATING", "error", "${u.id} has nothing under it at ${u.cell()}", [i])
+        } else if bare > 0 {
+            add(mut out, "HALF_SUPPORT", "warn", "${u.id} rests on one end only at ${u.cell()}", [i])
+        }
+        if on_forty { add(mut out, "TWENTY_ON_FORTY", "error", "${u.id} (20 ft) is stowed on a 40 ft unit at ${u.cell()}", [i]) }
+    }
+}
+
+priv fn against_plan(p: pistology.Plan, ship: pistology.ship.Ship, mut out: Vec<pistology.Finding>) {
+    if ship.slots.is_empty() { return }
+    let slots: Map<u64, u64> = Map.new()
+    let plugs = false
+    for i in 0..ship.slots.len() {
+        slots.insert(pistology.cell_key(ship.slots[i].bay, ship.slots[i].row, ship.slots[i].tier), i)
+        plugs = plugs || ship.slots[i].plug
+    }
+    for i in 0..p.units.len() {
+        let u = p.units[i].clone()
+        // A plan may define a 40 ft position on either bay of the pair.
+        let missing = true
+        let wrong = true
+        let plug = false
+        for b in u.bays() {
+            if slots.lookup(pistology.cell_key(b, u.row, u.tier)) is .Some(j) {
+                missing = false
+                plug = plug || ship.slots[j].plug
+                if u.feet <= 20 && ship.slots[j].s20 || u.feet >= 40 && ship.slots[j].s40 { wrong = false }
+            }
+        }
+        if missing { add(mut out, "NO_SLOT", "error", "${u.id} is at ${u.cell()}, which the ship does not have", [i]) }
+        else if wrong { add(mut out, "SLOT_SIZE", "error", "${u.id} is ${u.feet} ft, a size ${u.cell()} does not take", [i]) }
+        if plugs && !missing && u.temp.is_some() && !plug {
+            add(mut out, "NO_PLUG", "error", "${u.id} runs at a set temperature but ${u.cell()} has no reefer plug", [i])
+        }
+    }
+}
+
+/// Units by column: one odd bay, one row, one side of the hatch covers.
+priv fn columns(p: pistology.Plan) -> Map<u64, Vec<u64>> {
+    let m: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..p.units.len() {
+        for b in p.units[i].bays() {
+            let k = pistology.cell_key(b, p.units[i].row, if pistology.on_deck(p.units[i].tier) { 1 } else { 0 })
+            m.push_entry(k, i)
+        }
+    }
+    move m
+}
+
+priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mut out: Vec<pistology.Finding>) {
+    let cols = columns(p)
+    let rank: Map<str, u64> = Map.new()
+    for i in 0..ports.len() { rank.insert(ports[i].clone(), i) }
+    let limits: Map<u64, u64> = Map.new()
+    for i in 0..ship.limits.len() {
+        limits.insert(ship.limits[i].bay * 2 + (if ship.limits[i].deck { 1 } else { 0 }), i)
+    }
+    // A 40 ft unit is in two columns: report it once.
+    let blockers: Map<u64, u64> = Map.new()
+    let heavy: Set<u64> = Set.new()
+    let keys = cols.keys()
+    for k in keys {
+        let col = cols.lookup(k) ?? []
+        col.sort_by { a, b => p.units[a].tier.cmp(p.units[b].tier) }
+        let bay = k / 1_000_000
+        let row = k / 1000 % 1000
+        let deck = k % 1000 == 1
+        let w20: f64 = 0.0
+        let w40: f64 = 0.0
+        for n in 0..col.len() {
+            let i = col[n]
+            if p.units[i].feet <= 20 { w20 += p.units[i].kg } else { w40 += p.units[i].kg }
+            if n == 0 { continue }
+            let below = col[n - 1]
+            if deck && p.units[below].kg > 0.0 && p.units[i].kg > p.units[below].kg + 5000.0 && !heavy.contains(i) {
+                heavy.insert(i)
+                add(mut out, "TOP_HEAVY", "info", "${p.units[i].id} (${pistology.tonnes(p.units[i].kg)}) stands on ${p.units[below].id} (${pistology.tonnes(p.units[below].kg)})", [i, below])
+            }
+            if rank.lookup(p.units[i].pod) is .Some(mine) {
+                for m in 0..n {
+                    let under = rank.lookup(p.units[col[m]].pod) ?? 9999
+                    if under < mine && !blockers.contains(i) { blockers.insert(i, col[m]) }
+                }
+            }
+        }
+        if limits.lookup(bay * 2 + (if deck { 1 } else { 0 })) is .Some(q) {
+            let where_: str = if deck { "on deck" } else { "in the hold" }
+            if ship.limits[q].w20 > 0.0 && w20 > ship.limits[q].w20 {
+                add(mut out, "STACK_WEIGHT", "error", "Bay $bay row $row $where_: 20 ft stack of ${pistology.tonnes(w20)}, limit ${pistology.tonnes(ship.limits[q].w20)}", col)
+            }
+            // Under a 40 ft limit, count 40 ft units and the 20 ft units of both ends once.
+            if ship.limits[q].w40 > 0.0 && w40 > 0.0 {
+                let mate = cols.lookup(k + 2_000_000) ?? []
+                let joined = false
+                let extra: f64 = 0.0
+                for j in mate {
+                    if p.units[j].feet <= 20 { extra += p.units[j].kg } else if col.contains(j) { joined = true }
+                }
+                if joined && w20 + w40 + extra > ship.limits[q].w40 {
+                    add(mut out, "STACK_WEIGHT", "error", "Bay ${bay + 1} row $row $where_: 40 ft stack of ${pistology.tonnes(w20 + w40 + extra)}, limit ${pistology.tonnes(ship.limits[q].w40)}", col)
+                }
+            }
+        }
+    }
+    blockers.for_each { i, j =>
+        add(mut out, "RESTOW", "warn", "${p.units[i].id} for ${p.units[i].pod} is on top of ${p.units[j].id} for ${p.units[j].pod}", [i, j])
+    }
+}
+
+// IMDG Code 7.2.4 segregation table. 0 is no general rule, 1 away from, 2 separated from,
+// 3 by a complete compartment, 4 longitudinally by a complete compartment. 9 is class 1 with class 1,
+// which depends on compatibility groups and is left to the DG manifest.
+const CLASSES: [str; 17] = ["1.1", "1.3", "1.4", "2.1", "2.2", "2.3", "3", "4.1", "4.2", "4.3", "5.1", "5.2", "6.1", "6.2", "7", "8", "9"]
+const TABLE: [u8; 289] = [
+    9, 9, 9, 4, 2, 2, 4, 4, 4, 4, 4, 4, 2, 4, 2, 4, 0,
+    9, 9, 9, 4, 2, 2, 4, 3, 3, 4, 4, 4, 2, 4, 2, 2, 0,
+    9, 9, 9, 2, 1, 1, 2, 2, 2, 2, 2, 2, 0, 4, 2, 2, 0,
+    4, 4, 2, 0, 0, 0, 2, 1, 2, 2, 2, 2, 0, 4, 2, 1, 0,
+    2, 2, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 2, 1, 0, 0,
+    2, 2, 1, 0, 0, 0, 2, 0, 2, 0, 0, 2, 0, 2, 1, 0, 0,
+    4, 4, 2, 2, 1, 2, 0, 0, 2, 2, 2, 2, 0, 3, 2, 0, 0,
+    4, 3, 2, 1, 0, 0, 0, 0, 1, 0, 1, 2, 0, 3, 2, 1, 0,
+    4, 3, 2, 2, 1, 2, 2, 1, 0, 1, 2, 2, 1, 3, 2, 1, 0,
+    4, 4, 2, 2, 0, 0, 2, 0, 1, 0, 2, 2, 0, 2, 2, 1, 0,
+    4, 4, 2, 2, 0, 0, 2, 1, 2, 2, 0, 2, 1, 3, 1, 2, 0,
+    4, 4, 2, 2, 1, 2, 2, 2, 2, 2, 2, 0, 1, 3, 2, 2, 0,
+    2, 2, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0,
+    4, 4, 4, 4, 2, 2, 3, 3, 3, 2, 3, 3, 1, 0, 3, 3, 0,
+    2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 1, 2, 0, 3, 0, 2, 0,
+    4, 2, 2, 1, 0, 0, 0, 1, 1, 1, 2, 2, 0, 3, 2, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+priv fn class_row(class: str) -> Option<u64> {
+    if class.starts_with("1.2") || class.starts_with("1.5") { return .Some(0) }
+    if class.starts_with("1.6") { return .Some(1) }
+    for i in 0..17 {
+        if class.starts_with(CLASSES[i]) { return .Some(i) }
+    }
+    .None
+}
+
+/// The table's answer for two classes.
+pub fn segregation(a: str, b: str) -> u64 {
+    let .Some(i) = class_row(a) else { return 0 }
+    let .Some(j) = class_row(b) else { return 0 }
+    TABLE[i * 17 + j].to_u64()
+}
+
+/// Are two closed units far enough apart for a segregation code? Bays that do not share a 40 ft
+/// position count as separate holds, because a BAPLIE does not say where the bulkheads are.
+priv fn apart(a: pistology.Unit, b: pistology.Unit, code: u64) -> bool {
+    let along = std.f64.max(0.0, std.f64.abs(a.x - b.x) - (a.l + b.l) / 2.0)
+    let across = std.f64.max(0.0, std.f64.abs(a.z - b.z) - pistology.layout.BOX_W)
+    let same_line = along <= 0.0 && std.f64.abs(a.z - b.z) < 1.0
+    let deck_a = pistology.on_deck(a.tier)
+    let deck_b = pistology.on_deck(b.tier)
+    if deck_a != deck_b { return code == 2 || !same_line }
+    if deck_a {
+        if code == 2 { along >= 6.0 || across >= 2.4 } else if code == 3 { along >= 6.0 || across >= 4.8 } else { along >= 24.0 || across >= 7.2 }
+    } else {
+        if code == 2 { along >= 6.0 || across >= 2.4 } else if code == 3 { along >= 1.0 } else { along >= 24.0 }
+    }
+}
+
+priv fn hazards(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
+    let dg: Vec<u64> = []
+    for i in 0..p.units.len() {
+        if !p.units[i].dg.is_empty() { dg.push(i) }
+    }
+    for n in 0..dg.len() {
+        for m in n + 1..dg.len() {
+            let i = dg[n]
+            let j = dg[m]
+            let worst: u64 = 0
+            let pair: str = ""
+            for a in p.units[i].dg {
+                for b in p.units[j].dg {
+                    let s = segregation(a.class, b.class)
+                    if s < 9 && s > worst {
+                        worst = s
+                        pair = "${a.class} and ${b.class}"
+                    }
+                }
+            }
+            // Code 1 sets no distance between closed containers.
+            if worst < 2 || apart(p.units[i], p.units[j], worst) { continue }
+            let rule: str = if worst == 2 { "separated from" } else if worst == 3 { "separated by a complete compartment from" } else { "separated longitudinally by a compartment from" }
+            add(mut out, "DG_SEGREGATION", "error", "${p.units[i].id} and ${p.units[j].id}: classes $pair must be $rule each other", [i, j])
+        }
+    }
+}
+
+/// Discharge order. The ports asked for come first. The rest is estimated: the next port, then
+/// whichever port sits on top of the others most often, because what is above should leave first.
+pub fn rotation(p: pistology.Plan, wanted: Vec<str>) -> Vec<str> {
+    let index: Map<str, u64> = Map.new()
+    let codes: Vec<str> = []
+    for u in p.units {
+        if !u.pod.is_empty() && !index.contains(u.pod) {
+            index.insert(u.pod.clone(), codes.len())
+            codes.push(u.pod.clone())
+        }
+    }
+    let n = codes.len()
+    // above[a * n + b]: how often a unit for port a stands on one for port b.
+    let above: Vec<i64> = []
+    for _ in 0..n * n { above.push(0) }
+    columns(p).for_each { _k, col =>
+        for i in col {
+            for j in col {
+                if p.units[i].tier <= p.units[j].tier || p.units[i].pod.is_empty() || p.units[j].pod.is_empty() { continue }
+                above[(index.lookup(p.units[i].pod) ?? 0) * n + (index.lookup(p.units[j].pod) ?? 0)] += 1
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for w in wanted {
+        if index.contains(w) && !out.contains(w) { out.push(w.clone()) }
+    }
+    if out.is_empty() && index.contains(p.next_port) { out.push(p.next_port.clone()) }
+    while out.len() < n {
+        let best = n
+        let best_score: i64 = 0
+        for a in 0..n {
+            if out.contains(codes[a]) { continue }
+            let score: i64 = 0
+            for b in 0..n {
+                if !out.contains(codes[b]) { score += above[a * n + b] - above[b * n + a] }
+            }
+            if best == n || score > best_score {
+                best = a
+                best_score = score
+            }
+        }
+        out.push(codes[best].clone())
+    }
+    move out
+}
+
+/// Every finding, errors first. Run it after `pistology.layout.build`, which sets the positions.
+pub fn run(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>) -> Vec<pistology.Finding> {
+    let all: Vec<pistology.Finding> = p.notes.clone()
+    let cells = occupancy(p)
+    identity(p, mut all)
+    support(p, ship, cells, mut all)
+    against_plan(p, ship, mut all)
+    stacks(p, ship, ports, mut all)
+    hazards(p, mut all)
+    let out: Vec<pistology.Finding> = []
+    for level in ["error", "warn", "info"] {
+        for f in all {
+            if f.level == level { out.push(f.clone()) }
+        }
+    }
+    move out
+}
