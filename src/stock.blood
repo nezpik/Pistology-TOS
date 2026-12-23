@@ -186,7 +186,7 @@ priv fn address_of(s: str) -> str {
 priv fn status_of(s: str) -> Option<str> {
     let f = fold(s)
     .Some(if f.is_empty() { "" } else if f.starts_with("enregistr") || f.starts_with("regist") { "registered" } else if f.starts_with("activ") { "active" }
-        else if f.starts_with("encours") || f == "inprogress" || f == "running" { "running" } else if f.starts_with("execut") || f == "completed" || f == "done" { "done" }
+        else if f.starts_with("encours") || f.contains("prepar") || f == "inprogress" || f == "running" { "running" } else if f.starts_with("execut") || f == "completed" || f == "done" { "done" }
         else if f.starts_with("suspend") { "held" } else { return .None })
 }
 
@@ -613,9 +613,9 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
         past.rows.push([o.id.clone(), if o.kind == "In" { "Entrée" } else if o.kind == "Out" { "Sortie" } else { o.kind.clone() }, o.full.clone(), o.line.clone(), o.agent.clone(), order_name(o.order), o.reference.clone(), if o.via == "Truck" { "Camion" } else if o.via == "Ship" { "Navire" } else { o.via.clone() }, serial(o.at), o.terminal.clone(), status_name(o.status)])
     }
     let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }, pistology.xlsx.Column { title: "Opération", wide: 13 }, pistology.xlsx.Column { title: "Statut RDV", wide: 13 }] }
-    let words: [[str; 9]; 6] = [
+    let words: [[str; 9]; 7] = [
         ["P", "Import", "Oui", "Enregistré", "Entrée", "Entrée plein", "Camion", "Livraison", "Réservé"], ["V", "Export", "Non", "Activé", "Sortie", "Entrée vide", "Navire", "Réception", "Arrivé"],
-        ["", "", "", "En cours", "", "Sortie plein", "", "", "Au parc"], ["", "", "", "Exécuté", "", "Sortie vide", "", "", "Sorti"], ["", "", "", "Suspendu", "", "", "", "", "Annulé"], ["", "", "", "", "", "", "", "", "Absent"],
+        ["", "", "", "En cours", "", "Sortie plein", "", "", "Au parc"], ["", "", "", "Exécuté", "", "Sortie vide", "", "", "En préparation"], ["", "", "", "Suspendu", "", "", "", "", "Sorti"], ["", "", "", "", "", "", "", "", "Annulé"], ["", "", "", "", "", "", "", "", "Absent"],
     ]
     for w in words {
         let row: Vec<str> = []
@@ -623,7 +623,7 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
         lists.rows.push(move row)
     }
     let guide = pistology.xlsx.Table { name: "Guide", columns: [pistology.xlsx.Column { title: "Colonne", wide: 24, look: .Wrapped }, pistology.xlsx.Column { title: "Ce qu'elle contient", wide: 78, look: .Wrapped }, pistology.xlsx.Column { title: "Exemple", wide: 22, look: .Wrapped }] }
-    let help: [[str; 3]; 37] = [
+    let help: [[str; 3]; 38] = [
         ["Feuille Parc", "Une ligne par conteneur présent au parc. Les titres en jaune sont obligatoires.", ""],
         ["Numéro Conteneur", "Quatre lettres, six chiffres et le chiffre de contrôle.", "MGBU2433591"],
         ["Adresse", "Base (A à F), travée sur trois chiffres, niveau (A en bas, C en haut), pile sur deux chiffres. Un TC de 40 pieds porte le numéro de pile pair. Pour les autres zones, le code seul : DV1, DV2, RV1, RV2, RV3, ZE, ZI1, ZI2, VD.", "B012A07"],
@@ -648,10 +648,11 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
         ["Stationnement (min)", "Temps de stationnement demandé, de 5 à 30 minutes. 30 s'il est vide.", "15"],
         ["Urgent", "Oui pour passer en premier à la taxation.", "Oui"],
         ["Numéro Bon", "Bon de livraison ou de réception, remis à la taxation et montré à l'agent de parc.", "LO12345"],
-        ["Statuts du camion", "", ""],
+        ["Statuts du camion", "Ils disent où en est chaque camion au moment du fichier, et passent avant l'heure.", ""],
         ["Réservé", "Le rendez-vous est pris.", ""],
         ["Arrivé", "Le camion est dans la file ou à la taxation.", ""],
         ["Au parc", "Il est entré dans le terminal.", ""],
+        ["En préparation", "Le camion est en zone d'interchange et son conteneur est en cours de manutention.", ""],
         ["Sorti", "L'opération est faite et le camion est parti.", ""],
         ["Annulé", "Le transporteur a annulé.", ""],
         ["Absent", "Le camion n'est pas venu et n'a pas annulé.", ""],

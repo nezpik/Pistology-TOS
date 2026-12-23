@@ -549,7 +549,7 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
     let y = pistology.stock.open(pistology.stock.workbook([], [], list))
     assert y.ok && y.booked && !y.stocked && y.visits.len() == 12
     // The urgent one goes first, and the cancelled one nowhere.
-    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[2]
+    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[1] + 120 && y.visits[0].steps[2] == y.visits[0].steps[1] + 360
     assert y.visits[5].steps.is_empty() && y.visits[5].zone == -1
     assert y.visits[11].zone == 0 && y.visits[0].zone == 1 && y.visits[1].zone == 0 && y.visits[2].zone == 1
     // Through the sample's busy day too: one at the office, one in each place of a zone.
@@ -562,7 +562,7 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
             for j in 0..i {
                 let b = all[j].clone()
                 if b.steps.is_empty() || b.with >= 0 || a.with >= 0 { continue }
-                assert a.steps[1] >= b.steps[2] || b.steps[1] >= a.steps[2]
+                assert a.steps[1] >= b.steps[1] + pistology.trucks.PAPERS || b.steps[1] >= a.steps[1] + pistology.trucks.PAPERS
                 assert a.zone != b.zone || a.place != b.place || a.steps[4] >= b.steps[5] || b.steps[4] >= a.steps[5]
             }
         }
@@ -613,7 +613,7 @@ test "appointments with mistakes say what they are" {
     list[0].minutes = 45
     list[1].bon = "LO1"
     list[1].status = "left"
-    list[6].status = "inside"
+    list[0].status = "inside"
     let y = pistology.stock.open(pistology.stock.workbook(boxes, [], list))
     assert y.ok && y.findings.is_empty()
     assert visit_codes(y) == "RDV_MINUTES RDV_PLATE RDV_DATE RDV_DOES RDV_TRUCK RDV_BON RDV_BOX RDV_TWICE RDV_UNDER RDV_CUSTOMS RDV_GONE RDV_HERE "
@@ -634,6 +634,34 @@ test "an hour is read as Excel keeps it and as it is typed" {
         assert (pistology.trucks.time_of(c.0) ?? -1) == c.1
     }
     for bad in ["", "soon", "24:00", "10:75", "46379", "-1", "99999999999", "10.3", "1430", "10 35", "10-35", "2:30 - 3:00 PM"] { assert pistology.trucks.time_of(bad).is_none() }
+}
+
+test "the file's statuses decide where the trucks are, and the clock goes on from there" {
+    let list: Vec<pistology.trucks.Visit> = []
+    for i in 0..12 { list.push(visit("${10 + i}-A-99", "2026-12-23 10:${10 + i * 4}", "PXLU1234560", "Delivery")) }
+    for p in [(0u64, "left"), (1, "left"), (2, "inside"), (3, "preparing"), (4, "inside"), (6, "arrived"), (7, "arrived")] { list[p.0].status = p.1.clone() }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    let now = v[7].due
+    for i in 0..12 { assert v[i].since == now && v[i].steps.len() == 6 }
+    // Gone, at the zones, in line, late, and still to come.
+    assert v[0].stage == 4 && v[0].steps[5] <= now
+    for i in 2..5 { assert v[i].steps[4] == now && v[i].steps[5] == now + pistology.trucks.STAY }
+    assert v[3].zone == 0 && v[3].place == 0
+    assert v[6].steps[0] == v[6].due && v[6].steps[1] == now && v[7].steps[1] == now + 120 && v[5].steps[0] == now + 60 && v[5].steps[1] == now + 240
+    assert v[8].steps[0] == v[8].due && visit_codes(y).contains("RDV_LATE")
+    // One truck entered hours early does not make all the others late.
+    for i in 0..12 { list[i].status = if i == 11 { "left" } else { "booked" } }
+    let early = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert early.visits[0].since == early.visits[0].due && !visit_codes(early).contains("RDV_LATE")
+    // The words of the history screen.
+    let head = ["Date", "Heure", "Matricule", "Conteneur", "Statut"]
+    let t = pistology.xlsx.Table { name: "Rendez-vous", columns: [] }
+    for h in head { t.columns.push(pistology.xlsx.Column { title: h.clone(), wide: 9 }) }
+    for w in ["Preparing", "Unloading", "En chargement", "Chargement", "Arriving"] { t.rows.push(["23/12/2026", "10:00", "1-A-${t.rows.len() + 10}", "PXLU1234560", w.clone()]) }
+    let words: str = ""
+    for x in pistology.stock.open(pistology.xlsx.write([t])).visits { words = "$words${x.status} ${x.does}," }
+    assert words == "preparing ,preparing Reception,preparing Delivery,booked Delivery,arrived ,"
 }
 
 test "plates that differ by an Arabic letter are different trucks" {
