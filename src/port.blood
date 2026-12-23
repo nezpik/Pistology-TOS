@@ -5,8 +5,11 @@ namespace pistology.port
 /// Deck level of the quays. A history of the port gives +6.15 m for its -9 m quay; the others are
 /// taken to be the same.
 const QUAY_TOP: f64 = 6.15
-/// Predicted spring tides reach about this far above datum.
-pub const HIGH_TIDE: f64 = 3.3
+/// Tides in the port's operating regulation, article 4: low and high water at springs, and the high
+/// water every tide reaches, at neaps.
+const LOW_WATER: f64 = 0.4
+const NEAP_HIGH: f64 = 2.94
+const SPRING_HIGH: f64 = 3.95
 /// Water wanted under the keel, as a share of the draught. A common rule of thumb, not port rules.
 const KEEL_SHARE: f64 = 0.1
 /// Quay wanted beyond the ship's length for its lines.
@@ -40,8 +43,9 @@ priv fn quay(i: u64) -> Quay {
     else { Quay { at: P { x: -1831.3, y: 507.7 }, dir: P { x: 0.0 - ALONG.x, y: 0.0 - ALONG.y }, length: 655.0 } }
 }
 
-/// A berth as published. `quay` and `from` place it: no source maps the berth numbers, so they
-/// follow from the order they are listed in and the lengths, which match the quays to 1 or 2 %.
+/// A berth as the port authority (ANP) lists it, with the extension of the north quay added. `quay`
+/// and `from` place it. No source maps the numbers, so they follow from the order of the list and the
+/// lengths: the east and west quays match to 1 %, the north one is 36 m longer than its berths.
 pub struct Berth {
     pub id: str
     pub name: str
@@ -55,9 +59,9 @@ pub struct Berth {
 pub fn berths() -> Vec<Berth> {
     [
         Berth { id: "north", name: "Quai Nord", cargo: "Containers, citrus, cruise ships", length: 462.0, depth: 10.5, quay: 1, from: 18.0 },
-        Berth { id: "12-14", name: "Berths 12 to 14", cargo: "Dry bulk, citrus, general cargo", length: 500.0, depth: 10.5, quay: 0, from: 0.0 },
-        Berth { id: "roro", name: "Ro-Ro berth", cargo: "Ro-Ro, citrus, general cargo", length: 160.0, depth: 10.5, quay: 0, from: 505.0 },
-        Berth { id: "17-18", name: "Berths 17 and 18", cargo: "Cereals, minerals, liquid food bulk", length: 320.0, depth: 15.0, quay: 2, from: 0.0 },
+        Berth { id: "12-14", name: "Berths 12 to 14", cargo: "Coal, citrus, general cargo, cruise ships", length: 500.0, depth: 10.5, quay: 0, from: 0.0 },
+        Berth { id: "roro", name: "Ro-Ro berth", cargo: "Ro-Ro, citrus, general cargo, cruise ships", length: 160.0, depth: 10.5, quay: 0, from: 505.0 },
+        Berth { id: "17-18", name: "Berths 17 and 18", cargo: "Cereals, ores, liquid food bulk, cruise ships", length: 320.0, depth: 15.0, quay: 2, from: 0.0 },
         Berth { id: "west", name: "West terminal", cargo: "New multipurpose quay", length: 336.0, depth: 15.5, quay: 2, from: 319.0 },
     ]
 }
@@ -94,17 +98,20 @@ pub fn fits(loa: f64, draft: f64, tide: f64) -> Vec<Fit> {
         if loa > b.length {
             level = "error"
             verdict = "Too long by ${metres(loa - b.length)}"
-        } else if need > HIGH_TIDE {
+        } else if need > SPRING_HIGH {
             level = "error"
-            verdict = "Too deep: ${metres(need)} of tide needed"
-        } else if need > 0.05 {
+            verdict = "Too deep: wants ${metres(need)} of tide"
+        } else if need > NEAP_HIGH {
+            level = "warn"
+            verdict = "Spring tides only: needs ${metres(need)}"
+        } else if need > LOW_WATER {
             level = "warn"
             verdict = "Needs ${metres(need)} of tide"
         } else if loa + LINE_ROOM > b.length {
             level = "warn"
             verdict = "Only ${metres(b.length - loa)} to spare for lines"
         }
-        out.push(Fit { id: b.id.clone(), name: b.name.clone(), cargo: b.cargo.clone(), length: b.length, depth: b.depth, level, verdict, tide: pistology.round2(need), under_keel: pistology.round2(under) })
+        out.push(Fit { id: b.id.clone(), name: b.name.clone(), cargo: b.cargo.clone(), length: b.length, depth: b.depth, level, verdict, tide: if need > LOW_WATER { pistology.round2(need) } else { 0.0 }, under_keel: pistology.round2(under) })
     }
     move out
 }
@@ -443,7 +450,7 @@ priv fn Quay.spot(c: Quay, along: f64, aside: f64) -> P { go(go(c.at, c.dir, alo
 priv fn Quay.slab(c: Quay, a: f64, z: f64, w: f64) -> Vec<P> { [c.spot(a, w), c.spot(z, w), c.spot(z, 0.0 - w), c.spot(a, 0.0 - w)] }
 
 /// Another vessel to scale, in grey. Only its length and beam are real.
-priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, beam: f64) {
+priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, beam: f64, boxes: bool) {
     let c = Quay { at: go(go(on.at, on.dir, mid), right(on.dir), 0.0 - beam / 2.0 - FENDER), dir: on.dir, length: loa }
     let h = loa / 2.0
     let b = beam / 2.0
@@ -457,7 +464,7 @@ priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, bea
     s.raise(q, c.slab(0.0 - h * 0.84, 0.0 - h * 0.84 + 13.0, b * 0.8), 6.5, 31.0, HOUSE, HOUSE)
     let m = 0.0 - h * 0.84 + 15.0
     while m + 12.2 < h * 0.7 {
-        s.raise(q, c.slab(m, m + 12.2, b * 0.96), 7.5, 7.5 + 2.6 * (1 + d.roll(4)).to_f64(), CARGO, CARGO)
+        s.raise(q, c.slab(m, m + 12.2, b * 0.96), 7.5, if boxes { 7.5 + 2.6 * (1 + d.roll(4)).to_f64() } else { 8.6 }, CARGO, CARGO)
         m += 14.0
     }
 }
@@ -489,9 +496,10 @@ pub fn scene(which: u64, turned: bool, loa: f64, beam: f64, mid: f64, freeboard:
     s.town(q)
     s.furniture(q)
     s.terminal(q, n == 0)
-    // Two ships of sizes linked to the port, wherever this one is not.
-    if n != 0 { s.neighbour(q, quay(1), 249.0, 222.0, 30.0) }
-    if n != 1 { s.neighbour(q, quay(0), 100.0, 148.0, 23.0) }
+    // Three ships that called in 2026, where this one is not: MSC Olia, CMA CGM Dakhla, Pan Topaz.
+    if n != 0 { s.neighbour(q, quay(1), 249.0, 231.0, 32.0, true) }
+    if n != 1 { s.neighbour(q, quay(0), 100.0, 152.0, 24.0, true) }
+    if n != 3 { s.neighbour(q, quay(2), 160.0, 230.0, 32.0, false) }
     s.moor(q, b, turned, loa, beam, freeboard)
     // The dredged floor under the ship.
     s.block(q, quay(b.quay), middle(b, loa), 0.0 - beam / 2.0 - 4.0, 0.0 - b.depth - 1.0, [loa + 20.0, 1.0, beam + 8.0], [0.46, 0.4, 0.28])

@@ -60,9 +60,9 @@ const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
 let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
 let renderer;
-const harbour = { on: false, berth: 0, turned: false, tide: 2, scene: null };
-// Container ships named or listed for Agadir in public sources, longest first. See the README.
-const SEEN = [['Listed on VesselFinder', 223, 32], ['MSC Cordelia III, expected October 2026', 222, 30], ['Listed on VesselFinder', 172, 27], ['Former CMA CGM Agadir', 148, 23]];
+const harbour = { on: false, berth: 0, turned: false, tide: 2.2, scene: null };
+// Ships in the port authority's list of authorised movements at Agadir, 14 February to 23 December 2026.
+const CALLED = [['Costa Fortuna', 'cruise ship', 1, 272, 36], ['MSC Alabama III', 'container ship', 1, 243, 32], ['MSC Nederland III', 'container ship', 1, 237, 32], ['MSC Olia', 'container ship', 1, 231, 32], ['Pan Topaz', 'bulk carrier', 1, 230, 32], ['MSC Cordelia III', 'container ship', 2, 222, 30], ['Songa Panther', 'container ship', 4, 172, 29], ['Ghana Express', 'reefer', 4, 158, 25], ['CMA CGM Dakhla', 'container ship', 6, 152, 24], ['Rix Onyx', 'dry cargo', 15, 90, 15]];
 
 // ---- Colour ----
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -258,7 +258,7 @@ function portPanel() {
   const keel = el('p', { className: 'keel' });
   const under = v => { keel.textContent = v < 0 ? `Aground by ${m(-v)} now` : `${m(v)} under the keel now`; keel.className = 'keel ' + (v < 0 ? 'error' : v < L.draft * .1 ? 'warn' : 'good'); };
   under(f.under_keel);
-  const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: 0, max: 3.6, step: .1, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[harbour.berth].under_keel); setTide(); } });
+  const out = el('output', {}, m(harbour.tide)), tide = el('input', { type: 'range', id: 'tide', min: .4, max: 3.95, step: .05, value: harbour.tide, oninput: () => { harbour.tide = +tide.value; out.textContent = m(harbour.tide); under(core.fit(L.loa, L.draft, harbour.tide)[harbour.berth].under_keel); setTide(); } });
   const draught = el('input', { type: 'number', id: 'draught', min: 2, max: num(L.depth - 1, 1), step: .1, value: L.draft.toFixed(1), onchange: () => { const v = +draught.value; if (v >= 2 && v <= L.depth - 1) { L.draft = v; renderer.setShip(L); setHarbour(); } drawPanel(); } });
   const turn = el('button', { onclick: () => { harbour.turned = !harbour.turned; setHarbour(); look('iso'); drawPanel(); } }, 'Turn the ship');
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
@@ -267,9 +267,9 @@ function portPanel() {
     el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, 'Tide'), tide, out, el('label', { htmlFor: 'draught' }, 'Draught'), draught, el('span', {}, 'm')),
     el('p', { className: 'note' }, 'A BAPLIE does not carry the draught. It starts as an estimate, so enter the real one.'),
     el('h3', {}, 'Berths'), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === harbour.berth ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, b.name), el('span', { className: b.level }, b.verdict), el('small', {}, `${num(b.length)} m long, ${m(b.depth)} deep`))),
-    el('h3', {}, 'Container ships linked to Agadir'), el('table', {}, ...[['Ship', 'Length', 'Beam'], ...SEEN.map(s => [s[0], s[1] + ' m', s[2] + ' m']), ['This ship', num(L.loa) + ' m', num(L.beam) + ' m']].map((r, i) => el('tr', { className: i > SEEN.length ? 'own' : '' }, ...r.map(c => el(i ? 'td' : 'th', {}, c))))),
-    L.loa > 223.5 ? el('p', { className: 'note warn' }, 'Longer than any container ship found for this port. Ask the harbour master.') : null,
-    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel and tides up to 3.3 m. Berth positions, building heights, cranes, yard stacks and the two grey ships are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berth figures: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), ' and the press.')].filter(Boolean);
+    el('h3', {}, 'Ships that called in 2026'), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || 'This ship', 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, r[1])), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, c)))))),
+    L.loa > 243.5 ? el('p', { className: 'note warn' }, 'Longer than the longest container ship found in the 2026 calls. Ask the harbour master.') : null,
+    el('p', { className: 'note' }, 'Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m. The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale. Where they lie, the building heights, cranes and yard stacks are illustrative. Not for navigation. Outline © ', link('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. Berths, tides and calls: ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
 function showHarbour(on) { harbour.on = on; if (on) tab = 'port'; else if (cam.dist > 700) look('iso'); setHarbour(); drawPanel(); }
 

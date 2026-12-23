@@ -305,6 +305,9 @@ test "a ship fits a berth by length, draught and tide" {
     assert f[0].level == "warn" && f[0].tide == 0.5 && f[0].under_keel == 1.5
     assert f[2].level == "error" && f[2].verdict == "Too long by 62.0 m"
     assert f[3].level == "good" && f[4].level == "good"
+    // Spring low water covers the first 0.4 m; neap high water stops at 2.94 m.
+    assert pistology.port.fits(222.0, 9.9, 1.0)[0].verdict == "Fits at any tide"
+    assert pistology.port.fits(222.0, 12.4, 1.0)[0].verdict == "Spring tides only: needs 3.1 m"
     // 14 m of draught wants 4.9 m over the 10.5 m berths, more than any tide gives.
     assert pistology.port.fits(222.0, 14.0, 0.0)[0].level == "error"
     assert pistology.port.fits(330.0, 12.0, 0.0)[4].verdict == "Only 6.0 m to spare for lines"

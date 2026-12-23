@@ -45,11 +45,13 @@ i.sw{flex:none;width:13px;height:13px;border-radius:2px;display:inline-block}
 .set2 input{width:100%}
 .set2 input[type=range]{padding:0;border:0;background:none;accent-color:var(--key)}
 #panel .berth{display:grid;grid-template-columns:1fr auto;gap:0 10px}
+.berth span{white-space:normal;text-align:right}
 .berth small{grid-column:1/-1;color:var(--soft);font-size:13px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--soft);font-weight:400}
 td,th{padding:4px 8px;border-bottom:1px solid var(--line)}
 td:nth-child(n+2),th:nth-child(n+2){text-align:right;white-space:nowrap}
+td small{display:block;color:var(--soft)}
 .own td{font-weight:600}
 a{color:var(--info)}
 .note.warn{color:var(--warn)}
