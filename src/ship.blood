@@ -39,6 +39,8 @@ pub struct Ship {
     pub parts: Vec<Part> = []
     /// Forward bays that share a 40 ft position with the next odd bay aft.
     pub joined: Vec<u64> = []
+    /// Bays whose 20 ft boxes lie across the ship.
+    pub across: Vec<u64> = []
 }
 
 pub struct BadShip { pub why: str }

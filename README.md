@@ -1,6 +1,6 @@
 # Pistology
 
-A 3D viewer for BAPLIE bayplans. Open a BAPLIE file and see the ship with every container in its cell. Import the ship plan and the stow is checked against the real slots, reefer plugs and stack limits.
+A 3D viewer for container ship bayplans. Open a BAPLIE file or a MACS3 load report and see the ship with every container in its cell. Import the ship plan and the stow is checked against the real slots, reefer plugs and stack limits.
 
 **To use it, open [`dist/pistology.html`](dist/pistology.html) in a browser.** It is one file, needs no server or install, and sends nothing anywhere. It starts with sample data. Drop your own files on the page.
 
@@ -9,16 +9,30 @@ A 3D viewer for BAPLIE bayplans. Open a BAPLIE file and see the ship with every 
 | File | Format |
 | --- | --- |
 | Bayplan | BAPLIE 2.x (D.95B) and 3.x (D.13B) |
-| Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON |
+| Load report | PDF saved from the MACS3 loading computer |
+| Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON, or a load report of the same ship |
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
 
 Without a ship plan, the hull is estimated from the cargo. It is a sketch for orientation, not the vessel's lines. `examples/` has two port calls of a made-up ship, the first at Agadir, with its ship plan, and two smaller ships coming to Agadir.
 
+### Load reports
+
+The bay plan in a MACS3 load report is a drawing, so the viewer reads the boxes back out of the lines and colours.
+
+- **From the drawing:** cell, length, high-cube, reefer, loading and discharge port, and weight to the whole tonne for what is loaded at this port. Also the ship's slots, so no separate ship plan is needed.
+- **From the lists:** numbers, types, weights and set temperatures of the reefers. The dangerous goods list is read the same way, but has not been tried on a report that has any.
+- **Checked:** the count per bay, sizes, reefers and total weight are compared with the report's own figures. A difference is shown as a warning.
+- **Not in the report:** numbers of the other containers, stack weight limits, reefer plugs, the ship's length and draught, and anything but place and size for cargo that was on board already. That cargo is shown in grey and left out of the weight and restow checks.
+- **Worked out:** empties, when the number of very light units equals the report's count, and the deckhouse, placed at the engine room. The hull is still an estimate.
+
+It was built against one report, version 1.1.76. Other versions or layouts may read partly or not at all. Scans cannot be read. To add numbers and ports for the rest, open the BAPLIE and import the report as its ship plan, or drop both together.
+
 ## What it does
 
 - Colours units by discharge port, weight, type, carrier, dangerous goods, check result or change.
 - Lists stow faults. Click one to see its containers through the stow. Save the list as CSV.
+- Finds a container by number, or a cell such as `060102`.
 - Shows bay plans, free slots, and weight by side and by bay.
 - Steps through the voyage: pick a port to see what is left on board, or reorder the ports and see which units then block others.
 - Has a dark and a light mode, and remembers the choice.
@@ -68,6 +82,7 @@ The fit check compares length with the quay, and draught plus 10% with the depth
 - **Stow:** unsupported units, 20 ft on 40 ft, stowed on an overheight unit, heavy on light, units blocking an earlier port.
 - **Dangerous goods:** class pairs from the general segregation table (IMDG 7.2.4), with subsidiary risks and a simplified distance rule. Limited quantities are left out. It does not read the entry for each UN number.
 - **With a ship plan:** slot exists and takes the length, reefer plug, stack weight.
+- **From a load report:** whether the reading adds up, and units above the drawn stack outline.
 
 These are screening checks. They do not cover stability, lashing or strength, and do not replace the loading computer or the dangerous goods manifest.
 
@@ -91,4 +106,5 @@ dist/pistology check plan.edi ship.json   # lists faults
 dist/pistology port plan.edi ship.json    # berths of Agadir it fits
 dist/pistology diff before.edi after.edi
 dist/pistology json plan.edi
+dist/pistology check report.pdf
 ```

@@ -40,6 +40,8 @@ pub struct Document {
     pub error: str = ""
     pub ship_error: str = ""
     pub version: str = ""
+    /// The plan came from a load report, not a BAPLIE.
+    pub report: bool = false
     pub vessel: str = ""
     pub imo: str = ""
     pub voyage: str = ""
@@ -76,14 +78,31 @@ priv fn totals(p: pistology.Plan) -> Totals {
 }
 
 pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
-    let p = try { pistology.baplie.parse(edi)? } catch {
-        pistology.baplie.NotBaplie { why } => return Document { ok: false, error: why.clone() }
-    }
-    if p.units.is_empty() { return Document { ok: false, error: "This BAPLIE holds no stowed units." } }
+    let p = pistology.Plan {}
     let ship = pistology.ship.Ship {}
     let ship_error: str = ""
     let ship_plan: str = ""
-    if ship_json.len() > 0 {
+    try {
+        if pistology.pdf.is_pdf(edi) {
+            // A load report draws the slots around its cargo, so it is its own ship plan.
+            let r = pistology.macs3.parse(edi)?
+            p = r.plan
+            ship = r.ship
+        } else { p = pistology.baplie.parse(edi)? }
+    } catch {
+        pistology.baplie.NotBaplie { why } => return Document { ok: false, error: why.clone() },
+        pistology.macs3.NotReport { why } => return Document { ok: false, error: why.clone() },
+    }
+    if p.units.is_empty() { return Document { ok: false, error: "This BAPLIE holds no stowed units." } }
+    if pistology.pdf.is_pdf(ship_json) {
+        try {
+            let r = pistology.macs3.parse(ship_json)?
+            ship = r.ship
+            ship_plan = r.plan.vessel.clone()
+        } catch {
+            pistology.macs3.NotReport { why } => { ship_error = why.clone() }
+        }
+    } else if ship_json.len() > 0 {
         try {
             ship = pistology.ship.parse(ship_json)?
             ship_plan = if !ship.name.is_empty() { ship.name.clone() } else if !ship.class.is_empty() { ship.class.clone() } else { "Ship plan" }
@@ -122,6 +141,7 @@ pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
     Document {
         ship_error
         version: p.version.clone()
+        report: p.report
         vessel: p.vessel.clone()
         imo: p.imo.clone()
         voyage: p.voyage.clone()
@@ -157,6 +177,9 @@ pub struct Diff {
 }
 
 pub fn compare(before: [u8], after: [u8]) -> Diff {
+    if pistology.pdf.is_pdf(before) || pistology.pdf.is_pdf(after) {
+        return Diff { ok: false, error: "A load report gives few container numbers, so it cannot be compared. Use two BAPLIE files." }
+    }
     try {
         let a = pistology.baplie.parse(before)?
         let b = pistology.baplie.parse(after)?

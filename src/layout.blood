@@ -6,6 +6,8 @@ pub const PITCH_Z: f64 = 2.5
 pub const BOX_W: f64 = 2.44
 pub const TIER_H: f64 = 2.59
 pub const TANK_TOP: f64 = 1.9
+/// From one box to the next where they lie across the ship.
+const PITCH_ACROSS: f64 = 6.2
 const JOINED_GAP: f64 = 0.08
 const BAY_GAP: f64 = 1.5
 
@@ -51,6 +53,8 @@ pub struct Layout {
     pub hull: Mesh
     /// Plan slots with no container: bay, row, tier, x, y, z, plug (0 or 1) each.
     pub empty: Vec<f64> = []
+    /// Bays whose boxes lie across the ship.
+    pub across: Vec<u64> = []
     pub slot_count: u64 = 0
 }
 
@@ -149,8 +153,52 @@ priv fn mean_x(chain: Vec<Bay>, bays: Vec<u64>) -> f64 {
     if n > 0.0 { sum / n } else { 0.0 }
 }
 
+/// Where the deck stow stands. A bay that has a tier under the usual first one, as over an engine room,
+/// has no hatch cover: its boxes stand on the deck itself.
+priv struct Deck {
+    y: f64
+    first: u64
+    bare: Map<u64, u64>
+}
+
+/// How far the usual deck stow stands above the deck.
+const COVER_H: f64 = 1.5
+
+priv fn decks(p: pistology.Plan, ship: pistology.ship.Ship) -> Deck {
+    let d = Deck { y: 0.0, first: 82, bare: Map.new() }
+    for u in p.units {
+        if pistology.on_deck(u.tier) { d.first = std.num.min(d.first, u.tier) }
+    }
+    if ship.slots.is_empty() { return d }
+    let first: Map<u64, u64> = Map.new()
+    let holds: Set<u64> = Set.new()
+    for s in ship.slots {
+        if pistology.on_deck(s.tier) { first.insert(s.bay, std.num.min(first.lookup(s.bay) ?? 999, s.tier)) } else { holds.insert(s.bay) }
+    }
+    let usual: u64 = 999
+    let lowest: u64 = d.first
+    first.for_each { bay, tier =>
+        lowest = std.num.min(lowest, tier)
+        if holds.contains(bay) { usual = std.num.min(usual, tier) }
+    }
+    if usual == 999 {
+        d.first = lowest
+        return d
+    }
+    d.first = usual
+    first.for_each { bay, tier =>
+        if tier < usual { d.bare.insert(bay, tier) }
+    }
+    move d
+}
+
+/// The height a bay's deck stow starts from, and the tier that stands there.
+priv fn Deck.of(d: Deck, bay: u64) -> (f64, u64) {
+    if d.bare.lookup(bay) is .Some(t) { (d.y - COVER_H, t) } else { (d.y, d.first) }
+}
+
 /// Stacks the units on their real heights: a high-cube lifts everything above it.
-priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, deck_y: f64, first_deck: u64) {
+priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, d: Deck, across: Vec<u64>) {
     let order: Vec<u64> = []
     for i in 0..p.units.len() { order.push(i) }
     order.sort_by { a, b => p.units[a].height_key().cmp(p.units[b].height_key()) }
@@ -168,8 +216,7 @@ priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, deck
         let row = p.units[i].row
         let tier = p.units[i].tier
         let deck = pistology.on_deck(tier)
-        let base = if deck { deck_y } else { TANK_TOP }
-        let first: u64 = if deck { first_deck } else { 2 }
+        let (base, first) = if deck { d.of(bays[0]) } else { (TANK_TOP, 2u64) }
         let y = base
         let rows = p.units[i].covers()
         let columns: Vec<u64> = []
@@ -193,8 +240,11 @@ priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, deck
         p.units[i].y = pistology.round2(y + h / 2.0)
         let z: f64 = 0.0
         for r in rows { z += row_z(r, centre.of(bays[0], tier)) }
+        let lies = across.contains(p.units[i].bay)
+        if lies { z *= PITCH_ACROSS / PITCH_Z }
         p.units[i].z = pistology.round2(z / rows.len().to_f64())
         p.units[i].l = if p.units[i].real_l > 0.0 { p.units[i].real_l } else if feet == 20.0 { CELL_L } else if feet == 40.0 { 12.19 } else { pistology.round2(feet * 0.3048) }
+        if lies { std.mem.swap(mut p.units[i].l, mut p.units[i].w) }
     }
 }
 
@@ -314,23 +364,22 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
 
     // Tiers in the hold set the depth of the ship.
     let hold_top: u64 = 8
-    let first_deck: u64 = 82
     for u in p.units {
-        if pistology.on_deck(u.tier) { first_deck = std.num.min(first_deck, u.tier) }
-        else { hold_top = std.num.max(hold_top, u.tier) }
+        if !pistology.on_deck(u.tier) { hold_top = std.num.max(hold_top, u.tier) }
     }
     for s in ship.slots {
-        if pistology.on_deck(s.tier) { first_deck = std.num.min(first_deck, s.tier) }
-        else { hold_top = std.num.max(hold_top, s.tier) }
+        if !pistology.on_deck(s.tier) { hold_top = std.num.max(hold_top, s.tier) }
     }
+    let deck = decks(p, ship)
     // Nominal height, or that of the tallest hold column when it is all high-cubes.
     let hold_h = ((hold_top + 1) / 2).to_f64() * 2.72
-    place_units(mut p, chain, centre, 0.0, first_deck)
+    place_units(mut p, chain, centre, deck, ship.across)
     for u in p.units {
         if !pistology.on_deck(u.tier) { hold_h = std.f64.max(hold_h, u.y + u.h / 2.0 - TANK_TOP) }
     }
     let depth = TANK_TOP + hold_h - 0.6
     let deck_y = depth + 1.8
+    deck.y = deck_y
 
     // Walk aft from the bow.
     let at: f64 = 0.0
@@ -340,8 +389,9 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
         for q in parts {
             if q.bay == bay && !q.aft { at -= q.metres + 1.0 }
         }
-        chain[i].x = at - CELL_L / 2.0
-        at -= CELL_L + (if chain[i].joined { JOINED_GAP } else { BAY_GAP })
+        let long = if ship.across.contains(bay) { BOX_W } else { CELL_L }
+        chain[i].x = at - long / 2.0
+        at -= long + (if chain[i].joined { JOINED_GAP } else { BAY_GAP })
         for q in parts {
             if q.bay == bay && q.aft {
                 solids.push(Solid { kind: q.kind.clone(), x: at - q.metres / 2.0, y: 0.0, z: 0.0, l: q.metres - 1.0, h: 0.0, w: 0.0 })
@@ -357,7 +407,7 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
     for c in mut chain { c.x = pistology.round2(c.x + shift) }
     for s in mut solids { s.x = s.x + shift }
 
-    place_units(mut p, chain, centre, deck_y, first_deck)
+    place_units(mut p, chain, centre, deck, ship.across)
 
     let cells: Vec<(f64, f64, u64)> = []
     let top: f64 = deck_y + 4.0 * TIER_H
@@ -377,12 +427,12 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
     let empty: Vec<f64> = []
     for s in ship.slots {
         let x = chain[s.bay / 2].x
-        let z = pistology.round2(row_z(s.row, centre.of(s.bay, s.tier)))
+        let z = pistology.round2(row_z(s.row, centre.of(s.bay, s.tier)) * (if ship.across.contains(s.bay) { PITCH_ACROSS / PITCH_Z } else { 1.0 }))
         cells.push((x, z, s.tier))
         if taken.contains(pistology.cell_key(s.bay, s.row, s.tier)) { continue }
-        let deck = pistology.on_deck(s.tier)
-        let level = if deck { (s.tier - first_deck) / 2 } else { (s.tier - (if s.tier < 2 { s.tier } else { 2 })) / 2 }
-        let y = (if deck { deck_y } else { TANK_TOP }) + level.to_f64() * TIER_H + TIER_H / 2.0
+        let (foot, first) = if pistology.on_deck(s.tier) { deck.of(s.bay) } else { (TANK_TOP, 2u64) }
+        let level = if s.tier > first { (s.tier - first) / 2 } else { 0 }
+        let y = foot + level.to_f64() * TIER_H + TIER_H / 2.0
         for v in [s.bay.to_f64(), s.row.to_f64(), s.tier.to_f64(), x, pistology.round2(y), z, if s.plug { 1.0 } else { 0.0 }] { empty.push(v) }
     }
     let half: f64 = 6.0
@@ -397,6 +447,7 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
         bow: pistology.round2(shift + fore)
         stern: pistology.round2(shift + fore - loa)
         hull: Mesh { vertices: [], indexes: [] }
+        across: ship.across.clone()
         slot_count: ship.slots.len()
     }
 
@@ -425,9 +476,10 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
         let n = needs_at(cells, mid, 7.5)
         let w = std.f64.max(n.deck, std.f64.max(n.high, n.low)) * 2.0
         if w < 2.0 { continue }
-        let len = chain[i].x - aft_x + CELL_L
-        solids.push(Solid { kind: "hatch", x: mid, y: pistology.round2(deck_y - 0.55), z: 0.0, l: pistology.round2(len), h: 0.9, w: pistology.round2(w - 0.2) })
-        if n.deck > 1.0 {
+        let lies = ship.across.contains(chain[i].bay)
+        let len = chain[i].x - aft_x + (if lies { BOX_W } else { CELL_L })
+        if !deck.bare.contains(chain[i].bay) { solids.push(Solid { kind: "hatch", x: mid, y: pistology.round2(deck_y - 0.55), z: 0.0, l: pistology.round2(len), h: 0.9, w: pistology.round2(w - 0.2) }) }
+        if n.deck > 1.0 && !lies {
             solids.push(Solid { kind: "lashing", x: pistology.round2(aft_x - CELL_L / 2.0 - BAY_GAP / 2.0), y: pistology.round2(deck_y + 1.4), z: 0.0, l: 0.5, h: 4.6, w: pistology.round2(n.deck * 2.0) })
         }
     }

@@ -469,3 +469,139 @@ test "the visiting feeders open cleanly and are bound for Agadir" {
         for f in d.findings { assert f.code != "CHECK_DIGIT" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" }
     }
 }
+
+// A made-up load report, drawn the way MACS3 draws one: a pair of bays with a hold and a deck.
+priv fn say_at(x: f64, y: f64, size: f64, text: str) -> str {
+    "BT\n/F1 $size Tf\n1 0 0 1 $x $y Tm [ (${text.replace("(", "\\(").replace(")", "\\)")}) ] TJ\n ET\n"
+}
+priv fn upright(x: f64, y: f64, h: f64) -> str { "$x ${y + h} m\n$x $y l\ns\n" }
+priv fn stack(x: f64, y: f64, h: f64) -> str { upright(x, y, h).concat(upright(x + 14.0, y, h)) }
+priv fn patch(colour: str, x: f64, y: f64, w: f64, h: f64) -> str {
+    "$colour rg\n$x ${y + h} m\n$x $y l\n${x + w} $y l\n${x + w} ${y + h} l\nf\ns\n"
+}
+
+const RED: str = "1.0 0.0 0.0"
+const OLD: str = "0.82745 0.82745 0.82745"
+
+/// Row 2 is at `x`, row 1 to its right. Tiers are 8 high: 02 at 20, 04 at 28, 82 at 50, 84 at 58.
+priv fn report_bay(x: f64, title: str, first: bool) -> str {
+    let s = say_at(x + 5.0, 100.0, 7.0, title)
+    for t in [("82", 50.0f64), ("84", 58.0), ("02", 20.0), ("04", 28.0)] { s.push(say_at(x - 12.0, t.1 + 2.112, 6.6, t.0)) }
+    for grey in [true, false] {
+        s.push(if grey { "0.82745 0.82745 0.82745 RG\n" } else { "0.0 0.0 0.0 RG\n" })
+        for c in [x, x + 14.0] {
+            s.push(stack(c, 50.0, 16.0))
+            s.push(stack(c, 20.0, 16.0))
+        }
+    }
+    s.push(patch("0.5451 0.0 0.0", x, 45.0, 28.0, 1.6))
+    // Row 1 on deck: a 40 ft high-cube reefer. Row 1 in the hold: a 40 ft unit from before.
+    s.push(if first { patch(RED, x + 14.0, 50.0, 14.0, 9.0) } else { patch("1.0 1.0 1.0", x + 17.0, 50.0, 9.0, 9.0) })
+    s.push(patch("1.0 1.0 1.0", x + 14.6, 20.6, 12.8, 6.8))
+    s.push(patch(OLD, x + 14.0, 20.0, 14.0, 8.0))
+    // Row 2 in the hold: 20 ft from before, then on deck a 20 ft unit loaded here, both ahead only.
+    if first {
+        s.push(patch(OLD, x, 20.0, 14.0, 8.0))
+        s.push(patch(RED, x, 50.0, 14.0, 8.0))
+    }
+    s.push(patch(OLD, x + 14.0, 20.0, 14.0, 8.0))
+    if first {
+        s.push(say_at(x + 16.0, 56.0, 3.9, "30"))
+        s.push(say_at(x + 16.0, 53.0, 3.9, "AGA"))
+        s.push(say_at(x + 16.0, 51.0, 3.9, "APM"))
+        s.push("${x + 28.0} 54.5 m\n${x + 28.0} 57 ${x + 25.0} 59 ${x + 21.0} 59 c\n${x + 14.0} 59 ${x + 14.0} 50 ${x + 21.0} 50 c\ns\n")
+        s.push(patch(OLD, x, 20.0, 14.0, 8.0))
+    }
+    s.push(say_at(x + 5.2, 80.0, 6.6, "2"))
+    if first {
+        s.push(say_at(x + 3.0, 55.0, 3.9, "2"))
+        s.push(say_at(x + 3.0, 53.0, 3.9, "AGA"))
+        s.push(say_at(x + 3.0, 51.0, 3.9, "APM"))
+    }
+    s.push(say_at(x + 5.2, 5.0, 6.6, "2"))
+    s.push(say_at(x + 19.2, 80.0, 6.6, "1"))
+    s.push(say_at(x + 19.2, 5.0, 6.6, "1"))
+    s.push(say_at(x + 40.0, 101.0, 4.0, if first { "1/1" } else { "0/1" }))
+    s
+}
+
+priv fn report_pdf(total: str, cut: bool) -> Vec<u8> {
+    let plan = patch(RED, 10.0, 120.0, 13.0, 7.0).concat(say_at(24.0, 120.0, 8.25, "ESAPM"))
+    plan.push(report_bay(30.0, "01 (02)  (H1)", true))
+    plan.push(report_bay(130.0, "03 (02)  (H1)", false))
+    let list = "BT\n/F3 7 Tf\n1 0 0 1 8 560 Tm [(seacos) -278 (MACS3) -278 (by) -278 (Navis) ] TJ\n1 0 0 1 8 551 Tm [(TEST) -278 (SHIP) -278 (\\(ABC-1\\)) ] TJ\n1 0 0 1 8 542 Tm [(TEST) -278 (SHIP) -278 (77.mvoy2) ] TJ\n1 0 0 1 8 530 Tm [(Bayplan) -278 (,) -278 (POL) -278 (=) -278 (MAAGA) ] TJ\nET\n/XO0 Do\n"
+    let col: f64 = 90.0
+    for h in ["20", "40St", "40HC", "N", "F", "E", "RF", "Wt", "TEU"] {
+        list.push(say_at(col - 0.278 * 8.0 * h.len().to_f64(), 400.0, 8.0, h))
+        col += 36.0
+    }
+    list.push(say_at(10.0, 390.0, 8.0, "XYZ"))
+    list.push(say_at(44.0, 390.0, 8.0, "ESAPM"))
+    list.push(say_at(195.0, 390.0, 8.0, "2"))
+    list.push(say_at(10.0, 380.0, 8.0, "Total"))
+    list.push(say_at(44.0, 380.0, 8.0, "Total"))
+    col = 90.0
+    for v in ["1", "0", "1", total.clone(), "1", "1", "1", "32", "3"] {
+        list.push(say_at(col - 0.278 * 8.0 * v.len().to_f64(), 380.0, 8.0, v))
+        col += 36.0
+    }
+    let x: f64 = 10.0
+    for h in [("Position", "020182"), ("POD", "ESAPM"), ("Serial Number", "TEST 000001 0"), ("Type", "4530"), ("Weight", "30.4"), ("Setpoint", "-20.0"), ("MinTemperature", "-20"), ("MaxTemperature", "-20")] {
+        list.push(say_at(x, 300.0, 7.0, h.0))
+        list.push(say_at(x, 289.0, 7.0, h.1))
+        x += 90.0
+    }
+    let packed = std.compress.deflate.deflate_zlib(std.bytes.of_str(plan))
+    // MACS3 does not finish its streams.
+    let n = if cut { packed.len() - 5 } else { packed.len() }
+    let out: Vec<u8> = []
+    let head = "%PDF-1.3\n1 0 obj\n<< /Keywords (Vessel profile: SHIPDATA\\\\77-9074729\\\\x) >>\nendobj\n2 0 obj\n<< /Type /Page /Contents 4 0 R /Resources 3 0 R >>\nendobj\n3 0 obj\n<< /XObject << /XO0 5 0 R >> >>\nendobj\n4 0 obj\n<< /Length ${list.len()} >>\nstream\n$list\nendstream\nendobj\n5 0 obj\n<< /Type /XObject /Subtype /Form /Length $n /Filter /FlateDecode >>\nstream\n"
+    for b in std.bytes.of_str(head) { out.push(b) }
+    for i in 0..n { out.push(packed[i]) }
+    for b in std.bytes.of_str("\nendstream\nendobj\ntrailer\n<< /Info 1 0 R /Root 2 0 R >>\n%%EOF\n") { out.push(b) }
+    move out
+}
+
+test "a load report is read from its drawing, and its totals agree" {
+    for cut in [false, true] {
+        let d = pistology.document.open(report_pdf("2", cut), [], [])
+        assert d.error == "" && d.report
+        assert d.vessel == "TEST SHIP" && d.voyage == "77" && d.port == "MAAGA" && d.imo == "9074729"
+        assert d.units.len() == 4
+        let seen: u64 = 0
+        for u in d.units {
+            let cell = u.cell()
+            if cell == "0020182" {
+                assert u.feet == 40 && u.h == 2.9 && u.kind == "reefer" && u.live && u.id == "TEST0000010" && u.kg == 30400.0
+                assert u.temp == .Some(-20.0) && u.pol == "MAAGA" && u.pod == "ESAPM" && u.carrier == "XYZ" && u.full && u.known
+            } else if cell == "0010282" { assert u.feet == 20 && u.kg == 2000.0 && !u.full && u.known }
+            else if cell == "0020102" { assert u.feet == 40 && !u.known && u.pod == "" }
+            else if cell == "0010202" { assert u.feet == 20 && !u.known }
+            else { continue }
+            seen += 1
+        }
+        assert seen == 4
+        for f in d.findings { assert f.level == "info" || f.code == "CHECK_DIGIT" }
+        if d.layout is .Some(l) { assert l.slot_count == 16 && l.bays.len() == 2 && l.bays[0].joined }
+    }
+}
+
+test "a load report that does not add up says so" {
+    let d = pistology.document.open(report_pdf("5", false), [], [])
+    let said = false
+    for f in d.findings { said = said || (f.code == "MISREAD" && f.level == "warn") }
+    assert d.ok && said
+}
+
+test "a load report serves as the ship plan of a BAPLIE, and other PDFs are refused" {
+    let pdf = report_pdf("2", true)
+    let good = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", "")])), pdf, [])
+    assert good.ok && good.ship_error == "" && good.ship_plan == "TEST SHIP"
+    let away = pistology.document.open(std.bytes.of_str(plan([("0010982", "22G1", 20, "A", "")])), pdf, [])
+    let missing = false
+    for f in away.findings { missing = missing || f.code == "NO_SLOT" }
+    assert missing
+    let other = pistology.document.open(std.bytes.of_str("%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n"), [], [])
+    assert !other.ok && other.error.contains("no bay plan")
+    assert !pistology.document.compare(pdf, pdf).ok
+}

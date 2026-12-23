@@ -60,6 +60,8 @@ pub struct Unit {
     pub dg: Vec<Dg> = []
     pub oog: Oog = Oog {}
     pub remark: str = ""
+    /// False when the file gives only the place and the size.
+    pub known: bool = true
     // Centre and size in metres, set by `pistology.layout`.
     pub x: f64 = 0.0
     pub y: f64 = 0.0
@@ -113,6 +115,8 @@ pub struct Plan {
     pub next_port: str = ""
     pub units: Vec<Unit> = []
     pub blocked: Vec<Blocked> = []
+    /// Read from a load report, which leaves out most numbers and says nothing of the cargo on board before.
+    pub report: bool = false
     pub notes: Vec<Finding> = []
 }
 
@@ -133,6 +137,9 @@ pub fn cell_name(bay: u64, row: u64, tier: u64) -> str {
 }
 
 pub fn Unit.cell(u: Unit) -> str { cell_name(u.bay, u.row, u.tier) }
+
+/// What a finding calls the unit: its number, or its cell when it has none.
+pub fn Unit.name(u: Unit) -> str { if u.id.is_empty() { "The unit in ${u.cell()}" } else { u.id.clone() } }
 
 /// Two decimals are plenty for metres and keep the JSON small.
 pub fn round2(v: f64) -> f64 {

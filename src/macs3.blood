@@ -1,0 +1,661 @@
+/// The load report of the MACS3 loading computer, a PDF. Its bay plan is a drawing: this reads the
+/// boxes back out of it, with the ship's slots, and checks the result against the report's own totals.
+namespace pistology.macs3
+
+pub struct NotReport { pub why: str }
+
+pub struct Report {
+    pub plan: pistology.Plan
+    pub ship: pistology.ship.Ship
+}
+
+/// A box as drawn. `colour` is that of its discharge port, grey for cargo that was on board already.
+@derive(Copy)
+priv struct Shape {
+    x: f64
+    y: f64
+    top: f64
+    colour: u32
+    /// Drawn only to say that a 40 ft unit in the bay ahead reaches in here.
+    plus: bool
+    /// Drawn after the 40 ft units, so 20 ft long.
+    late: bool
+    deck: bool
+    row: u64
+    tier: u64
+}
+
+@derive(Copy)
+priv struct Column { x: f64, y: f64, top: f64, forty: bool }
+
+priv struct Bay {
+    bay: u64
+    /// The even number of the 40 ft position, 0 when the bay stands alone.
+    pair: u64
+    engine: bool
+    counter: str
+    /// Rows by the middle of their column: x, row, on deck.
+    rows: Vec<(f64, u64, bool)>
+    /// Tiers by the foot of their slot: y, tier.
+    tiers: Vec<(f64, u64)>
+    columns: Vec<Column>
+    shapes: Vec<Shape>
+    /// Width of three columns or so: the boxes lie across the ship.
+    across: bool
+}
+
+const GREY: u32 = 0xD3D3D3
+const WHITE: u32 = 0xFFFFFF
+
+priv fn close(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+/// A coordinate to sort by.
+priv fn fine(v: f64) -> i64 { (v * 1000.0).to_i64() }
+
+priv fn count_of(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 9 { return .None }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return .None }
+    }
+    .Some(std.num.parse_u64(s) ?? 0)
+}
+
+/// `05 (06)  (H1)`: the bay, and its 40 ft number or 0.
+priv fn title(s: str) -> Option<(u64, u64)> {
+    let words: Vec<str> = []
+    for w in s.split(" ") {
+        if !w.trim().is_empty() { words.push(w.trim()) }
+    }
+    if words.is_empty() || words.len() > 3 || words[0].len() < 2 { return .None }
+    let bay = count_of(words[0]) ?? 0
+    if bay % 2 == 0 || bay > 199 { return .None }
+    if words.len() == 1 { return .Some((bay, 0)) }
+    if !words[1].starts_with("(") || !words[1].ends_with(")") { return .None }
+    let even = count_of(words[1][1..words[1].len() - 1]) ?? 0
+    if even + 1 == bay || even == bay + 1 { .Some((bay, even)) } else { .None }
+}
+
+priv fn read_bay(marks: Vec<pistology.pdf.Mark>, from: u64, to: u64, bay: u64, pair: u64) -> Bay {
+    let b = Bay { bay, pair, engine: false, counter: "", rows: [], tiers: [], columns: [], shapes: [], across: false }
+    // The tier labels come first, up to the first line.
+    let i = from + 1
+    let label: f64 = 0.0
+    while i < to {
+        let m = marks[i].clone()
+        if !(m.what is .Text) { break }
+        if m.text == "ER" { b.engine = true }
+        else if count_of(m.text) is .Some(t) {
+            label = m.size
+            b.tiers.push((m.y0 - m.size * 0.32, t))
+        }
+        i += 1
+    }
+    if b.tiers.is_empty() { return b }
+    // One tier on paper.
+    let pitch: f64 = 0.0
+    for n in 1..b.tiers.len() {
+        let d = std.f64.abs(b.tiers[n].0 - b.tiers[n - 1].0)
+        if b.tiers[n].1 == b.tiers[n - 1].1 + 2 && (pitch == 0.0 || d < pitch) { pitch = d }
+    }
+    if pitch <= 0.0 { pitch = label * 1.22 }
+    let deck_foot: f64 = 1.0e9
+    let hold_top: f64 = -1.0e9
+    for t in b.tiers {
+        if pistology.on_deck(t.1) { deck_foot = std.f64.min(deck_foot, t.0) } else { hold_top = std.f64.max(hold_top, t.0 + pitch) }
+    }
+    let split = if hold_top < -1.0e8 { deck_foot - pitch * 3.0 } else if deck_foot > 1.0e8 { hold_top + pitch } else { (deck_foot + hold_top) / 2.0 }
+
+    // The slots: tall lines before anything is filled in. Grey ones bound the 40 ft stacks.
+    let uprights: Vec<(f64, f64, f64, bool)> = []
+    while i < to {
+        let m = marks[i].clone()
+        if m.what is .Fill { break }
+        if m.what is .Line && m.x1 - m.x0 < 0.01 && m.y1 - m.y0 > pitch * 0.7 { uprights.push((m.x0, m.y0, m.y1, m.colour != 0)) }
+        i += 1
+    }
+    let n: u64 = 0
+    while n + 1 < uprights.len() {
+        let (a, z) = (uprights[n], uprights[n + 1])
+        if a.3 == z.3 && close(a.1, z.1, 0.1) && z.0 > a.0 {
+            b.columns.push(Column { x: (a.0 + z.0) / 2.0, y: a.1, top: a.2, forty: a.3 })
+            if z.0 - a.0 > pitch * 3.5 { b.across = true }
+            n += 2
+        } else { n += 1 }
+    }
+
+    // The boxes. Every pass draws the 40 ft units before the 20 ft ones, each from port to starboard,
+    // on deck first. So a step back marks the first 20 ft unit, and so does the first row number.
+    let first_row = to
+    let furthest: f64 = -1.0e9
+    let late = false
+    for j in i..to {
+        let m = marks[j].clone()
+        if m.what is .Text {
+            if close(m.size, label, 0.05) && m.text.len() <= 2 {
+                if count_of(m.text) is .Some(r) {
+                    first_row = std.num.min(first_row, j)
+                    b.rows.push((m.x0 + m.size * 0.278 * m.text.len().to_f64(), r, m.y0 > split))
+                }
+            } else if m.size < label && (m.text.contains("/") || count_of(m.text) is .Some(_)) { b.counter = m.text.clone() }
+            continue
+        }
+        let w = m.x1 - m.x0
+        let h = m.y1 - m.y0
+        if !(m.what is .Fill) || m.curved || h < pitch * 0.985 || h > pitch * 1.6 || w < pitch { continue }
+        let deck = m.y0 > split
+        let x = (m.x0 + m.x1) / 2.0
+        let seen = false
+        for s in mut b.shapes {
+            if close(s.x, x, 1.0) && close(s.y, m.y0, 1.0) {
+                seen = true
+                if j > first_row { s.late = true }
+            }
+        }
+        if seen { continue }
+        let plus = m.colour == WHITE
+        if !plus {
+            let place = x + (if deck { 0.0 } else { 100_000.0 })
+            if place < furthest - 1.0 { late = true }
+            furthest = place
+        }
+        b.shapes.push(Shape { x, y: m.y0, top: m.y1, colour: m.colour, plus, late, deck, row: 0, tier: 0 })
+    }
+
+    // Rows by the nearest number, tiers by stacking up from the lowest box.
+    for s in mut b.shapes { s.row = row_at(b.rows, s.x, s.deck) }
+    b.shapes.sort_by { p, q => fine(p.y).cmp(fine(q.y)) }
+    let tops: Map<u64, (f64, u64)> = Map.new()
+    for s in mut b.shapes {
+        let k = s.row * 2 + (if s.deck { 1 } else { 0 })
+        s.tier = if tops.lookup(k) is .Some(t) {
+            t.1 + 2 + 2 * std.f64.max((s.y - t.0) / pitch + 0.5, 0.0).to_u64()
+        } else { tier_at(b.tiers, s.y, s.deck) }
+        tops.insert(k, (s.top, s.tier))
+    }
+    move b
+}
+
+priv fn row_at(rows: Vec<(f64, u64, bool)>, x: f64, deck: bool) -> u64 {
+    let best: f64 = 1.0e9
+    let row: u64 = 99
+    for r in rows {
+        if r.2 == deck && std.f64.abs(r.0 - x) < best {
+            best = std.f64.abs(r.0 - x)
+            row = r.1
+        }
+    }
+    row
+}
+
+priv fn tier_at(tiers: Vec<(f64, u64)>, y: f64, deck: bool) -> u64 {
+    let best: f64 = 1.0e9
+    let tier: u64 = if deck { 82 } else { 2 }
+    for t in tiers {
+        if pistology.on_deck(t.1) == deck && std.f64.abs(t.0 - y) < best {
+            best = std.f64.abs(t.0 - y)
+            tier = t.1
+        }
+    }
+    tier
+}
+
+/// The slots of one bay. A hold column drawn for high-cubes is taller than its tiers need.
+priv fn add_slots(mut ship: pistology.ship.Ship, b: Bay) {
+    if b.tiers.is_empty() { return }
+    let pitch = if b.tiers.len() > 1 { std.f64.abs(b.tiers[1].0 - b.tiers[0].0) } else { 8.0 }
+    let deck_foot: f64 = 1.0e9
+    for t in b.tiers {
+        if pistology.on_deck(t.1) { deck_foot = std.f64.min(deck_foot, t.0) }
+    }
+    let cells: Map<u64, u64> = Map.new()
+    for c in b.columns {
+        let deck = c.y > deck_foot - pitch / 2.0
+        let row = row_at(b.rows, c.x, deck)
+        let low = tier_at(b.tiers, c.y, deck)
+        let high = std.f64.max((c.top - c.y) / pitch + 0.4, 1.0).to_u64()
+        for n in 0..high {
+            let k = pistology.cell_key(b.bay, row, low + n * 2)
+            // The 40 ft line may stand a little higher, for high-cubes: it adds no slot.
+            if c.forty { cells.insert(k + 1_000_000_000, 1) } else { cells.insert(k, 1) }
+        }
+    }
+    let keys = cells.keys()
+    keys.sort()
+    for k in keys {
+        if k >= 1_000_000_000 { continue }
+        let forty = cells.contains(k + 1_000_000_000)
+        ship.slots.push(pistology.ship.Slot { bay: b.bay, row: k / 1000 % 1000, tier: k % 1000, s20: true, s40: forty, plug: false })
+    }
+}
+
+/// Text on the same line, left to right.
+priv fn lines(marks: Vec<pistology.pdf.Mark>) -> Vec<Vec<pistology.pdf.Mark>> {
+    let all: Vec<pistology.pdf.Mark> = []
+    for m in marks {
+        if m.what is .Text { all.push(m.clone()) }
+    }
+    all.sort_by { p, q => fine(q.y0).cmp(fine(p.y0)) }
+    let out: Vec<Vec<pistology.pdf.Mark>> = []
+    for m in all {
+        let last = out.len()
+        if last > 0 && close(out[last - 1][0].y0, m.y0, 1.0) { out[last - 1].push(m.clone()) } else { out.push([m.clone()]) }
+    }
+    for l in mut out { l.sort_by { p, q => fine(p.x0).cmp(fine(q.x0)) } }
+    move out
+}
+
+/// The cell of a table under the heading `head`, where cells start no further left than the headings.
+priv fn under(heads: Vec<pistology.pdf.Mark>, line: Vec<pistology.pdf.Mark>, head: str) -> str {
+    let from: f64 = -1.0
+    let to: f64 = 1.0e9
+    for h in heads {
+        if h.text == head { from = h.x0 - 3.0 } else if from >= 0.0 && h.x0 - 3.0 > from && to > 1.0e8 { to = h.x0 - 3.0 }
+    }
+    if from < 0.0 { return "" }
+    let out: str = ""
+    for c in line {
+        if c.x0 >= from && c.x0 < to { out.push(if out.is_empty() { c.text.clone() } else { " ${c.text}" }) }
+    }
+    out
+}
+
+/// The IMO number out of the ship file's path, `...-9074729\...`, when its check digit is right.
+priv fn imo_in(info: str) -> str {
+    let i: u64 = 0
+    while i < info.len() {
+        let n = i
+        while n < info.len() && info.byte(n) >= '0' && info.byte(n) <= '9' { n += 1 }
+        if n - i == 7 {
+            let sum: u64 = 0
+            for k in 0..6 { sum += (info.byte(i + k) - '0').to_u64() * (7 - k) }
+            if sum % 10 == (info.byte(i + 6) - '0').to_u64() && info.byte(i) >= '5' { return info[i..n].clone() }
+        }
+        i = std.num.max(n, i + 1)
+    }
+    ""
+}
+
+/// `APM` stands for `ESAPM`.
+priv fn port_of(short: str, known: Vec<str>) -> str {
+    for k in known {
+        if k == short || (short.len() >= 3 && k.ends_with(short)) { return k.clone() }
+    }
+    short.clone()
+}
+
+/// The report's own totals of what is loaded here.
+priv struct Sums { units: u64, twenties: u64, forties: u64, full: u64, empty: u64, reefers: u64, tonnes: u64, found: bool, operators: Vec<str> }
+
+priv fn summary(sheet: pistology.pdf.Sheet, mut s: Sums) {
+    let heads: Vec<pistology.pdf.Mark> = []
+    for l in lines(sheet.marks) {
+        let texts: Vec<str> = []
+        for m in l { texts.push(m.text.clone()) }
+        if texts.contains("N") && texts.contains("TEU") && texts.contains("Wt") {
+            if s.found { return }
+            heads = l.clone()
+            continue
+        }
+        if heads.is_empty() || l.len() < 2 { continue }
+        // Figures stand centred under their headings.
+        let got: Map<str, u64> = Map.new()
+        for m in l {
+            let at = m.x0 + m.size * 0.278 * m.text.len().to_f64()
+            for h in heads {
+                if !close(h.x0 + h.size * 0.278 * h.text.len().to_f64(), at, m.size * 1.6) { continue }
+                if count_of(m.text) is .Some(v) { got.insert(h.text.clone(), v) }
+            }
+        }
+        if l[0].text != "Total" {
+            if !got.is_empty() && count_of(l[0].text) is .None && l[0].x0 < heads[0].x0 && !s.operators.contains(l[0].text) { s.operators.push(l[0].text.clone()) }
+            continue
+        }
+        if l[1].text != "Total" || s.found { continue }
+        s.found = true
+        s.units = got.lookup("N") ?? 0
+        got.for_each { k, v =>
+            if k.starts_with("20") { s.twenties += v }
+            if k.starts_with("40") || k.starts_with("45") { s.forties += v }
+        }
+        s.full = got.lookup("F") ?? 0
+        s.empty = got.lookup("E") ?? 0
+        s.reefers = got.lookup("RF") ?? 0
+        s.tonnes = got.lookup("Wt") ?? 0
+    }
+}
+
+priv fn note(mut p: pistology.Plan, code: str, level: str, text: str, units: Vec<u64>) {
+    p.notes.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
+}
+
+/// Fills in what the lists of reefers and dangerous goods say about a unit.
+priv fn list_line(mut p: pistology.Plan, at: Map<u64, u64>, heads: Vec<pistology.pdf.Mark>, line: Vec<pistology.pdf.Mark>, mut lost: Vec<str>) {
+    let place = under(heads, line, "Position")
+    if place.is_empty() { place = under(heads, line, "Pos.") }
+    if place.len() < 6 || place.len() > 7 { return }
+    let .Some(c) = pistology.baplie.cell(place) else { return }
+    let .Some(i) = at.lookup(pistology.cell_key(c.0, c.1, c.2)) else {
+        lost.push(place)
+        return
+    }
+    let id: str = under(heads, line, "Serial Number").replace(" ", "")
+    if !id.is_empty() { p.units[i].id = id }
+    let iso = under(heads, line, "Type")
+    if !iso.is_empty() {
+        let (feet, h) = (p.units[i].feet, p.units[i].h)
+        pistology.baplie.apply_iso(mut p.units[i], iso)
+        // The drawing settles the size: here `4530` is a high-cube reefer.
+        p.units[i].feet = feet
+        p.units[i].h = h
+    }
+    if pistology.baplie.number(under(heads, line, "Weight")) is .Some(t) { p.units[i].kg = t * 1000.0 }
+    if pistology.baplie.number(under(heads, line, "Setpoint")) is .Some(t) {
+        p.units[i].temp = .Some(t)
+        p.units[i].kind = "reefer"
+        p.units[i].live = true
+        let (low, high) = (under(heads, line, "MinTemperature"), under(heads, line, "MaxTemperature"))
+        if low != high { p.units[i].range = "$low to $high °C" }
+    }
+    let class = under(heads, line, "Class")
+    if !class.is_empty() { p.units[i].dg.push(pistology.Dg { class, un: under(heads, line, "UN"), limited: !under(heads, line, "LQ").is_empty() }) }
+}
+
+/// Where a whole bay's deck stow starts above its lowest slots, it stands on supports and not on air.
+/// Answers those bays.
+priv fn raise(mut p: pistology.Plan, bays: Vec<Bay>) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in bays {
+        let floor: u64 = 999
+        for t in b.tiers {
+            if pistology.on_deck(t.1) { floor = std.num.min(floor, t.1) }
+        }
+        let feet: Map<u64, u64> = Map.new()
+        for s in b.shapes {
+            if s.deck { feet.insert(s.row, std.num.min(feet.lookup(s.row) ?? 999, s.tier)) }
+        }
+        let low: u64 = 999
+        let high: u64 = 0
+        feet.for_each { _row, t =>
+            low = std.num.min(low, t)
+            high = std.num.max(high, t)
+        }
+        if feet.len() < 3 || low != high || low <= floor { continue }
+        out.push(if b.bay < 10 { "0${b.bay}" } else { "${b.bay}" })
+        for u in mut p.units {
+            if u.tier == low && u.bays().contains(b.bay) { u.propped = true }
+        }
+    }
+    move out
+}
+
+/// The deckhouse is not drawn. The engine room is, so it goes between the bays over the engine room,
+/// or behind them.
+priv fn place_house(mut ship: pistology.ship.Ship, bays: Vec<Bay>) {
+    let over: Vec<u64> = []
+    for b in bays {
+        if b.engine { over.push(b.bay) }
+    }
+    if over.is_empty() { return }
+    let at = over[over.len() - 1]
+    for i in 1..over.len() {
+        if !ship.joined.contains(over[i - 1]) {
+            at = over[i - 1]
+            break
+        }
+    }
+    ship.parts.push(pistology.ship.Part { kind: "bridge", bay: at, aft: true, metres: 11.0 })
+    ship.parts.push(pistology.ship.Part { kind: "funnel", bay: at, aft: true, metres: 7.0 })
+}
+
+pub fn parse(raw: [u8]) -> Report fails { NotReport } {
+    let file = try { pistology.pdf.read(raw)? } catch {
+        pistology.pdf.BadPdf { why } => fail NotReport { why: why.clone() }
+    }
+    let p = pistology.Plan { version: "MACS3 load report", report: true }
+    let ship = pistology.ship.Ship { imo: imo_in(file.info) }
+
+    // Page heads: the program, then the ship, then the voyage file.
+    let known: Vec<str> = []
+    for sheet in file.sheets {
+        for i in 0..sheet.marks.len() {
+            let m = sheet.marks[i].clone()
+            if !(m.what is .Text) { continue }
+            if m.text.contains("MACS3") && p.vessel.is_empty() {
+                let below: Vec<str> = []
+                for q in sheet.marks {
+                    if q.what is .Text && close(q.x0, m.x0, 1.0) && q.y0 < m.y0 && q.y0 > m.y0 - 30.0 { below.push(q.text.clone()) }
+                }
+                if below.len() > 0 {
+                    let name = below[0].clone()
+                    let cut = name.find(" (") ?? name.len()
+                    p.vessel = name[0..cut].trim()
+                }
+                if below.len() > 1 {
+                    let voyage = below[1].clone()
+                    let dot = voyage.len()
+                    for k in 0..voyage.len() {
+                        if voyage.byte(k) == '.' { dot = k }
+                    }
+                    let rest: str = voyage[0..dot].clone().replace(p.vessel, "").clone()
+                    p.voyage = rest.trim().clone()
+                }
+            }
+            if m.text.starts_with("Bayplan") && m.text.contains("POL") && p.port.is_empty() {
+                let words = m.text.split(" ")
+                p.port = words[words.len() - 1].trim()
+                known.push(p.port.clone())
+            }
+        }
+    }
+    p.imo = ship.imo.clone()
+
+    // The bays. A report may repeat its plan on the next page: the first drawing of a bay counts.
+    let bays: Vec<Bay> = []
+    let shown: Set<u64> = Set.new()
+    let ports: Map<u32, str> = Map.new()
+    let texts: Vec<(u64, pistology.pdf.Mark)> = []
+    let ovals: Vec<(u64, pistology.pdf.Mark)> = []
+    for sheet in file.sheets {
+        let heads: Vec<(u64, u64, u64)> = []
+        let size: f64 = 0.0
+        for m in sheet.marks {
+            if m.what is .Text && m.text.contains("(") && title(m.text) is .Some(_) {
+                size = m.size
+                break
+            }
+        }
+        if size == 0.0 { continue }
+        for i in 0..sheet.marks.len() {
+            let m = sheet.marks[i].clone()
+            if !(m.what is .Text) || !close(m.size, size, 0.05) { continue }
+            if title(m.text) is .Some(t) { heads.push((i, t.0, t.1)) }
+        }
+        // The key: a patch of colour, then the port it stands for.
+        for i in 1..heads[0].0 {
+            let (a, b) = (sheet.marks[i - 1].clone(), sheet.marks[i].clone())
+            if a.what is .Fill && b.what is .Text && a.colour != WHITE && a.colour != GREY && !ports.contains(a.colour) {
+                ports.insert(a.colour, b.text.clone())
+                if !known.contains(b.text) { known.push(b.text.clone()) }
+            }
+        }
+        for n in 0..heads.len() {
+            let h = heads[n]
+            if !shown.insert(h.1) { continue }
+            let to = if n + 1 < heads.len() { heads[n + 1].0 } else { sheet.marks.len() }
+            let b = read_bay(sheet.marks, h.0, to, h.1, h.2)
+            for j in h.0 + 1..to {
+                let m = sheet.marks[j].clone()
+                if m.what is .Text && m.size < size * 0.7 { texts.push((h.1, m)) }
+                else if m.what is .Line && (m.curved || m.diamond) { ovals.push((h.1, m)) }
+            }
+            bays.push(b)
+        }
+    }
+    if bays.is_empty() {
+        fail NotReport { why: "This PDF has no bay plan the viewer can read. It reads the load report of the MACS3 loading computer, saved as a PDF and not scanned." }
+    }
+    bays.sort_by { a, b => a.bay.cmp(b.bay) }
+
+    let place: Map<u64, (u64, u64)> = Map.new()
+    for i in 0..bays.len() {
+        add_slots(mut ship, bays[i])
+        if bays[i].across { ship.across.push(bays[i].bay) }
+        if i > 0 && bays[i].pair > 0 && bays[i].pair == bays[i - 1].pair { ship.joined.push(bays[i - 1].bay) }
+        for j in 0..bays[i].shapes.len() {
+            let s = bays[i].shapes[j]
+            place.insert(pistology.cell_key(bays[i].bay, s.row, s.tier), (i, j))
+        }
+    }
+    place_house(mut ship, bays)
+
+    // The units. A 40 ft unit is drawn in both bays of its pair: with a cross in the one aft, or, when
+    // it was on board already, alike in both.
+    let aboard: Vec<u64> = []
+    let fresh: Vec<u64> = []
+    let unnamed: Vec<str> = []
+    for b in bays {
+        for s in b.shapes {
+            if s.plus { continue }
+            let grey = s.colour == GREY
+            let forty = false
+            if b.pair > 0 {
+                let mate = if b.pair > b.bay { b.bay + 2 } else { b.bay - 2 }
+                if place.lookup(pistology.cell_key(mate, s.row, s.tier)) is .Some(q) {
+                    let o = bays[q.0].shapes[q.1]
+                    let same_h = close(o.top - o.y, s.top - s.y, 0.2)
+                    forty = bays[q.0].pair == b.pair && (o.plus || (o.colour == GREY && grey && same_h && !o.late && !s.late))
+                    // Seen from the bay ahead already.
+                    if forty && grey && mate < b.bay { continue }
+                }
+            }
+            let u = pistology.Unit { feet: if forty { 40 } else { 20 }, bay: if forty { b.pair } else { b.bay }, row: s.row, tier: s.tier, known: !grey }
+            u.teu = if forty { 2.0 } else { 1.0 }
+            let std_h = b.pitch()
+            u.h = if s.top - s.y > std_h * 1.06 { 2.9 } else { 2.59 }
+            let i = p.units.len()
+            if grey { aboard.push(i) } else {
+                fresh.push(i)
+                u.pol = p.port.clone()
+                if ports.lookup(s.colour) is .Some(name) { u.pod = name }
+                let weighed = false
+                let codes: Vec<str> = []
+                for t in texts {
+                    if t.0 != b.bay || t.1.x0 < s.x - std_h || t.1.x0 > s.x + std_h || t.1.y0 < s.y - 0.5 || t.1.y0 > s.top { continue }
+                    if pistology.baplie.number(t.1.text) is .Some(v) {
+                        if !weighed { u.kg = v * 1000.0 }
+                        weighed = true
+                    } else { codes.push(t.1.text.clone()) }
+                }
+                if codes.len() > 0 { u.pol = port_of(codes[0], known) }
+                if codes.len() > 1 {
+                    let named = port_of(codes[1], known)
+                    if u.pod.is_empty() { u.pod = named } else if named != u.pod { unnamed.push("${u.cell()} is coloured for ${u.pod} and marked $named") }
+                }
+                for o in ovals {
+                    if o.0 != b.bay || !close((o.1.x0 + o.1.x1) / 2.0, s.x, 1.5) || !close((o.1.y0 + o.1.y1) / 2.0, (s.y + s.top) / 2.0, 1.5) { continue }
+                    if o.1.curved {
+                        u.kind = "reefer"
+                        u.live = true
+                    } else if u.dg.is_empty() { u.dg.push(pistology.Dg { class: "?", un: "" }) }
+                }
+            }
+            p.units.push(u)
+        }
+    }
+
+    // Slots that hold a unit but lie outside the stack outlines.
+    let slots: Map<u64, u64> = Map.new()
+    for i in 0..ship.slots.len() { slots.insert(pistology.cell_key(ship.slots[i].bay, ship.slots[i].row, ship.slots[i].tier), i) }
+    let outside: Vec<u64> = []
+    for i in 0..p.units.len() {
+        let u = p.units[i].clone()
+        let fits = false
+        for b in u.bays() {
+            if slots.lookup(pistology.cell_key(b, u.row, u.tier)) is .Some(j) { fits = fits || (if u.feet >= 40 { ship.slots[j].s40 } else { true }) }
+        }
+        if fits { continue }
+        outside.push(i)
+        for b in u.bays() {
+            if slots.lookup(pistology.cell_key(b, u.row, u.tier)) is .Some(j) { ship.slots[j].s40 = true }
+            else { ship.slots.push(pistology.ship.Slot { bay: b, row: u.row, tier: u.tier, s20: u.feet < 40, s40: u.feet >= 40, plug: false }) }
+        }
+    }
+    let raised = raise(mut p, bays)
+
+    // The lists on the later pages name some of the units.
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..p.units.len() { at.insert(pistology.cell_key(p.units[i].bay, p.units[i].row, p.units[i].tier), i) }
+    let sums = Sums { units: 0, twenties: 0, forties: 0, full: 0, empty: 0, reefers: 0, tonnes: 0, found: false, operators: [] }
+    let lost: Vec<str> = []
+    for sheet in file.sheets {
+        summary(sheet, mut sums)
+        let heads: Vec<pistology.pdf.Mark> = []
+        for l in lines(sheet.marks) {
+            if l[0].text == "Position" || l[0].text == "Pos." {
+                heads = l.clone()
+                continue
+            }
+            if !heads.is_empty() { list_line(mut p, at, heads, l, mut lost) }
+        }
+    }
+    if sums.operators.len() == 1 {
+        for i in fresh { p.units[i].carrier = sums.operators[0].clone() }
+    }
+
+    // Say what the report leaves out, and whether what was read adds up.
+    let faults: Vec<str> = []
+    let nameless: u64 = 0
+    let light: Vec<u64> = []
+    let (kg, twenties, reefers) = (0.0f64, 0u64, 0u64)
+    for i in fresh {
+        let u = p.units[i].clone()
+        if u.id.is_empty() { nameless += 1 }
+        if u.feet == 20 { twenties += 1 }
+        if u.kind == "reefer" { reefers += 1 }
+        if u.kg > 0.0 && u.kg <= (if u.feet == 20 { 2600.0 } else { 5000.0 }) { light.push(i) }
+        kg += u.kg
+    }
+    for b in bays {
+        // `4/22` under a bay: the 20 ft and 40 ft units loaded here.
+        let slash = b.counter.find("/") ?? b.counter.len()
+        let said20 = count_of(b.counter[0..slash]) ?? 0
+        let said40 = if slash < b.counter.len() { count_of(b.counter[slash + 1..b.counter.len()]) ?? 0 } else { 0 }
+        let (n20, n40) = (0u64, 0u64)
+        for i in fresh {
+            if p.units[i].bay == b.bay { n20 += 1 }
+            if b.pair > 0 && p.units[i].bay == b.pair { n40 += 1 }
+        }
+        if !b.counter.is_empty() && (said20 != n20 || said40 != n40) { faults.push("bay ${b.bay} says ${b.counter}, read $n20/$n40") }
+    }
+    if sums.found {
+        if sums.units != fresh.len() || sums.twenties != twenties || sums.forties != fresh.len() - twenties {
+            faults.push("the summary has ${sums.twenties} units of 20 ft and ${sums.forties} of 40 ft, read $twenties and ${fresh.len() - twenties}")
+        }
+        if sums.reefers != reefers { faults.push("the summary has ${sums.reefers} reefers, read $reefers") }
+        // Boxes are drawn with whole tonnes.
+        if !close(sums.tonnes.to_f64(), kg / 1000.0, fresh.len().to_f64() * 0.5 + 1.0) { faults.push("the summary has ${sums.tonnes} t, the boxes add up to ${pistology.tonnes(kg)}") }
+        // The report counts the empties but does not mark them.
+        if sums.empty > 0 && light.len() == sums.empty {
+            for i in light { p.units[i].full = false }
+        }
+    }
+    for f in lost { faults.push("the lists name cell $f, which is empty in the drawing") }
+    for f in unnamed { faults.push(f.clone()) }
+    for f in faults { note(mut p, "MISREAD", "warn", "The report does not add up: $f", []) }
+    if !sums.found { note(mut p, "UNCHECKED", "warn", "The report's summary page is missing, so what was read from the drawing could not be checked against its totals", []) }
+    if faults.is_empty() && sums.found { note(mut p, "READ_OK", "info", "Read ${fresh.len()} units loaded at ${p.port} from the drawing. The report's own counts of sizes and reefers and its total weight agree", []) }
+    if !aboard.is_empty() { note(mut p, "ABOARD", "info", "${aboard.len()} units were on board before ${p.port}. The report draws them without weight, port or number, so no weight or restow check covers them", aboard) }
+    if nameless > 0 { note(mut p, "NO_NUMBER", "info", "The report gives no container number for $nameless of the ${fresh.len()} units loaded at ${p.port}", []) }
+    if sums.found && sums.empty > 0 && light.len() == sums.empty { note(mut p, "EMPTIES", "info", "The ${sums.empty} lightest units are taken to be the empties: the report counts them but does not mark them", []) }
+    if !outside.is_empty() { note(mut p, "OUTLINE", "warn", "${outside.len()} units stand above the stack outline the report draws, the first at ${p.units[outside[0]].cell()}. Check the stack height and the view from the bridge", outside) }
+    if !raised.is_empty() { note(mut p, "RAISED", "info", "The deck stow of bays ${std.text.join(raised, ", ")} starts one tier up, with every slot under it empty. It is taken to stand on raised supports", []) }
+    if p.units.is_empty() { fail NotReport { why: "The bay plan in this report has no containers." } }
+    Report { plan: move p, ship: move ship }
+}
+
+priv fn Bay.pitch(b: Bay) -> f64 {
+    for n in 1..b.tiers.len() {
+        if b.tiers[n].1 == b.tiers[n - 1].1 + 2 { return std.f64.abs(b.tiers[n].0 - b.tiers[n - 1].0) }
+    }
+    8.06
+}

@@ -9,6 +9,8 @@ const USAGE: str = """
     pistology sample DIR                   write the sample plans and ship plan
     pistology bundle CORE.wasm WEB OUT     build the single-file viewer
 
+    A MACS3 load report in PDF can stand for PLAN.edi or SHIP.json.
+
     """
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(s)? }

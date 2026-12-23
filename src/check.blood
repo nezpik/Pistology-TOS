@@ -54,10 +54,10 @@ priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
     for i in 0..p.units.len() {
         let u = p.units[i].clone()
         if u.id.is_empty() {
-            add(mut out, "NO_ID", "warn", "Cell ${u.cell()} has a unit without a number", [i])
+            if !p.report { add(mut out, "NO_ID", "warn", "Cell ${u.cell()} has a unit without a number", [i]) }
         } else {
             if seen.lookup(u.id) is .Some(j) {
-                add(mut out, "ID_TWICE", "error", "${u.id} is stowed twice: ${p.units[j].cell()} and ${u.cell()}", [j, i])
+                add(mut out, "ID_TWICE", "error", "${u.name()} is stowed twice: ${p.units[j].cell()} and ${u.cell()}", [j, i])
             }
             seen.insert(u.id.clone(), i)
             // Break-bulk, planned (TBN) and uncertified (NONE) units have no ISO number.
@@ -69,22 +69,22 @@ priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
             if taken.lookup(k) is .Some(j) {
                 if !clashes.contains(j) && !may_share(p.units[j], u) {
                     clashes.push(j)
-                    add(mut out, "CELL_TWICE", "error", "${p.units[j].id} and ${u.id} share cell ${u.cell()}", [j, i])
+                    add(mut out, "CELL_TWICE", "error", "${p.units[j].name()} and ${u.name()} share cell ${u.cell()}", [j, i])
                 }
             } else {
                 taken.insert(k, i)
             }
         }
-        if u.kg <= 0.0 { unweighed.push(i) }
+        if u.kg <= 0.0 && u.known { unweighed.push(i) }
         if u.feet >= 40 && u.bay % 2 == 1 {
-            add(mut out, "BAY_PARITY", "error", "${u.id} is ${u.feet} ft but sits in 20 ft bay ${u.bay}", [i])
+            add(mut out, "BAY_PARITY", "error", "${u.name()} is ${u.feet} ft but sits in 20 ft bay ${u.bay}", [i])
         }
         if u.feet <= 20 && u.bay % 2 == 0 {
-            add(mut out, "BAY_PARITY", "error", "${u.id} is ${u.feet} ft but sits in 40 ft bay ${u.bay}", [i])
+            add(mut out, "BAY_PARITY", "error", "${u.name()} is ${u.feet} ft but sits in 40 ft bay ${u.bay}", [i])
         }
-        if u.pod.is_empty() && !u.fixed { add(mut out, "NO_POD", "warn", "${u.id} has no port of discharge", [i]) }
+        if u.pod.is_empty() && !u.fixed && u.known { add(mut out, "NO_POD", "warn", "${u.name()} has no port of discharge", [i]) }
     }
-    for i in bad { add(mut out, "CHECK_DIGIT", "warn", "${p.units[i].id} fails the ISO 6346 check digit", [i]) }
+    for i in bad { add(mut out, "CHECK_DIGIT", "warn", "${p.units[i].name()} fails the ISO 6346 check digit", [i]) }
     if !unweighed.is_empty() {
         add(mut out, "NO_WEIGHT", "warn", "${unweighed.len()} units have no gross weight", unweighed)
     }
@@ -134,18 +134,18 @@ priv fn support(p: pistology.Plan, ship: pistology.ship.Ship, cells: Map<u64, u6
             if cells.lookup(pistology.cell_key(b, u.row, u.tier - 2)) is .Some(j) {
                 if u.feet <= 20 && p.units[j].feet >= 40 { on_forty = true }
                 if p.units[j].oog.height > 0.0 {
-                    add(mut out, "OVERHEIGHT", "error", "${u.id} is stowed on ${p.units[j].id}, which is ${p.units[j].oog.height.to_u64()} cm over height", [i, j])
+                    add(mut out, "OVERHEIGHT", "error", "${u.name()} is stowed on ${p.units[j].name()}, which is ${p.units[j].oog.height.to_u64()} cm over height", [i, j])
                 }
             } else if !closed.contains(pistology.cell_key(b, u.row, u.tier - 2)) {
                 bare += 1
             }
         }
         if bare == bays.len() {
-            add(mut out, "FLOATING", "error", "${u.id} has nothing under it at ${u.cell()}", [i])
+            add(mut out, "FLOATING", "error", "${u.name()} has nothing under it at ${u.cell()}", [i])
         } else if bare > 0 {
-            add(mut out, "HALF_SUPPORT", "warn", "${u.id} rests on one end only at ${u.cell()}", [i])
+            add(mut out, "HALF_SUPPORT", "warn", "${u.name()} rests on one end only at ${u.cell()}", [i])
         }
-        if on_forty { add(mut out, "TWENTY_ON_FORTY", "error", "${u.id} (20 ft) is stowed on a 40 ft unit at ${u.cell()}", [i]) }
+        if on_forty { add(mut out, "TWENTY_ON_FORTY", "error", "${u.name()} (20 ft) is stowed on a 40 ft unit at ${u.cell()}", [i]) }
     }
 }
 
@@ -170,10 +170,10 @@ priv fn against_plan(p: pistology.Plan, ship: pistology.ship.Ship, mut out: Vec<
                 if u.feet <= 20 && ship.slots[j].s20 || u.feet >= 40 && ship.slots[j].s40 { wrong = false }
             }
         }
-        if missing { add(mut out, "NO_SLOT", "error", "${u.id} is at ${u.cell()}, which the ship does not have", [i]) }
-        else if wrong && u.kind != "bulk" { add(mut out, "SLOT_SIZE", "error", "${u.id} is ${u.feet} ft, a size ${u.cell()} does not take", [i]) }
+        if missing { add(mut out, "NO_SLOT", "error", "${u.name()} is at ${u.cell()}, which the ship does not have", [i]) }
+        else if wrong && u.kind != "bulk" { add(mut out, "SLOT_SIZE", "error", "${u.name()} is ${u.feet} ft, a size ${u.cell()} does not take", [i]) }
         if plugs && !missing && u.live && !plug {
-            add(mut out, "NO_PLUG", "error", "${u.id} is a running reefer but ${u.cell()} has no reefer plug", [i])
+            add(mut out, "NO_PLUG", "error", "${u.name()} is a running reefer but ${u.cell()} has no reefer plug", [i])
         }
     }
 }
@@ -217,7 +217,7 @@ priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mu
             let below = col[n - 1]
             if deck && p.units[i].kind != "bulk" && p.units[below].kg > 0.0 && p.units[i].kg > p.units[below].kg + 5000.0 && !heavy.contains(i) {
                 heavy.insert(i)
-                add(mut out, "TOP_HEAVY", "info", "${p.units[i].id} (${pistology.tonnes(p.units[i].kg)}) stands on ${p.units[below].id} (${pistology.tonnes(p.units[below].kg)})", [i, below])
+                add(mut out, "TOP_HEAVY", "info", "${p.units[i].name()} (${pistology.tonnes(p.units[i].kg)}) stands on ${p.units[below].name()} (${pistology.tonnes(p.units[below].kg)})", [i, below])
             }
             if rank.lookup(p.units[i].pod) is .Some(mine) {
                 for m in 0..n {
@@ -246,7 +246,7 @@ priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mu
         }
     }
     blockers.for_each { i, j =>
-        add(mut out, "RESTOW", "warn", "${p.units[i].id} for ${p.units[i].pod} is on top of ${p.units[j].id} for ${p.units[j].pod}", [i, j])
+        add(mut out, "RESTOW", "warn", "${p.units[i].name()} for ${p.units[i].pod} is on top of ${p.units[j].name()} for ${p.units[j].pod}", [i, j])
     }
 }
 
@@ -352,7 +352,7 @@ priv fn hazards(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
             // Code 1 sets no distance between closed containers.
             if worst < 2 || apart(p.units[i], p.units[j], worst) { continue }
             let rule: str = if worst == 2 { "separated from" } else if worst == 3 { "separated by a complete compartment from" } else { "separated longitudinally by a compartment from" }
-            add(mut out, "DG_SEGREGATION", "error", "${p.units[i].id} and ${p.units[j].id}: classes $pair must be $rule each other", [i, j])
+            add(mut out, "DG_SEGREGATION", "error", "${p.units[i].name()} and ${p.units[j].name()}: classes $pair must be $rule each other", [i, j])
         }
     }
 }

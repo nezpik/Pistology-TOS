@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Pistology stowage viewer</title>
-<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan and draws the container ship in 3D, with bay plans, stowage checks, several ships sailing in and out of the port of Agadir, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
+<meta name="claude:search" content="A BAPLIE viewer: opens an EDIFACT bayplan or a MACS3 load report in PDF and draws the container ship in 3D, with bay plans, stowage checks, several ships sailing in and out of the port of Agadir, a port-by-port voyage view and plan comparison. Light and dark modes. Also called a bayplan or stowage plan viewer.">
 <style>
 /*STYLE*/
 </style>
@@ -12,9 +12,9 @@
 <body>
 <header>
   <div id="ship"><h1 id="name">Pistology</h1><p id="route"></p></div>
-  <form id="find" role="search"><input id="q" type="search" placeholder="Find a container" aria-label="Container number" autocomplete="off" spellcheck="false" list="ids"><datalist id="ids"></datalist></form>
+  <form id="find" role="search"><input id="q" type="search" placeholder="Container or cell" aria-label="Container number or cell" autocomplete="off" spellcheck="false" list="ids"><datalist id="ids"></datalist></form>
   <nav>
-    <button id="open" class="main">Open BAPLIE</button>
+    <button id="open" class="main">Open plan</button>
     <button id="plan">Import ship plan</button>
     <button id="compare">Compare</button>
     <button id="sample">Sample</button>
