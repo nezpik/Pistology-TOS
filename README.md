@@ -63,7 +63,8 @@ Where the figures come from:
 - **Outline:** shores, breakwaters, buildings and roads from OpenStreetMap, simplified to about 2 m. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), through [OpenMapTiles](https://openmaptiles.org/) and [OpenFreeMap](https://openfreemap.org/). Its quays agree with the berth list: 667 m against 660 on the east side, 655 m against 656 on the west, 498 m against 462 on the north.
 - **Quay height:** 6.15 m above datum, from [a history of the port](http://mfd.agadir.free.fr/portdagadir/Construction%20du%20port/partie3/troisiemepartie.html) for one quay, and assumed for the rest.
 - **Inferred:** which berth is where, from the order of the list and those lengths.
-- **Made up:** building heights, crane positions, and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+- **Grain silo** behind berths 17 and 18, run by [SOSIPO](http://www.sosipo.com/terminal-cerealier-de-la-sosipo-au-port-dagadir/): 40,000 t, in ten round cells of 3,700 t and three of 1,000 t between them, fed by two unloaders of 600 t/h and a conveyor. The figures are from [ONICL](https://www.onicl.org.ma/portail/filiales/) and [its report of 2000](https://pdfslide.fr/documents/rapport-55a74f3fa8dcd.html), read through search results and not on the pages themselves. The map shows no building there, so the silo stands on the plot its truck road goes round, and its size is worked out from the tonnage. A planned extension of 30,000 t is not drawn.
+- **Made up:** other building heights, crane positions, and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
 
 ### The container yard
 

@@ -145,6 +145,8 @@ pub struct Scene {
     pub up: Vec<f64> = []
     pub down: Vec<f64> = []
     pub labels: Vec<Label> = []
+    /// Landmarks that are not berths.
+    pub sights: Vec<Label> = []
     pub yard: Vec<Plot> = []
 }
 
@@ -445,6 +447,86 @@ priv fn Scene.terminal(mut s: Scene, q: Pose) {
     while s.boxes.len() > still { let _ = s.boxes.pop() ?? 0.0 }
 }
 
+/// The grain terminal behind berths 17 and 18: ten round cells of 3,700 t in two rows with 1,000 t cells
+/// between them. The map has no building there, only a truck road round an empty plot, where it is drawn.
+/// The cells' size is worked out: the space between four touching cells holds 1/3.66 of one, as those
+/// tonnages do, and 13 m across gives 36 m of wheat at 0.78 t to the cubic metre.
+pub const CELL_WIDE: f64 = 13.0
+pub const CELL_GRAIN: f64 = 36.0
+/// The middle of the silo along the quay and inland of it.
+pub const SILO: P = P { x: 205.0, y: 80.0 }
+
+/// A closed conveyor bridge between two points, level or sloping.
+priv fn Scene.gallery(mut s: Scene, q: Pose, a: P, ya: f64, b: P, yb: f64) {
+    let r = right(unit(less(b, a)))
+    let h: f64 = 1.7
+    let tall: f64 = 3.0
+    let up = P { x: 0.0, y: 0.0 }
+    s.quad(q, [go(a, r, h), go(b, r, h), go(b, r, h), go(a, r, h)], [ya, yb, yb + tall, ya + tall], r, 0.0, TANK)
+    s.quad(q, [go(b, r, 0.0 - h), go(a, r, 0.0 - h), go(a, r, 0.0 - h), go(b, r, 0.0 - h)], [yb, ya, ya + tall, yb + tall], P { x: 0.0 - r.x, y: 0.0 - r.y }, 0.0, TANK)
+    s.quad(q, [go(a, r, h), go(b, r, h), go(b, r, 0.0 - h), go(a, r, 0.0 - h)], [ya + tall, yb + tall, yb + tall, ya + tall], up, 1.0, ROOF)
+    s.quad(q, [go(b, r, h), go(a, r, h), go(a, r, 0.0 - h), go(b, r, 0.0 - h)], [yb, ya, ya, yb], up, -1.0, WALL)
+}
+
+/// `working` lowers the unloaders' arms into the bulk carrier drawn alongside.
+priv fn Scene.grain(mut s: Scene, q: Pose, working: bool) {
+    let on = quay(2)
+    let y = QUAY_TOP
+    let c = Quay { at: on.spot(SILO.x, SILO.y), dir: on.dir, length: 0.0 }
+    let top = y + CELL_GRAIN + 6.0
+    let r = CELL_WIDE / 2.0
+    for i in 0..5 {
+        for side in [-1.0f64, 1.0] {
+            let m = c.spot((i.to_f64() - 2.0) * CELL_WIDE, side * r)
+            let ring: Vec<P> = []
+            for k in 0..24 {
+                let turn = k.to_f64() * 0.2617994
+                ring.push(P { x: m.x + r * std.f64.cos(turn), y: m.y + r * std.f64.sin(turn) })
+            }
+            s.raise(q, ring, y, top, TANK, WALL)
+        }
+    }
+    let half = CELL_WIDE * 2.5
+    // The belts over the cells, the lift tower that feeds them and the truck loading shed.
+    s.raise(q, c.slab(0.0 - half, half - 4.0, 4.0), top, top + 4.5, TANK, ROOF)
+    let tower = 0.0 - half - 5.5
+    s.raise(q, c.slab(tower - 5.5, tower + 5.5, 6.5), y, top + 12.0, TANK, ROOF)
+    let shed = Quay { at: c.spot(0.0, CELL_WIDE + 5.0), dir: on.dir, length: 0.0 }
+    s.raise(q, shed.slab(-24.0, 24.0, 4.5), y, y + 9.0, WALL, ROOF)
+
+    // The belt along the quay, and the bridge over the road to the foot of the lifts.
+    let foot = SILO.x + tower
+    let belt: f64 = 25.0
+    s.gallery(q, on.spot(62.0, belt), y + 9.0, on.spot(252.0, belt), y + 9.0)
+    let m: f64 = 66.0
+    while m < 252.0 {
+        for t in [-1.3f64, 1.3] { s.block(q, on, m, belt + t, y, [0.6, 9.0, 0.6], STEEL) }
+        m += 26.0
+    }
+    s.block(q, on, foot, belt, y, [7.0, 17.0, 6.0], STEEL)
+    s.gallery(q, on.spot(foot, belt + 3.0), y + 13.0, on.spot(foot, SILO.y - 6.5), y + 24.0)
+    for t in [44.0f64, 60.0] { s.block(q, on, foot, t, y, [1.2, 13.0 + (t - 28.0) * 0.242, 1.2], STEEL) }
+
+    // Two travelling unloaders of 600 t/h.
+    for at in [112.0f64, 208.0] {
+        for along in [-6.5f64, 6.5] {
+            for t in [4.0f64, 18.0] { s.block(q, on, at + along, t, y, [1.1, 21.0, 1.1], AMBER) }
+            s.block(q, on, at + along, 11.0, y + 12.0, [0.9, 1.2, 14.0], AMBER)
+        }
+        s.block(q, on, at, 13.0, y + 21.0, [14.0, 1.6, 26.0], AMBER)
+        s.block(q, on, at, 12.0, y + 22.6, [6.0, 5.0, 9.0], STEEL)
+        s.block(q, on, at, belt, y + 12.0, [2.2, 9.0, 2.2], STEEL)
+        if working {
+            s.block(q, on, at, -8.5, y + 21.0, [2.4, 2.4, 19.0], AMBER)
+            s.block(q, on, at, -17.0, 9.0, [1.8, y + 13.0, 1.8], STEEL)
+        } else {
+            s.block(q, on, at, 1.8, y + 22.0, [2.4, 22.0, 2.4], AMBER)
+        }
+    }
+    let p = q.put(c.at)
+    s.sights.push(Label { id: "silo", name: "Grain silo", x: pistology.round2(p.x), y: top + 16.0, z: pistology.round2(p.y) })
+}
+
 const TINTS: [[f64; 3]; 5] = [[0.52, 0.35, 0.29], [0.32, 0.43, 0.54], [0.58, 0.59, 0.56], [0.35, 0.48, 0.41], [0.56, 0.49, 0.33]]
 const REEFER: [f64; 3] = [0.8, 0.82, 0.82]
 const AMBER: [f64; 3] = [0.86, 0.6, 0.12]
@@ -590,7 +672,7 @@ priv fn Scene.furniture(mut s: Scene, q: Pose) {
             m += 16.0
         }
     }
-    for c in [(0u64, 215.0f64), (0, 330.0), (2, 210.0)] {
+    for c in [(0u64, 215.0f64), (0, 330.0), (2, 290.0)] {
         let on = quay(c.0)
         let at = go(on.at, on.dir, c.1)
         let land = right(on.dir)
@@ -657,6 +739,7 @@ pub fn scene(alone: u64) -> Scene {
     s.town(q)
     s.furniture(q)
     s.terminal(q)
+    s.grain(q, alone < all.len() && alone != 3)
     s.yard(q)
     // MSC Olia, CMA CGM Dakhla and Pan Topaz.
     if alone < all.len() {

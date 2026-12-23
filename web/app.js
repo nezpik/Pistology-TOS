@@ -211,7 +211,8 @@ function setHarbour() {
   if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); standYard(); }
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
   $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
-    ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []));
+    ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []),
+    ...harbour.scene.sights.map(l => el('button', { className: 'sight', onclick: () => visit(l) }, say(l.name))));
   setTime(Math.min(harbour.time, harbour.plan.length));
 }
 // Alongside, if it ever is.
@@ -235,9 +236,14 @@ function play(on) {
   requestAnimationFrame(step);
 }
 function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
+// Goes to a landmark, seen from the water.
+function visit(l) {
+  const P = renderer.port.pose, [x, z] = turnBy(l.x, l.z, P[3]); ride = false; follow = null;
+  Object.assign(cam, { yaw: 2.35 + P[3], pitch: .36, dist: 380 * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw();
+}
 function placeNames(m) {
   const box = $('berths'), on = harbour.on && !isolate, show = on && cam.dist > 420; box.hidden = !show; $('plots').hidden = !on; if (!on) return;
-  const w = $('gl').clientWidth, h = $('gl').clientHeight, P = renderer.port.pose, n = harbour.scene.labels.length;
+  const w = $('gl').clientWidth, h = $('gl').clientHeight, P = renderer.port.pose, n = harbour.scene.labels.length, k = box.children.length - harbour.scene.sights.length;
   const put = (b, p) => {
     const at = r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r], d = at(3), x = (at(0) / d + 1) / 2 * w, y = (1 - at(1) / d) / 2 * h;
     b.hidden = d <= 0 || x < 0 || x > w || y < 20 || y > h; b.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; return [x, y];
@@ -249,14 +255,14 @@ function placeNames(m) {
   if (!show) return;
   // Ships close together get their names stacked.
   const seen = [];
-  for (let i = n; i < box.children.length; i++) {
+  for (let i = n; i < k; i++) {
     const b = box.children[i], p = fleet[i - n].gpu.pose, at = put(b, [p[0], p[1] + 62, p[2]]); if (b.hidden) continue;
     const half = b.offsetWidth / 2; let y = at[1];
     for (let again = true; again;) { again = false; for (const o of seen) if (Math.abs(o[0] - at[0]) < o[2] + half && Math.abs(o[1] - y) < 30) { y = o[1] - 30; again = true; } }
     seen.push([at[0], y, half]); b.style.transform = `translate(${at[0]}px,${y}px) translate(-50%,-100%)`;
   }
   // A berth's name gives way to a ship's.
-  harbour.scene.labels.forEach((l, i) => { const b = box.children[i]; if (cam.dist > 2600) return b.hidden = true; const [x, z] = turnBy(l.x, l.z, P[3]); const [u, v] = put(b, [x + P[0], l.y + P[1], z + P[2]]), half = b.offsetWidth / 2; if (seen.some(o => Math.abs(o[0] - u) < o[2] + half && Math.abs(o[1] - v) < 30)) b.hidden = true; });
+  [...harbour.scene.labels, ...harbour.scene.sights].forEach((l, j) => { const i = j < n ? j : k + j - n, b = box.children[i]; if (cam.dist > 2600) return b.hidden = true; const [x, z] = turnBy(l.x, l.z, P[3]); const [u, v] = put(b, [x + P[0], l.y + P[1], z + P[2]]), half = b.offsetWidth / 2; if (seen.some(o => Math.abs(o[0] - u) < o[2] + half && Math.abs(o[1] - v) < 30)) b.hidden = true; else if (!b.hidden) seen.push([u, v, half]); });
 }
 function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
@@ -573,6 +579,7 @@ function portPanel() {
   const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
   return [el('div', { className: 'bar' }, el('h2', {}, say(f.name)), turn), el('p', { className: 'fit ' + f.level }, say(f.verdict)), why && why !== f.verdict ? el('p', { className: 'warn' }, say(why)) : null, keel,
     el('p', { className: 'note' }, t`${say(f.cargo)}. Quay ${num(f.length)} m, ${m(f.depth)} deep at chart datum. Ship ${m(L.loa)} long, ${m(L.beam)} wide.`),
+    f.id === '17-18' ? el('p', { className: 'note' }, t('The grain silo here holds 40,000 t: ten round cells of 3,700 t and three of 1,000 t between them. Two unloaders of 600 t/h each feed it by conveyor. Its place on the quay and its height are estimates.')) : null,
     el('div', { className: 'set2' }, el('label', { htmlFor: 'tide' }, t('Tide')), tide, out, el('label', { htmlFor: 'draught' }, t('Draught')), draught, el('span', {}, 'm')),
     el('p', { className: 'note' }, t('A bayplan does not carry the draught. It starts as an estimate, so enter the real one.')),
     el('h3', {}, t('Berths')), ...fits.map((b, i) => el('button', { className: 'row berth' + (i === at ? ' on' : ''), onclick: () => berthAt(i) }, el('b', {}, say(b.name)), el('span', { className: b.level }, say(b.verdict)), el('small', {}, t`${num(b.length)} m long, ${m(b.depth)} deep`))),

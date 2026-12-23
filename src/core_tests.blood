@@ -411,6 +411,26 @@ priv fn apart(p: pistology.traffic.Passage, a: u64, v: pistology.traffic.Vessel,
     true
 }
 
+test "the grain silo holds what its operator says and stands clear of the road" {
+    let r = pistology.port.CELL_WIDE / 2.0
+    let cell = 3.14159265 * r * r * pistology.port.CELL_GRAIN * 0.78
+    let between = (4.0 - 3.14159265) * r * r * pistology.port.CELL_GRAIN * 0.78
+    assert std.f64.abs(cell - 3700.0) < 75.0 && std.f64.abs(between - 1000.0) < 40.0
+    let s = pistology.port.scene(9)
+    let on = pistology.port.quay(2)
+    assert s.sights.len() == 1 && s.labels.len() == 5
+    // The loop road runs 38 m inland, then from 155 to 265 m along the quay and out to 117 m.
+    for along in [161.0f64, 238.0] {
+        for t in [66.0f64, 103.0] {
+            assert along > 155.0 + 3.5 && t > 38.0 + 3.5 && t < 117.0 - 3.5
+            let p = pistology.port.frame().put(pistology.port.go(pistology.port.go(on.at, on.dir, along), pistology.port.right(on.dir), t))
+            assert ashore(s, p.x, p.y)
+        }
+    }
+    // With a ship to work the arms reach over the water, without one they are up.
+    assert pistology.port.scene(0).boxes.len() == s.boxes.len() + 20
+}
+
 test "the container yard keeps to its plan, on land and behind the cranes" {
     let s = pistology.port.scene(9)
     let zones = pistology.yard.zones()
