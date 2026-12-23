@@ -47,9 +47,9 @@ const enc = s => new TextEncoder().encode(s);
 // ---- State ----
 const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'], REST = '#7d8a8c';
 const BLUES = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac'];
-const KIND = { dry: 'Dry', reefer: 'Reefer', open: 'Open top', flat: 'Flat rack', tank: 'Tank', other: 'Other' };
+const KIND = { dry: 'Dry', reefer: 'Reefer', open: 'Open top', flat: 'Flat rack', tank: 'Tank', bulk: 'Break-bulk', other: 'Other' };
 const CHECKS = {
-  TRUNCATED: 'File cut short', EXTRA: 'More than one message', COUNT: 'Segment count differs', NO_CELL: 'No stowage cell', NO_ID: 'No container number', ID_TWICE: 'Container stowed twice',
+  TRUNCATED: 'File cut short', PARTIAL: 'Partial bayplan', BLOCKED: 'Slot closed for cargo', EXTRA: 'More than one message', COUNT: 'Segment count differs', NO_CELL: 'No stowage cell', NO_ID: 'No container number', ID_TWICE: 'Container stowed twice',
   CELL_TWICE: 'Two units in one cell', CHECK_DIGIT: 'Wrong check digit', NO_WEIGHT: 'Weight missing', NO_POD: 'Discharge port missing', BAY_PARITY: 'Length does not match bay',
   FLOATING: 'Nothing underneath', HALF_SUPPORT: 'Supported at one end', TWENTY_ON_FORTY: '20 ft on top of 40 ft', OVERHEIGHT: 'Stowed on an overheight unit', NO_SLOT: 'Slot not on this ship',
   SLOT_SIZE: 'Slot does not take this size', NO_PLUG: 'Reefer without a plug', STACK_WEIGHT: 'Stack over its weight limit', TOP_HEAVY: 'Over 5 t heavier than the unit below', RESTOW: 'Blocks an earlier port', DG_SEGREGATION: 'Dangerous goods too close',
@@ -97,12 +97,12 @@ function refresh() {
   const L = doc.layout, solid = [], ghost = [], only = isolate ? new Set(bayPair().map(b => b.bay)) : null;
   boxes = new Float32Array(doc.units.length * 7);
   doc.units.forEach((u, i) => {
-    const o = i * 7; boxes.set([u.x, u.y, u.z, u.l, u.h, 2.44, 0], o);
+    const o = i * 7; boxes.set([u.x, u.y, u.z, u.l, u.h, u.w, 0], o);
     if (!aboard(u)) return;
     // While something is marked, the rest turns to outlines so a unit deep in the stow is visible.
     const lit = i === selected || marked.has(i), shown = !hidden.has(u.key) && !marked.size && (!only || inBay(u, only));
-    if (shown || lit) { boxes[o + 6] = 1; solid.push(u.x, u.y, u.z, u.l, u.h, 2.44, ...u.c, lit ? 2 : 1); }
-    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, 2.44, .5, .58, .6, .13);
+    if (shown || lit) { boxes[o + 6] = 1; solid.push(u.x, u.y, u.z, u.l, u.h, u.w, ...u.c, lit ? 2 : 1); }
+    else if (!only || marked.size) ghost.push(u.x, u.y, u.z, u.l, u.h, u.w, .5, .58, .6, .13);
   });
   const paint = { bridge: [.84, .86, .84], funnel: [.86, .5, .13], hatch: [.29, .22, .2], lashing: [.42, .47, .48] };
   for (const s of L.solids) if (!only || s.kind === 'hatch') {
@@ -137,8 +137,9 @@ const bayIndex = u => { const b = doc.layout.bays; let i = b.findIndex(x => x.ba
 function drawUnit() {
   const box = $('unit'), u = doc.units[selected]; box.hidden = !u; if (!u) return;
   const cell = [u.bay, u.row, u.tier].map((v, i) => String(v).padStart(i ? 2 : 3, '0')).join(' ');
-  const rows = [['Cell', cell], ['Type', `${u.iso || '?'}, ${u.feet} ft`], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : 'Not given'], ['Carrier', u.carrier], ['Load', u.full ? 'Full' : 'Empty'], ['Onward', u.dest !== u.pod ? u.dest : '']];
-  if (u.temp != null) rows.push(['Set at', num(u.temp, 1) + ' °C']);
+  const rows = [['Cell', cell], ['Type', u.kind === 'bulk' ? 'Break-bulk' : `${u.iso || '?'}, ${u.feet} ft`], ['From', u.pol], ['To', u.pod], ['Weight', u.kg ? tonnes(u.kg) + (u.vgm ? ' VGM' : '') : 'Not given'], ['Carrier', u.carrier], ['Load', u.full ? 'Full' : 'Empty'], ['Onward', u.dest !== u.pod ? u.dest : '']];
+  if (u.live) rows.push(['Set at', u.temp != null ? num(u.temp, 1) + ' °C' : u.range || 'Not given']);
+  if (u.attached.length) rows.push(['With', u.attached.join(', ')]);
   if (u.dg.length) rows.push(['IMDG', u.dg.map(d => `${d.class} UN${d.un}`).join(', ')]);
   const o = u.oog, over = [['height', o.height], ['left', o.left], ['right', o.right], ['fore', o.fore], ['aft', o.aft]].filter(x => x[1] > 0);
   if (over.length) rows.push(['Over', over.map(x => `${x[0]} ${num(x[1])} cm`).join(', ')]);
@@ -229,8 +230,8 @@ function drawHeader() {
   $('route').textContent = [doc.voyage && 'Voyage ' + doc.voyage, doc.port && `${doc.port} to ${doc.next_port || '?'}`, 'BAPLIE ' + doc.version, doc.ship_plan ? 'Ship plan: ' + doc.ship_plan : 'Ship shape estimated from the cargo', isSample && 'Sample data'].filter(Boolean).join(' · ');
 }
 function drawFigures() {
-  const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + (u.feet <= 20 ? 1 : u.feet >= 45 ? 2.25 : 2), 0);
-  const f = [[num(us.length), 'units'], [num(teu), doc.layout.slot_count ? `TEU of ${num(doc.layout.slot_count)}` : 'TEU'], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), 'tonnes'], [num(us.filter(u => u.temp != null).length), 'live reefers'], [num(us.filter(u => u.dg.length).length), 'dangerous']];
+  const us = doc.units.filter(aboard), teu = us.reduce((s, u) => s + u.teu, 0);
+  const f = [[num(us.length), 'units'], [num(teu), doc.layout.slot_count ? `TEU of ${num(doc.layout.slot_count)}` : 'TEU'], [num(us.reduce((s, u) => s + u.kg, 0) / 1000), 'tonnes'], [num(us.filter(u => u.live).length), 'live reefers'], [num(us.filter(u => u.dg.length).length), 'dangerous']];
   $('figures').replaceChildren(...f.map(([b, s]) => el('div', {}, el('b', {}, b), el('span', {}, s))));
 }
 function drawVoyage() {
@@ -293,8 +294,8 @@ $('tabs').onclick = e => { const t = e.target.dataset.tab; if (t) { tab = t; dra
 $('tools').onclick = e => { const v = e.target.dataset.view; if (v) look(v); };
 $('hull').onclick = () => { renderer.solid = !renderer.solid; $('hull').setAttribute('aria-pressed', renderer.solid); redraw(); };
 $('slots').onclick = () => { freeSlots = !freeSlots; $('slots').setAttribute('aria-pressed', freeSlots); refresh(); };
-$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q)); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
-const tipText = u => `${u.id}\n${u.iso} · ${u.kg ? tonnes(u.kg) : 'no weight'} · ${u.pod}\nBay ${u.bay} row ${u.row} tier ${u.tier}`;
+$('find').onsubmit = e => { e.preventDefault(); const q = norm($('q').value); if (!q) return; const u = doc.units.find(u => norm(u.id) === q) || doc.units.find(u => norm(u.id).includes(q) || u.attached.some(a => norm(a).includes(q))); if (u) { banner(''); isolate = false; flyTo([u.i]); select(u.i, [u.i]); } else banner(`${$('q').value} is not in this plan.`); };
+const tipText = u => `${u.id}\n${u.iso || KIND[u.kind]} · ${u.kg ? tonnes(u.kg) : 'no weight'} · ${u.pod}\nBay ${u.bay} row ${u.row} tier ${u.tier}`;
 const canvas = $('gl'), pointers = new Map();
 let moved = 0, spread = 0, hover = null;
 const pickAt = e => { const r = canvas.getBoundingClientRect(); return core.pick(camArray(), boxes, (e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };

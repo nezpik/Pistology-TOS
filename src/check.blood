@@ -34,9 +34,16 @@ pub fn valid_id(id: str) -> bool {
 priv fn occupancy(p: pistology.Plan) -> Map<u64, u64> {
     let m: Map<u64, u64> = Map.new()
     for i in 0..p.units.len() {
-        for b in p.units[i].bays() { m.insert(pistology.cell_key(b, p.units[i].row, p.units[i].tier), i) }
+        for b in p.units[i].bays() {
+            for r in p.units[i].covers() { m.insert(pistology.cell_key(b, r, p.units[i].tier), i) }
+        }
     }
     move m
+}
+
+/// SMDG lets these share a cell: folded flats, half-heights, and break-bulk with its equipment.
+priv fn may_share(a: pistology.Unit, b: pistology.Unit) -> bool {
+    a.kind == "bulk" || b.kind == "bulk" || (a.kind == "flat" && b.kind == "flat") || (a.h < 1.5 && b.h < 1.5)
 }
 
 priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
@@ -53,13 +60,14 @@ priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
                 add(mut out, "ID_TWICE", "error", "${u.id} is stowed twice: ${p.units[j].cell()} and ${u.cell()}", [j, i])
             }
             seen.insert(u.id.clone(), i)
-            if !valid_id(u.id) { bad.push(i) }
+            // Break-bulk, planned (TBN) and uncertified (NONE) units have no ISO number.
+            if u.kind != "bulk" && !u.id.starts_with("TBN") && !u.id.starts_with("NONE") && !valid_id(u.id) { bad.push(i) }
         }
         let clashes: Vec<u64> = []
         for b in u.bays() {
             let k = pistology.cell_key(b, u.row, u.tier)
             if taken.lookup(k) is .Some(j) {
-                if !clashes.contains(j) {
+                if !clashes.contains(j) && !may_share(p.units[j], u) {
                     clashes.push(j)
                     add(mut out, "CELL_TWICE", "error", "${p.units[j].id} and ${u.id} share cell ${u.cell()}", [j, i])
                 }
@@ -74,7 +82,7 @@ priv fn identity(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
         if u.feet <= 20 && u.bay % 2 == 0 {
             add(mut out, "BAY_PARITY", "error", "${u.id} is ${u.feet} ft but sits in 40 ft bay ${u.bay}", [i])
         }
-        if u.pod.is_empty() { add(mut out, "NO_POD", "warn", "${u.id} has no port of discharge", [i]) }
+        if u.pod.is_empty() && !u.fixed { add(mut out, "NO_POD", "warn", "${u.id} has no port of discharge", [i]) }
     }
     for i in bad { add(mut out, "CHECK_DIGIT", "warn", "${p.units[i].id} fails the ISO 6346 check digit", [i]) }
     if !unweighed.is_empty() {
@@ -108,8 +116,13 @@ priv fn support(p: pistology.Plan, ship: pistology.ship.Ship, cells: Map<u64, u6
             lowest.insert(k, std.num.min(low, u.tier))
         }
     }
+    let closed: Set<u64> = Set.new()
+    for c in p.blocked {
+        for b in pistology.bays_of(c.bay) { closed.insert(pistology.cell_key(b, c.row, c.tier)) }
+    }
     for i in 0..p.units.len() {
         let u = p.units[i].clone()
+        if u.propped || u.kind == "bulk" { continue }
         let deck = pistology.on_deck(u.tier)
         let bare: u64 = 0
         let on_forty = false
@@ -123,7 +136,7 @@ priv fn support(p: pistology.Plan, ship: pistology.ship.Ship, cells: Map<u64, u6
                 if p.units[j].oog.height > 0.0 {
                     add(mut out, "OVERHEIGHT", "error", "${u.id} is stowed on ${p.units[j].id}, which is ${p.units[j].oog.height.to_u64()} cm over height", [i, j])
                 }
-            } else {
+            } else if !closed.contains(pistology.cell_key(b, u.row, u.tier - 2)) {
                 bare += 1
             }
         }
@@ -158,9 +171,9 @@ priv fn against_plan(p: pistology.Plan, ship: pistology.ship.Ship, mut out: Vec<
             }
         }
         if missing { add(mut out, "NO_SLOT", "error", "${u.id} is at ${u.cell()}, which the ship does not have", [i]) }
-        else if wrong { add(mut out, "SLOT_SIZE", "error", "${u.id} is ${u.feet} ft, a size ${u.cell()} does not take", [i]) }
-        if plugs && !missing && u.temp.is_some() && !plug {
-            add(mut out, "NO_PLUG", "error", "${u.id} runs at a set temperature but ${u.cell()} has no reefer plug", [i])
+        else if wrong && u.kind != "bulk" { add(mut out, "SLOT_SIZE", "error", "${u.id} is ${u.feet} ft, a size ${u.cell()} does not take", [i]) }
+        if plugs && !missing && u.live && !plug {
+            add(mut out, "NO_PLUG", "error", "${u.id} is a running reefer but ${u.cell()} has no reefer plug", [i])
         }
     }
 }
@@ -191,7 +204,7 @@ priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mu
     let keys = cols.keys()
     for k in keys {
         let col = cols.lookup(k) ?? []
-        col.sort_by { a, b => p.units[a].tier.cmp(p.units[b].tier) }
+        col.sort_by { a, b => p.units[a].height_key().cmp(p.units[b].height_key()) }
         let bay = k / 1_000_000
         let row = k / 1000 % 1000
         let deck = k % 1000 == 1
@@ -202,7 +215,7 @@ priv fn stacks(p: pistology.Plan, ship: pistology.ship.Ship, ports: Vec<str>, mu
             if p.units[i].feet <= 20 { w20 += p.units[i].kg } else { w40 += p.units[i].kg }
             if n == 0 { continue }
             let below = col[n - 1]
-            if deck && p.units[below].kg > 0.0 && p.units[i].kg > p.units[below].kg + 5000.0 && !heavy.contains(i) {
+            if deck && p.units[i].kind != "bulk" && p.units[below].kg > 0.0 && p.units[i].kg > p.units[below].kg + 5000.0 && !heavy.contains(i) {
                 heavy.insert(i)
                 add(mut out, "TOP_HEAVY", "info", "${p.units[i].id} (${pistology.tonnes(p.units[i].kg)}) stands on ${p.units[below].id} (${pistology.tonnes(p.units[below].kg)})", [i, below])
             }
@@ -277,6 +290,29 @@ pub fn segregation(a: str, b: str) -> u64 {
     TABLE[i * 17 + j].to_u64()
 }
 
+/// The strictest answer over the primary classes and the subsidiary risks.
+pub fn strictest(a: pistology.Dg, b: pistology.Dg) -> u64 {
+    if a.limited || b.limited { return 0 }
+    let left = a.subs.clone()
+    left.push(a.class.clone())
+    let right = b.subs.clone()
+    right.push(b.class.clone())
+    let worst: u64 = 0
+    for x in left {
+        for y in right {
+            let s = segregation(x, y)
+            if s < 9 { worst = std.num.max(worst, s) }
+        }
+    }
+    worst
+}
+
+priv fn label(d: pistology.Dg) -> str {
+    let s = d.class.clone()
+    for c in d.subs { s.push(" ($c)") }
+    s
+}
+
 /// Are two closed units far enough apart for a segregation code? Bays that do not share a 40 ft
 /// position count as separate holds, because a BAPLIE does not say where the bulkheads are.
 priv fn apart(a: pistology.Unit, b: pistology.Unit, code: u64) -> bool {
@@ -306,10 +342,10 @@ priv fn hazards(p: pistology.Plan, mut out: Vec<pistology.Finding>) {
             let pair: str = ""
             for a in p.units[i].dg {
                 for b in p.units[j].dg {
-                    let s = segregation(a.class, b.class)
-                    if s < 9 && s > worst {
+                    let s = strictest(a, b)
+                    if s > worst {
                         worst = s
-                        pair = "${a.class} and ${b.class}"
+                        pair = "${label(a)} and ${label(b)}"
                     }
                 }
             }

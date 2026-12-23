@@ -11,6 +11,8 @@ A 3D viewer for BAPLIE bayplans. Open a BAPLIE file and see the ship with every 
 | Bayplan | BAPLIE 2.x (D.95B) and 3.x (D.13B) |
 | Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON |
 
+The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
+
 Without a ship plan, the hull is estimated from the cargo. It is a sketch for orientation, not the vessel's lines. `examples/` has two port calls and a ship plan for a made-up ship.
 
 ## What it does
@@ -25,7 +27,7 @@ Without a ship plan, the hull is estimated from the cargo. It is a sketch for or
 
 - **File:** cut short, segment count, missing cell, number, weight or port, repeated container or cell, check digit, length against bay number.
 - **Stow:** unsupported units, 20 ft on 40 ft, stowed on an overheight unit, heavy on light, units blocking an earlier port.
-- **Dangerous goods:** class pairs from the general segregation table (IMDG 7.2.4), using a simplified distance rule. It does not read the entry for each UN number.
+- **Dangerous goods:** class pairs from the general segregation table (IMDG 7.2.4), with subsidiary risks and a simplified distance rule. Limited quantities are left out. It does not read the entry for each UN number.
 - **With a ship plan:** slot exists and takes the length, reefer plug, stack weight.
 
 These are screening checks. They do not cover stability, lashing or strength, and do not replace the loading computer or the dangerous goods manifest.

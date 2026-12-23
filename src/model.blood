@@ -5,6 +5,10 @@ namespace pistology
 pub struct Dg {
     pub class: str
     pub un: str
+    /// Classes of the subsidiary risks.
+    pub subs: Vec<str> = []
+    /// Packed in limited quantities, which the segregation table does not cover.
+    pub limited: bool = false
 }
 
 /// Out-of-gauge excess in centimetres.
@@ -27,7 +31,7 @@ pub struct Unit {
     pub iso: str = ""
     /// Nominal length in feet: 20, 40, 45...
     pub feet: u64 = 20
-    /// dry, reefer, open, flat, tank or other
+    /// dry, reefer, open, flat, tank, bulk (cargo outside a container) or other
     pub kind: str = "dry"
     pub full: bool = true
     pub kg: f64 = 0.0
@@ -40,6 +44,19 @@ pub struct Unit {
     pub dest: str = ""
     pub carrier: str = ""
     pub temp: Option<f64> = .None
+    /// Running on ship's power. A file may say so without a set temperature.
+    pub live: bool = false
+    pub range: str = ""
+    /// Numbers of the units bundled with or fixed to this one.
+    pub attached: Vec<str> = []
+    /// Stays on board: a generator set or other ship's equipment.
+    pub fixed: bool = false
+    /// Stands on stoppers or a tween deck, not on the unit below.
+    pub propped: bool = false
+    /// Order within a shared cell, 1 at the bottom.
+    pub seq: u64 = 0
+    /// Every row a piece of break-bulk covers. Empty for a container.
+    pub rows: Vec<u64> = []
     pub dg: Vec<Dg> = []
     pub oog: Oog = Oog {}
     pub remark: str = ""
@@ -49,15 +66,32 @@ pub struct Unit {
     pub z: f64 = 0.0
     pub l: f64 = 6.06
     pub h: f64 = 2.59
+    pub w: f64 = 2.44
+    /// Measured length when the file gives one.
+    pub real_l: f64 = 0.0
+    pub teu: f64 = 1.0
+}
+
+pub fn Unit.covers(u: Unit) -> Vec<u64> { if u.rows.is_empty() { [u.row] } else { u.rows.clone() } }
+
+/// Bottom to top: by tier, then the equipment under its break-bulk, then the given sequence.
+pub fn Unit.height_key(u: Unit) -> u64 { u.tier * 1000 + (if u.kind == "bulk" { 500 } else { 0 }) + std.num.min(u.seq, 499) }
+
+/// A slot the file closes for cargo.
+pub struct Blocked {
+    pub bay: u64
+    pub row: u64
+    pub tier: u64
+    pub why: str
 }
 
 /// Tiers from 70 up are on deck.
 pub fn on_deck(tier: u64) -> bool { tier >= 70 }
 
 /// The odd (20 ft) bays a unit occupies. An even bay stands on the two odd ones around it.
-pub fn Unit.bays(u: Unit) -> Vec<u64> {
-    if u.bay % 2 == 0 && u.bay > 0 { [u.bay - 1, u.bay + 1] } else { [u.bay] }
-}
+pub fn bays_of(bay: u64) -> Vec<u64> { if bay % 2 == 0 && bay > 0 { [bay - 1, bay + 1] } else { [bay] } }
+
+pub fn Unit.bays(u: Unit) -> Vec<u64> { bays_of(u.bay) }
 
 @derive(std.Json)
 pub struct Finding {
@@ -78,6 +112,7 @@ pub struct Plan {
     pub port: str = ""
     pub next_port: str = ""
     pub units: Vec<Unit> = []
+    pub blocked: Vec<Blocked> = []
     pub notes: Vec<Finding> = []
 }
 

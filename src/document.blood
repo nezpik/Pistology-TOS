@@ -57,14 +57,12 @@ pub struct Document {
     pub layout: Option<pistology.layout.Layout> = .None
 }
 
-pub fn teu(feet: u64) -> f64 { if feet <= 20 { 1.0 } else if feet >= 45 { 2.25 } else { 2.0 } }
-
 priv fn totals(p: pistology.Plan) -> Totals {
     let t = Totals { units: p.units.len(), teu: 0.0, kg: 0.0, reefers: 0, dg: 0, oog: 0, empties: 0, vgm: 0, port_kg: 0.0, starboard_kg: 0.0, moment: 0.0 }
     for u in p.units {
-        t.teu += teu(u.feet)
+        t.teu += u.teu
         t.kg += u.kg
-        if u.temp.is_some() { t.reefers += 1 }
+        if u.live { t.reefers += 1 }
         if !u.dg.is_empty() { t.dg += 1 }
         if u.oog.any() { t.oog += 1 }
         if !u.full { t.empties += 1 }
@@ -108,7 +106,7 @@ pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document {
     for u in p.units {
         if at.lookup(u.pod) is .Some(i) {
             ports[i].units += 1
-            ports[i].teu += teu(u.feet)
+            ports[i].teu += u.teu
             ports[i].kg += u.kg
         }
         let bays = u.bays()

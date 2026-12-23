@@ -153,7 +153,13 @@ priv fn mean_x(chain: Vec<Bay>, bays: Vec<u64>) -> f64 {
 priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, deck_y: f64, first_deck: u64) {
     let order: Vec<u64> = []
     for i in 0..p.units.len() { order.push(i) }
-    order.sort_by { a, b => p.units[a].tier.cmp(p.units[b].tier) }
+    order.sort_by { a, b => p.units[a].height_key().cmp(p.units[b].height_key()) }
+    // A flat under break-bulk is drawn as its floor.
+    let laden: Set<u64> = Set.new()
+    for u in p.units {
+        if u.kind != "bulk" { continue }
+        for r in u.covers() { laden.insert(pistology.cell_key(u.bay, r, u.tier)) }
+    }
     // Per column: how high it stands, and the next tier it expects.
     let tops: Map<u64, f64> = Map.new()
     let nexts: Map<u64, u64> = Map.new()
@@ -165,24 +171,30 @@ priv fn place_units(mut p: pistology.Plan, chain: Vec<Bay>, centre: Centre, deck
         let base = if deck { deck_y } else { TANK_TOP }
         let first: u64 = if deck { first_deck } else { 2 }
         let y = base
+        let rows = p.units[i].covers()
+        let columns: Vec<u64> = []
         for b in bays {
-            let k = pistology.cell_key(b, row, if deck { 1 } else { 0 })
+            for r in rows { columns.push(pistology.cell_key(b, r, if deck { 1 } else { 0 })) }
+        }
+        for k in columns {
             let top = tops.lookup(k) ?? base
             let next = nexts.lookup(k) ?? first
             let gap = if tier > next { ((tier - next) / 2).to_f64() * TIER_H } else { 0.0 }
             y = std.f64.max(y, top + gap)
         }
+        if p.units[i].kind == "flat" && laden.contains(pistology.cell_key(p.units[i].bay, row, tier)) { p.units[i].h = 0.65 }
         let h = p.units[i].h
-        for b in bays {
-            let k = pistology.cell_key(b, row, if deck { 1 } else { 0 })
+        for k in columns {
             tops.insert(k, y + h)
             nexts.insert(k, tier + 2)
         }
         let feet = p.units[i].feet.to_f64()
         p.units[i].x = pistology.round2(mean_x(chain, bays))
         p.units[i].y = pistology.round2(y + h / 2.0)
-        p.units[i].z = pistology.round2(row_z(row, centre.of(bays[0], tier)))
-        p.units[i].l = if feet == 20.0 { CELL_L } else if feet == 40.0 { 12.19 } else { pistology.round2(feet * 0.3048) }
+        let z: f64 = 0.0
+        for r in rows { z += row_z(r, centre.of(bays[0], tier)) }
+        p.units[i].z = pistology.round2(z / rows.len().to_f64())
+        p.units[i].l = if p.units[i].real_l > 0.0 { p.units[i].real_l } else if feet == 20.0 { CELL_L } else if feet == 40.0 { 12.19 } else { pistology.round2(feet * 0.3048) }
     }
 }
 
@@ -355,7 +367,12 @@ pub fn build(mut p: pistology.Plan, ship: pistology.ship.Ship) -> Layout {
     }
     let taken: Set<u64> = Set.new()
     for u in p.units {
-        for b in u.bays() { taken.insert(pistology.cell_key(b, u.row, u.tier)) }
+        for b in u.bays() {
+            for r in u.covers() { taken.insert(pistology.cell_key(b, r, u.tier)) }
+        }
+    }
+    for c in p.blocked {
+        for b in pistology.bays_of(c.bay) { taken.insert(pistology.cell_key(b, c.row, c.tier)) }
     }
     let empty: Vec<f64> = []
     for s in ship.slots {

@@ -3,7 +3,7 @@ namespace pistology.tests
 const V31: str = """
     UNB+UNOA:2+A+B+261220:0900+1'
     UNH+1+BAPLIE:D:13B:UN:SMDG31'
-    BGM+659+R1+9'
+    BGM+658+R1+9'
     TDT+20+051W+++MSC:172:20+++9839430:146::EXAMPLE STAR'
     LOC+5+MAPTM:139:6'
     LOC+61+NLRTM:139:6'
@@ -237,4 +237,65 @@ test "the camera projects its target to the centre and picks what it draws" (_se
 priv fn project(m: [f64; 25], x: f64, y: f64, z: f64) -> (f64, f64) {
     let w = m[3] * x + m[7] * y + m[11] * z + m[15]
     ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w)
+}
+
+/// SMDG 2.2.1, example 1c: one piece across three flats, each cell in an entry of its own.
+const WIDE_22: str = """
+    UNH+1+BAPLIE:D:95B:UN:SMDG22'
+    LOC+147+0120006::5'FTX+AAA+++1 PIECE MACHINERY'MEA+WT++KGM:32500'DIM+1+CMT:890:250:320'LOC+9+DEHAM'LOC+11+SGSIN'RFF+ET:0120006'EQD+BB+DEHAM00004'NAD+CA+ABC:172:20'
+    LOC+147+0120206::5'MEA+WT++KGM:0'RFF+ET:0120006'EQD+BB+DEHAM00004'
+    LOC+147+0120406::5'MEA+WT++KGM:0'RFF+ET:0120006'EQD+BB+DEHAM00004'
+    LOC+147+0120006::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+SGSIN'RFF+BM:1'EQD+CN+ECTU 4235876+4361+++4'NAD+CA+ABC:172:20'
+    LOC+147+0120206::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+JPTYO'RFF+BM:1'EQD+CN+ECTU 4246733+4361+++4'NAD+CA+XYZ:172:20'
+    LOC+147+0120406::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+JPTYO'RFF+BM:1'EQD+CN+ECTU 4248891+4361+++4'NAD+CA+PRQ:172:20'
+    UNT+40+1'
+    """
+
+test "break-bulk of the 2.2 guide is one piece over three flats" {
+    let d = pistology.document.open(std.bytes.of_str(WIDE_22), [], [])
+    assert d.units.len() == 4
+    let b = d.units[0].clone()
+    assert b.kind == "bulk" && b.rows.len() == 3 && b.l == 8.9 && b.w == 2.5 && b.h == 3.2 && b.kg == 32500.0
+    let flat = d.units[1].clone()
+    assert flat.kind == "flat" && flat.id == "ECTU4235876" && flat.carrier == "ABC" && !flat.full && flat.feet == 40
+    assert std.f64.abs(b.y - b.h / 2.0 - (flat.y + flat.h / 2.0)) < 0.02
+    let found = codes(WIDE_22, "", [])
+    for c in ["CELL_TWICE", "ID_TWICE", "NO_WEIGHT", "NO_POD", "BLOCKED", "COUNT"] { assert !found.contains(c) }
+}
+
+/// SMDG 3.1.1, examples 5.3.2 and 5.3.3: folded flats in one cell, and a closed slot above.
+const SHARED_31: str = """
+    UNH+1+BAPLIE:D:13B:UN:SMDG31'BGM+659:::SINGLEOP+ID123+9'UNS+D'
+    LOC+147+0060092:9711:5'
+    EQD+CN+HLXU4691920:6346:5+45P8:6346:5+++4'MEA+AAE+T+KGM:5900'DIM+19+CMT:::68'RFF+SQ:1'LOC+9+DEHAM'LOC+11+SGSIN'
+    EQD+CN+HLXU4691921:6346:5+45P8:6346:5+++4'NAD+CF+HLC:LINES:306'MEA+AAE+T+KGM:5900'MEA+AAE+AET+KGM:6000'DIM+19+CMT:::68'RFF+SQ:2'LOC+11+AEJEA'
+    EQA+CN+HLXU5554560:6346:5'NAD+CF+MOL:LINES:306'
+    CNT+8:2'
+    LOC+147+0060094:9711:5'FTX+AGW++LOST:BLOCKING:306'RFF+EQ:HLXU4691920'CNT+8:0'
+    LOC+147+0010082:9711:5'EQD+CN+TBN12:TBN+25R1:6346:5+++5'MEA+AAE+VGM+KGM:9000'LOC+11+SGSIN'LOC+152+MAPTM'TMP+2'RNG+5+CEL:2:8'
+    DGS+IMD+3:35-10+1992+++++++3:6.1'ATT+26+QTY:DGATT:306+TLQ:DGQTY:306'
+    UNT+34+1'
+    """
+
+test "3.1 puts several units in a cell and closes slots" {
+    let p = pistology.baplie.parse(std.bytes.of_str(SHARED_31))?
+    assert p.units.len() == 3 && p.blocked.len() == 1 && p.blocked[0].tier == 94
+    assert p.units[0].kg == 5900.0 && p.units[1].kg == 6000.0 && p.units[1].tier == 92
+    assert p.units[0].pod == "SGSIN" && p.units[1].pod == "AEJEA" && p.units[1].carrier == "HLC"
+    assert p.units[1].attached[0] == "HLXU5554560" && p.units[1].h == 0.68
+    let r = p.units[2].clone()
+    assert r.live && r.temp.is_none() && r.range == "2 to 8 °C" && r.pod == "MAPTM" && r.dest == "SGSIN"
+    assert r.dg[0].subs == ["6.1"] && r.dg[0].limited
+    let found = codes(SHARED_31, "", [])
+    assert found.contains("BLOCKED") && found.contains("PARTIAL") && !found.contains("CELL_TWICE")
+    let d = pistology.document.open(std.bytes.of_str(SHARED_31), [], [])
+    assert d.units[1].y > d.units[0].y
+}
+
+test "subsidiary risks count and limited quantities do not" {
+    let a = pistology.Dg { class: "6.1", un: "", subs: ["3"] }
+    let b = pistology.Dg { class: "5.1", un: "" }
+    assert pistology.check.segregation("6.1", "5.1") == 1
+    assert pistology.check.strictest(a, b) == 2
+    assert pistology.check.strictest(a, pistology.Dg { class: "5.1", un: "", limited: true }) == 0
 }
