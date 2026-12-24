@@ -452,16 +452,24 @@ priv fn appointments(mut y: pistology.stock.Yard) {
         ready.push(i)
     }
     let now = pistology.stock.day_number(2026, 12, 23) * 1440
-    let hours: [u64; 13] = [8, 14, 22, 30, 42, 36, 20, 12, 18, 24, 16, 10, 6]
-    for h in 0..13 {
-        for _ in 0..hours[h] {
+    // High season, 300 trucks and a few that cancelled, over the three shifts.
+    let hours: [u64; 24] = [3, 2, 1, 1, 2, 6, 14, 20, 29, 36, 40, 32, 20, 14, 20, 24, 19, 11, 6, 4, 3, 1, 1, 1]
+    let off: u64 = 0
+    for h in 0..24 {
+        for k in 0..hours[h] {
             let brings = dice.roll(100) < 48 || ready.is_empty()
-            let v = pistology.trucks.Visit { plate: "${10000 + dice.roll(89999)}-${["A", "B", "D"][dice.roll(3)]}-99", carrier: "TRANSPORT ${dice.roll(6) + 1}", terminal: "TCM", minutes: [10u64, 15, 20, 30][dice.roll(4)], urgent: dice.roll(14) == 0, status: if dice.roll(25) == 0 { "cancelled" } else { "booked" }, does: if brings { "Reception" } else { "Delivery" } }
-            v.at = pistology.stock.stamp(now + (6 + h).to_i64() * 60 + dice.roll(12).to_i64() * 5)
+            let v = pistology.trucks.Visit { plate: "${10000 + dice.roll(89999)}-${["A", "B", "D"][dice.roll(3)]}-99", carrier: "TRANSPORT ${dice.roll(6) + 1}", terminal: "TCM", minutes: [10u64, 15, 20, 30][dice.roll(4)], urgent: dice.roll(14) == 0, status: "booked", does: if brings { "Reception" } else { "Delivery" } }
+            if off < 10 && k % 30 == 5 {
+                v.status = "cancelled"
+                off += 1
+            }
+            if v.status == "booked" && dice.roll(16) == 0 { v.why = ["papers", "papers", "stamp", "unpaid", "driver"][dice.roll(5)].clone() }
+            v.at = pistology.stock.stamp(now + h.to_i64() * 60 + dice.roll(12).to_i64() * 5)
             if dice.roll(3) > 0 { v.driver = "C${1000 + dice.roll(8999)}" }
             v.id = if brings { unit_id(OWNERS[dice.roll(4)], 830_000 + y.visits.len() * 137 + dice.roll(120)) } else { y.containers[ready.remove(dice.roll(ready.len())) ?? 0].id.clone() }
             y.visits.push(move v)
         }
     }
+    y.flow.incidents.push(pistology.flow.Incident { what: "tos", from: (now + 14 * 60) * 60, to: (now + 14 * 60 + 40) * 60 })
     y.visits.sort_by { a, b => a.at.cmp(b.at) }
 }

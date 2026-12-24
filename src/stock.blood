@@ -84,6 +84,7 @@ pub struct Yard {
     pub visits: Vec<pistology.trucks.Visit> = []
     /// Their `units` count `visits`.
     pub visit_findings: Vec<pistology.Finding> = []
+    pub flow: pistology.flow.Flow = pistology.flow.Flow {}
 }
 
 /// The report's four statuses in order, then the exceptional one.
@@ -381,16 +382,31 @@ priv fn scan(mut y: Yard, raw: [u8], stock: bool, visits: bool) {
     for sheet in book.sheets {
         let h: Vec<i64> = []
         let trucks = false
+        // 1 for the settings of the terminal, 2 for its incidents.
+        let other: u64 = 0
         for i in 0..sheet.rows.len() {
             // Headings stand near the top, under a title or two.
             if h.is_empty() {
                 if i >= 30 { break }
                 h = pistology.trucks.headings(sheet.name, sheet.rows[i])
                 trucks = !h.is_empty()
+                if h.is_empty() {
+                    h = pistology.trucks.setting_heads(sheet.rows[i])
+                    other = if h.is_empty() { 0 } else { 1 }
+                    if h.is_empty() {
+                        h = pistology.trucks.incident_heads(sheet.rows[i])
+                        if !h.is_empty() { other = 2 }
+                    }
+                    if other > 0 { continue }
+                }
                 if h.is_empty() { h = headings(sheet.rows[i]) }
                 if h.is_empty() { continue }
                 known = true
                 if !trucks && h[KIND] < 0 && h[ORDER] < 0 { listed = true }
+                continue
+            }
+            if other > 0 {
+                if visits { if other == 1 { pistology.trucks.read_setting(mut y, sheet.rows[i], h) } else { pistology.trucks.read_incident(mut y, sheet.rows[i], h, book.from_1904) } }
                 continue
             }
             if trucks { if visits { pistology.trucks.read(mut y, sheet.rows[i], h, book.from_1904) } }
@@ -593,7 +609,10 @@ priv fn yes_name(s: str) -> str { if s == "yes" { "Oui" } else if s == "no" { "N
 priv fn order_name(s: str) -> str { if s == "Full in" { "Entrée plein" } else if s == "Empty in" { "Entrée vide" } else if s == "Full out" { "Sortie plein" } else if s == "Empty out" { "Sortie vide" } else { s.clone() } }
 
 /// The Excel model, filled with what is given. Its words are those of the terminal's own screens.
-pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>) -> Vec<u8> {
+pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>) -> Vec<u8> { workbook_with(containers, operations, visits, pistology.flow.Flow {}) }
+
+/// The same with the settings and incidents of the terminal.
+pub fn workbook_with(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>, flow: pistology.flow.Flow) -> Vec<u8> {
     let stock = pistology.xlsx.Table { name: "Parc", columns: [
         pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true }, pistology.xlsx.Column { title: "Adresse", wide: 13, must: true }, pistology.xlsx.Column { title: "Code ISO", wide: 11 },
         pistology.xlsx.Column { title: "P/V", wide: 7, pick: "Listes!$$A$$2:$$A$$3" }, pistology.xlsx.Column { title: "Armateur", wide: 13 }, pistology.xlsx.Column { title: "Agent Maritime", wide: 17 },
@@ -612,18 +631,20 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
     for o in operations {
         past.rows.push([o.id.clone(), if o.kind == "In" { "Entrée" } else if o.kind == "Out" { "Sortie" } else { o.kind.clone() }, o.full.clone(), o.line.clone(), o.agent.clone(), order_name(o.order), o.reference.clone(), if o.via == "Truck" { "Camion" } else if o.via == "Ship" { "Navire" } else { o.via.clone() }, serial(o.at), o.terminal.clone(), status_name(o.status)])
     }
-    let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }, pistology.xlsx.Column { title: "Opération", wide: 13 }, pistology.xlsx.Column { title: "Statut RDV", wide: 13 }] }
+    let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }, pistology.xlsx.Column { title: "Opération", wide: 13 }, pistology.xlsx.Column { title: "Statut RDV", wide: 13 }, pistology.xlsx.Column { title: "Blocage", wide: 21 }, pistology.xlsx.Column { title: "Incident", wide: 24 }] }
     let words: [[str; 9]; 7] = [
         ["P", "Import", "Oui", "Enregistré", "Entrée", "Entrée plein", "Camion", "Livraison", "Réservé"], ["V", "Export", "Non", "Activé", "Sortie", "Entrée vide", "Navire", "Réception", "Arrivé"],
         ["", "", "", "En cours", "", "Sortie plein", "", "", "Au parc"], ["", "", "", "Exécuté", "", "Sortie vide", "", "", "En préparation"], ["", "", "", "Suspendu", "", "", "", "", "Sorti"], ["", "", "", "", "", "", "", "", "Annulé"], ["", "", "", "", "", "", "", "", "Absent"],
     ]
-    for w in words {
+    for i in 0..words.len() {
         let row: Vec<str> = []
-        for v in w { row.push(v.clone()) }
+        for v in words[i] { row.push(v.clone()) }
+        row.push(if i < 6 { pistology.trucks.REASONS[i].1.clone() } else { "" })
+        row.push(if i < 6 { pistology.trucks.STOPPED[i].1.clone() } else { "" })
         lists.rows.push(move row)
     }
     let guide = pistology.xlsx.Table { name: "Guide", columns: [pistology.xlsx.Column { title: "Colonne", wide: 24, look: .Wrapped }, pistology.xlsx.Column { title: "Ce qu'elle contient", wide: 78, look: .Wrapped }, pistology.xlsx.Column { title: "Exemple", wide: 22, look: .Wrapped }] }
-    let help: [[str; 3]; 38] = [
+    let help: [[str; 3]; 46] = [
         ["Feuille Parc", "Une ligne par conteneur présent au parc. Les titres en jaune sont obligatoires.", ""],
         ["Numéro Conteneur", "Quatre lettres, six chiffres et le chiffre de contrôle.", "MGBU2433591"],
         ["Adresse", "Base (A à F), travée sur trois chiffres, niveau (A en bas, C en haut), pile sur deux chiffres. Un TC de 40 pieds porte le numéro de pile pair. Pour les autres zones, le code seul : DV1, DV2, RV1, RV2, RV3, ZE, ZI1, ZI2, VD.", "B012A07"],
@@ -648,6 +669,14 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
         ["Stationnement (min)", "Temps de stationnement demandé, de 5 à 30 minutes. 30 s'il est vide.", "15"],
         ["Urgent", "Oui pour passer en premier à la taxation.", "Oui"],
         ["Numéro Bon", "Bon de livraison ou de réception, remis à la taxation et montré à l'agent de parc.", "LO12345"],
+        ["Blocage", "Ce qui retient le camion. Il garde sa place sur la route et le guichet prend le suivant. À vider quand c'est réglé.", "Document manquant"],
+        ["Arrivée réelle, Bon remis, Entrée réelle, Sortie réelle", "Heures relevées sur place, facultatives. Elles remplacent les estimations. À partir de huit camions, elles servent aussi à calculer les durées. Un camion sans rendez-vous n'a que son arrivée.", "10:42"],
+        ["Feuille Réglages", "Durées et moyens du terminal. Ce sont des estimations à corriger : un jour rapide, un jour moyen et un jour lent.", ""],
+        ["Taxation, Entrée, ZI, Sortie", "Minutes par camion. Une seule valeur dans Moyen suffit.", "2"],
+        ["Tolérance (min)", "Avance ou retard admis. Au-delà, le camion passe après ceux qui sont à l'heure.", "15"],
+        ["Sans rendez-vous", "Heures entre lesquelles tous les camions viendraient sans rendez-vous, pour comparer.", "7 et 12"],
+        ["Feuille Incidents", "Une ligne par arrêt. Le TOS arrête la taxation et l'entrée, l'électricité arrête tout.", ""],
+        ["Début, Fin", "Heures de l'arrêt. Une fin avant le début est le lendemain.", "10:00 et 11:00"],
         ["Statuts du camion", "Ils disent où en est chaque camion au moment du fichier, et passent avant l'heure.", ""],
         ["Réservé", "Le rendez-vous est pris.", ""],
         ["Arrivé", "Le camion est dans la file ou à la taxation.", ""],
@@ -664,5 +693,5 @@ pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: 
         ["Suspendu", "Cas exceptionnel : faute d'identification, ou problème administratif avec la douane ou le client.", ""],
     ]
     for h in help { guide.rows.push([h[0].clone(), h[1].clone(), h[2].clone()]) }
-    pistology.xlsx.write([stock, past, pistology.trucks.table(visits), guide, lists])
+    pistology.xlsx.write([stock, past, pistology.trucks.table(visits), pistology.trucks.settings_table(flow.set), pistology.trucks.incidents_table(flow.incidents), guide, lists])
 }

@@ -1,9 +1,9 @@
 /// Truck appointments (rendez-vous), from the workbook that also lists the yard. Each truck joins the
-/// line on the road, settles its papers at the taxation office there and gets its bon, is checked in at
-/// the entrance of the restricted zone, waits by the interchange zones if they are busy, shows its bon
-/// there, is loaded or unloaded and leaves. The times are measured averages from the terminal; where a
-/// truck stands is worked out from them, not tracked. Where the file gives statuses, they are the truth
-/// at the moment it was made, and only what follows is worked out.
+/// line on the road, settles its papers at the one desk of the taxation office there and gets its bon,
+/// is checked in at the entrance of the restricted zone, waits by the interchange zones if they are
+/// busy, has its bon stamped there by the storekeeper, is loaded or unloaded, and is checked out at the
+/// exit. Where a truck stands is worked out by `pistology.flow`, not tracked. The times and statuses the
+/// file gives are the truth, and only what is missing or follows is worked out.
 namespace pistology.trucks
 
 @derive(std.Json)
@@ -38,22 +38,18 @@ pub struct Visit {
     pub zone: i64 = -1
     /// Which of the zone's places it takes.
     pub place: u64 = 0
-    /// Seconds from 1 January 1970: joins the line, at the office, papers done, inside, at the zone, out.
-    /// What the file says is already past is not known to the minute, and set to the appointment.
+    /// Came without an appointment: `at` and `due` are its arrival.
+    pub free: bool = false
+    /// What holds the truck: papers, stamp, unpaid, customs, driver, other, or "".
+    pub why: str = ""
+    /// The times the file gives, or 0: arrival, bon handed over, entry and exit.
+    pub real: Vec<i64> = [0, 0, 0, 0]
+    /// Seconds from 1 January 1970: joins the line, at the desk, papers done, at the entrance, inside, at
+    /// the zone, handled, out. What only a status says is past is set to the appointment.
     pub steps: Vec<i64> = []
+    /// Seen by the desk, turned away, and ready again. Empty for most.
+    pub held: Vec<i64> = []
 }
-
-/// Places in the line outside, and what the office can handle in an hour.
-pub const PLACES: u64 = 25
-pub const HOURLY: u64 = 30
-/// The office has three desks for different papers, and every truck goes to each in turn.
-pub const DESKS: u64 = 3
-/// Papers at one desk, the check at the entrance and the stay in the terminal, in seconds.
-pub const PAPERS: i64 = 120
-pub const ENTRANCE: i64 = 137
-pub const STAY: i64 = 506
-/// Trucks handled at a time in one interchange zone.
-pub const BAYS: u64 = 2
 
 pub const STATUSES: [(str, str); 7] = [("booked", "Réservé"), ("arrived", "Arrivé"), ("inside", "Au parc"), ("preparing", "En préparation"), ("left", "Sorti"), ("cancelled", "Annulé"), ("absent", "Absent")]
 
@@ -69,8 +65,11 @@ const MINUTES: u64 = 8
 const URGENT: u64 = 9
 const BON: u64 = 10
 const STATUS: u64 = 11
+const WHY: u64 = 12
+/// The first of the four times.
+const REAL: u64 = 13
 
-const HEADINGS: [str; 12] = [
+const HEADINGS: [str; 17] = [
     "date daterdv datederdv daterendezvous datederendezvous datedurendezvous datedurdv jour dateheure datetime rendezvous rdv appointment appointmentdate appointmenttime",
     "heure heurerdv heurederdv heurerendezvous heurederendezvous heuredurendezvous heuredurdv time hour creneau slot",
     "matriculecamion matriculeducamion matricule numerocamion numeroducamion ncamion camion immatriculation plaque truck truckplate trucknumber plate platenumber licenseplate",
@@ -83,7 +82,15 @@ const HEADINGS: [str; 12] = [
     "urgent urgence prioritaire priorite priority",
     "numerobon numerodubon nbon bon bondelivraison bondereception referencebon delivernote referenceordre reference",
     "statut etat status state",
+    "blocage motif motifblocage motifdeblocage raison probleme hold reason problem",
+    "arrivee arriveereelle heurearrivee heuredarrivee heurearriveereelle arrival arrivaltime arrivedat",
+    "bonremis heurebon heuredubon heurebonremis fintaxation taxation bontime papersdone",
+    "entree entreereelle heureentree heuredentree heureentreereelle entry entrytime gatein",
+    "sortie sortiereelle heuresortie heuredesortie heuresortiereelle exit exittime gateout",
 ]
+
+pub const REASONS: [(str, str); 6] = [("papers", "Document manquant"), ("stamp", "Tampon manquant"), ("unpaid", "Facture non réglée"), ("customs", "Douane"), ("driver", "Pause du chauffeur"), ("other", "Autre")]
+pub const STOPPED: [(str, str); 6] = [("tos", "Panne du TOS"), ("power", "Coupure d'électricité"), ("taxation", "Taxation fermée"), ("entrance", "Entrée fermée"), ("yard", "Parc arrêté"), ("exit", "Sortie fermée")]
 
 /// Which column holds what, or -1. Empty when the row does not head a list of appointments.
 pub fn headings(sheet: str, r: pistology.xlsx.Row) -> Vec<i64> {
@@ -217,6 +224,19 @@ priv fn add(mut y: pistology.stock.Yard, code: str, level: str, text: str, units
     y.visit_findings.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
 }
 
+priv fn why_of(s: str) -> str {
+    let f = pistology.stock.fold(s)
+    if f.is_empty() || f == "non" || f == "no" || f.starts_with("aucun") || f == "none" || f.starts_with("regle") || f.starts_with("resolu") { "" } else if f.contains("tampon") || f.contains("cachet") || f.contains("stamp") { "stamp" } else if f.contains("douan") || f.contains("custom") || f.contains("dum") { "customs" }
+        else if f.contains("factur") || f.contains("pay") || f.contains("paid") || f.contains("regl") || f.contains("invoice") { "unpaid" } else if f.contains("document") || f.contains("papier") || f.contains("paper") || f.contains("bon") || f.contains("dossier") { "papers" }
+        else if f.contains("pause") || f.contains("chauffeur") || f.contains("conducteur") || f.contains("driver") || f.contains("break") { "driver" } else { "other" }
+}
+
+priv fn stop_of(s: str) -> str {
+    let f = pistology.stock.fold(s)
+    if f.contains("tos") || f.contains("portnet") || f.contains("system") || f.contains("informati") || f.contains("reseau") || f.contains("network") { "tos" } else if f.contains("electri") || f.contains("courant") || f.contains("power") { "power" } else if f.contains("taxation") || f.contains("bureau") || f.contains("guichet") || f.contains("office") || f.contains("desk") { "taxation" }
+        else if f.contains("entre") || f.contains("entrance") || f.contains("gate") { "entrance" } else if f.contains("parc") || f.contains("yard") || f.contains("cavalier") || f.contains("carrier") || f.contains("zi") { "yard" } else if f.contains("sorti") || f.contains("exit") { "exit" } else { "" }
+}
+
 /// What a visit goes by in a message.
 priv fn name_of(v: Visit) -> str { if !v.plate.is_empty() { v.plate.clone() } else if !v.id.is_empty() { v.id.clone() } else { "Row ${v.row}" } }
 
@@ -227,7 +247,7 @@ pub fn read(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, fro
     let hour = pistology.stock.cell(r, h, TIME)
     if plate.is_empty() && id.is_empty() && (day.is_empty() || hour.is_empty()) { return }
     let n = y.visits.len()
-    let v = Visit { plate: plate.clone(), id: id.clone(), row: r.number, driver: pistology.stock.cell(r, h, DRIVER), carrier: pistology.stock.cell(r, h, CARRIER), terminal: pistology.stock.cell(r, h, TERMINAL), bon: pistology.stock.cell(r, h, BON), urgent: pistology.stock.yes_of(pistology.stock.cell(r, h, URGENT)) == "yes" }
+    let v = Visit { why: why_of(pistology.stock.cell(r, h, WHY)), plate: plate.clone(), id: id.clone(), row: r.number, driver: pistology.stock.cell(r, h, DRIVER), carrier: pistology.stock.cell(r, h, CARRIER), terminal: pistology.stock.cell(r, h, TERMINAL), bon: pistology.stock.cell(r, h, BON), urgent: pistology.stock.yes_of(pistology.stock.cell(r, h, URGENT)) == "yes" }
     let name = name_of(v)
     if pistology.stock.when(day, from_1904) is .Some(d) {
         // A date on its own is no appointment.
@@ -235,6 +255,7 @@ pub fn read(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, fro
     }
     // The hour's column may hold the date too.
     if v.at.is_empty() && day.trim().is_empty() { if pistology.stock.when(hour, from_1904) is .Some(d) { if !d.ends_with(" 00:00") { v.at = d } } }
+    real_times(mut y, mut v, r, h, from_1904, n)
     if v.at.is_empty() { add(mut y, "RDV_DATE", "error", "$name has no date and time that can be read", [n]) }
     if plate.is_empty() { add(mut y, "RDV_PLATE", "error", if id.is_empty() { "Row ${r.number} has no plate number" } else { "The truck for $id has no plate number" }, [n]) }
     let does = pistology.stock.cell(r, h, DOES)
@@ -258,20 +279,169 @@ pub fn read(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, fro
     y.visits.push(move v)
 }
 
+/// A date with its hour. `10:05:20` is an hour alone.
+priv fn dated(s: str, from_1904: bool) -> Option<str> {
+    if !s.contains("/") && !s.contains("-") && (pistology.baplie.number(s.trim()) ?? 0.0) < 1.0 { return .None }
+    pistology.stock.when(s, from_1904)
+}
+
+/// Reads the times the truck passed. An hour alone is the one nearest to the time before it. Without an
+/// appointment the arrival stands for it.
+priv fn real_times(mut y: pistology.stock.Yard, mut v: Visit, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool, n: u64) {
+    let last: i64 = if v.at.is_empty() { 0 } else { seconds(v.at) }
+    let base = pistology.stock.when(pistology.stock.cell(r, h, DATE), from_1904) ?? ""
+    let passed = false
+    for k in 0..4 {
+        let s = pistology.stock.cell(r, h, REAL + k)
+        if s.trim().is_empty() { continue }
+        let at: i64 = 0
+        if dated(s, from_1904) is .Some(d) { at = seconds(d) } else if time_of(s) is .Some(m) {
+            if last > 0 {
+                at = last - last % 86400 + m * 60
+                if at < last - 43200 { at += 86400 } else if at > last + 43200 { at -= 86400 }
+            } else if !base.is_empty() { at = seconds("${base[0..10].clone()} 00:00") + m * 60 }
+        }
+        if at <= 0 {
+            add(mut y, "RDV_ORDER", "warn", "${name_of(v)} has a time that cannot be read: $s", [n])
+            continue
+        }
+        if passed && at < last {
+            add(mut y, "RDV_ORDER", "warn", "${name_of(v)} has times out of order: ${clock_of(at)} comes after ${clock_of(last)}", [n])
+            continue
+        }
+        if v.at.is_empty() {
+            v.at = pistology.stock.stamp(at / 60)
+            v.free = true
+        }
+        v.real[k] = at
+        last = at
+        passed = true
+    }
+}
+
+const NUMBERS: [str; 16] = ["taxation desk", "controledentree entree entrance", "auzi zone zi", "controledesortie sortie exit", "reglerunblocage blocage hold", "guichets desks", "voiesdentree entrancelanes", "voiesdesortie exitlanes", "camionsalafoisparzi bays", "placessurlaroute places", "ouverturedelataxation opens", "fermeturedelataxation closes", "tolerance slack", "sansrendezvousarriveesapartirde rushfrom", "sansrendezvousarriveesjusqua rushto", "camionsquiignorentleurheure ignore"]
+
+/// Where the fast, medium and slow columns are. Empty when the row does not head the settings.
+pub fn setting_heads(r: pistology.xlsx.Row) -> Vec<i64> {
+    let out: Vec<i64> = [-1, -1, -1, -1]
+    for i in 0..r.cells.len() {
+        let f = pistology.stock.fold(r.cells[i])
+        if pistology.stock.one_of(f, "reglage reglages parametre setting settings") { out[0] = i.to_i64() }
+        if pistology.stock.one_of(f, "rapide fast") { out[1] = i.to_i64() }
+        if pistology.stock.one_of(f, "moyen medium") { out[2] = i.to_i64() }
+        if pistology.stock.one_of(f, "lent slow") { out[3] = i.to_i64() }
+    }
+    if out[0] >= 0 && out[2] >= 0 { move out } else { [] }
+}
+
+pub fn read_setting(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>) {
+    let name = pistology.stock.cell(r, h, 0).trim()
+    // What stands in brackets is the unit.
+    let key = pistology.stock.fold(name[0..(name.find("(") ?? name.len())])
+    if key.is_empty() { return }
+    let what = NUMBERS.len()
+    for i in 0..NUMBERS.len() { if pistology.stock.one_of(key, NUMBERS[i]) { what = i } }
+    let got: Vec<f64> = []
+    let bad = what == NUMBERS.len()
+    for k in 1..4 {
+        let s = pistology.stock.cell(r, h, k)
+        if s.trim().is_empty() || (what > 4 && k != 2) { continue }
+        if pistology.stock.figure(s.replace(",", ".")) is .Some(n) { got.push(n) } else { bad = true }
+    }
+    if got.is_empty() && !bad { return }
+    let low: f64 = 0.0
+    let high: f64 = 24.0
+    if what < 5 {
+        low = 0.1
+        high = if what == 4 { 1440.0 } else { 240.0 }
+    } else if what < 9 {
+        low = 1.0
+        high = 9.0
+    } else if what == 9 {
+        low = 1.0
+        high = 1000.0
+    } else if what == 12 || what == 15 { high = if what == 12 { 240.0 } else { 100.0 } }
+    for n in got { if !(n >= low && n <= high) { bad = true } }
+    if bad {
+        add(mut y, "RDV_SET", "warn", "The setting $name is not used: it cannot be read or is out of range", [])
+        return
+    }
+    if what < 5 {
+        got.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        let t: Vec<i64> = []
+        for k in 0u64..3 {
+            let from: u64 = if got.len() == 3 { k } else { std.num.min(k, got.len() - 1) }
+            t.push((got[from] * 60.0 + 0.5).to_i64())
+        }
+        if what == 0 { y.flow.set.desk = t } else if what == 1 { y.flow.set.gate = t } else if what == 2 { y.flow.set.zone = t } else if what == 3 { y.flow.set.exit = t } else { y.flow.set.fix = t }
+        return
+    }
+    let n = got[0].to_i64()
+    if what == 5 { y.flow.set.desks = n } else if what == 6 { y.flow.set.gates = n } else if what == 7 { y.flow.set.exits = n } else if what == 8 { y.flow.set.bays = n } else if what == 9 { y.flow.set.places = n } else if what == 10 { y.flow.set.opens = n } else if what == 11 { y.flow.set.closes = n } else if what == 12 { y.flow.set.slack = n } else if what == 13 { y.flow.set.rush_from = n } else if what == 14 { y.flow.set.rush_to = n } else { y.flow.set.ignore = n }
+}
+
+/// Where the date, start, end, kind and note stand. Empty when the row does not head the incidents.
+pub fn incident_heads(r: pistology.xlsx.Row) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for h in ["date jour day", "debut heuredebut de start from", "fin heurefin a end to", "incident incidents type quoi what", "note remarque commentaire comment"] {
+        let at: i64 = -1
+        for i in 0..r.cells.len() { if at < 0 && pistology.stock.one_of(pistology.stock.fold(r.cells[i]), h) { at = i.to_i64() } }
+        out.push(at)
+    }
+    if out[1] >= 0 && out[2] >= 0 && out[3] >= 0 { move out } else { [] }
+}
+
+pub fn read_incident(mut y: pistology.stock.Yard, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool) {
+    let what = pistology.stock.cell(r, h, 3)
+    let from = pistology.stock.cell(r, h, 1)
+    let to = pistology.stock.cell(r, h, 2)
+    if what.trim().is_empty() && from.trim().is_empty() && to.trim().is_empty() { return }
+    let a: i64 = 0
+    let b: i64 = 0
+    let day = pistology.stock.when(pistology.stock.cell(r, h, 0), from_1904) ?? ""
+    if dated(from, from_1904) is .Some(d) { a = seconds(d) } else if time_of(from) is .Some(m) { if !day.is_empty() { a = seconds("${day[0..10].clone()} 00:00") + m * 60 } }
+    if dated(to, from_1904) is .Some(d) { b = seconds(d) } else if to.trim() == "24:00" && a > 0 { b = a - a % 86400 + 86400 } else if time_of(to) is .Some(m) {
+        if a > 0 {
+            b = a - a % 86400 + m * 60
+            // Past midnight.
+            if b < a { b += 86400 }
+        }
+    }
+    let kind = stop_of(what)
+    if a <= 0 || b <= a || b - a > 30 * 86400 || kind.is_empty() || y.flow.incidents.len() >= 500 {
+        add(mut y, "RDV_SET", "warn", "The incident on row ${r.number} is not used: its kind or its hours cannot be read", [])
+        return
+    }
+    y.flow.incidents.push(pistology.flow.Incident { what: kind, from: a, to: b, note: pistology.stock.cell(r, h, 4) })
+}
+
 priv fn comes(v: Visit) -> bool { !v.at.is_empty() && v.status != "cancelled" && v.status != "absent" }
 
-priv fn stage_of(status: str) -> u64 { if status == "arrived" { 1 } else if status == "inside" { 2 } else if status == "preparing" { 3 } else if status == "left" { 4 } else { 0 } }
+priv fn stage_of(v: Visit) -> u64 { if v.real[3] > 0 { 4 } else { std.num.max(stage_of_status(v.status), if v.real[2] > 0 { 2 } else if v.real[0] > 0 || v.real[1] > 0 { 1 } else { 0 }) } }
+
+priv fn stage_of_status(status: str) -> u64 { if status == "arrived" { 1 } else if status == "inside" { 2 } else if status == "preparing" { 3 } else if status == "left" { 4 } else { 0 } }
 
 /// Sends every truck through the terminal, then checks the list.
 pub fn finish(mut y: pistology.stock.Yard) {
     if y.visits.is_empty() { return }
+    let usual = pistology.flow.Settings {}
+    if y.flow.set.opens >= y.flow.set.closes {
+        add(mut y, "RDV_SET", "warn", "The setting opening is not used: it cannot be read or is out of range", [])
+        y.flow.set.opens = usual.opens
+        y.flow.set.closes = usual.closes
+    }
+    if y.flow.set.rush_from >= y.flow.set.rush_to {
+        add(mut y, "RDV_SET", "warn", "The setting without appointments is not used: it cannot be read or is out of range", [])
+        y.flow.set.rush_from = usual.rush_from
+        y.flow.set.rush_to = usual.rush_to
+    }
     let order: Vec<u64> = []
     for i in 0..y.visits.len() { if comes(y.visits[i]) { order.push(i) } }
     order.sort_by { a, b => if y.visits[a].at == y.visits[b].at { a.cmp(b) } else { y.visits[a].at.cmp(y.visits[b].at) } }
     // Two lines for the same truck at the same time are one truck.
     let trucks: Map<str, u64> = Map.new()
     for i in order {
-        y.visits[i].stage = stage_of(y.visits[i].status)
+        y.visits[i].stage = stage_of(y.visits[i])
         y.visits[i].due = seconds(y.visits[i].at)
         let v = y.visits[i].clone()
         let key = "${plate_of(v.plate)} ${v.at}"
@@ -280,6 +450,8 @@ pub fn finish(mut y: pistology.stock.Yard) {
                 y.visits[i].with = j.to_i64()
                 if v.urgent { y.visits[j].urgent = true }
                 y.visits[j].stage = std.num.max(y.visits[j].stage, v.stage)
+                if y.visits[j].why.is_empty() { y.visits[j].why = v.why.clone() }
+                for k in 0..4 { if y.visits[j].real[k] == 0 { y.visits[j].real[k] = v.real[k] } }
                 continue
             }
             trucks.insert(key, i)
@@ -287,11 +459,7 @@ pub fn finish(mut y: pistology.stock.Yard) {
     }
     let heads: Vec<u64> = []
     for i in order { if y.visits[i].with < 0 { heads.push(i) } }
-    let served: Vec<u64> = []
-    let desk: i64 = 0
-    let turns: u64 = 0
-    let free: Vec<i64> = []
-    for _ in 0..2 * BAYS { free.push(0) }
+    let trips: Vec<pistology.flow.Trip> = []
     let from: u64 = 0
     while from < heads.len() {
         let to = from
@@ -299,28 +467,93 @@ pub fn finish(mut y: pistology.stock.Yard) {
         let day: Vec<u64> = []
         for k in from..to { day.push(heads[k]) }
         let now = moment(y, day)
-        for i in day { y.visits[i].since = now }
-        run(mut y, day, now, mut desk, mut turns, mut free, mut served)
+        for i in day {
+            y.visits[i].since = now
+            trips.push(trip_of(y.visits[i], i, now))
+        }
         from = to
+    }
+    pistology.flow.measure(mut y.flow, trips)
+    for k in 0..trips.len() { settle(mut trips[k], y.flow.set) }
+    y.flow.tight = pistology.flow.narrowest(y.flow.set)
+    let full = pistology.flow.spread(mut y.flow, trips)
+    pistology.flow.compare(mut y.flow, mut trips)
+    for t in trips {
+        y.visits[t.visit].steps = t.steps.clone()
+        y.visits[t.visit].held = t.held.clone()
+        y.visits[t.visit].zone = t.zone
+        y.visits[t.visit].place = t.place.to_u64()
     }
     for i in order {
         if y.visits[i].with < 0 { continue }
-        let j = y.visits[i].with.to_u64()
-        y.visits[i].steps = y.visits[j].steps.clone()
-        y.visits[i].zone = y.visits[j].zone
-        y.visits[i].place = y.visits[j].place
-        y.visits[i].stage = y.visits[j].stage
-        y.visits[i].since = y.visits[j].since
+        let v = y.visits[y.visits[i].with.to_u64()].clone()
+        y.visits[i].steps = v.steps.clone()
+        y.visits[i].held = v.held.clone()
+        y.visits[i].why = v.why.clone()
+        y.visits[i].real = v.real.clone()
+        y.visits[i].zone = v.zone
+        y.visits[i].place = v.place
+        y.visits[i].stage = v.stage
+        y.visits[i].since = v.since
     }
-    check_trucks(mut y, order, served)
+    check_hours(mut y, full)
+    check_trucks(mut y, order)
     check_containers(mut y, order)
 }
 
 priv fn seconds(at: str) -> i64 { pistology.stock.minutes_of(at) * 60 }
 
-/// The moment a day's statuses stand for: the one that leaves the fewest trucks ahead of their
-/// appointment or behind it, taken from a truck that has come or the day's first. 0 when no truck has a status but booked.
+/// A truck as the file knows it at `now`.
+priv fn trip_of(v: Visit, i: u64, now: i64) -> pistology.flow.Trip {
+    let came = if v.real[0] > 0 { v.real[0] } else if v.real[1] > 0 { v.real[1] } else if v.real[2] > 0 { v.real[2] } else if v.real[3] > 0 { v.real[3] } else if v.stage > 0 { std.num.min(v.due, now) } else if v.due <= now && now > 0 { now + 60 } else { v.due }
+    pistology.flow.Trip { visit: i, due: v.due, came, free: v.free, urgent: v.urgent, why: v.why.clone(), stage: v.stage, now, real: v.real.clone(), next: std.num.max(came, now) }
+}
+
+/// Fills in what is past, up to where the truck stands. Times the file leaves out in between are worked
+/// back from those it gives.
+priv fn settle(mut t: pistology.flow.Trip, set: pistology.flow.Settings) {
+    if t.stage == 0 { return }
+    let bon = t.real[1]
+    if t.stage == 1 && bon == 0 {
+        // It has been to the desk and was sent away.
+        if !t.why.is_empty() {
+            t.next = t.now + set.fix[1]
+            t.held = [t.came, t.came, t.next]
+        }
+        return
+    }
+    let inside = t.real[2]
+    let out = t.real[3]
+    let done = if bon > 0 { bon } else if inside > 0 { std.num.max(t.came, inside - set.gate[1]) } else { t.came }
+    t.steps = [t.came, if bon > 0 { std.num.max(t.came, bon - set.desk[1]) } else { done }, done]
+    if t.stage == 1 {
+        t.next = t.now
+        if t.why == "driver" {
+            t.next = t.now + set.fix[1]
+            t.held = [done, done, t.next]
+        }
+        return
+    }
+    let entry = if inside > 0 { inside } else if out > 0 { std.num.max(done, out - set.zone[1] - set.exit[1]) } else { done }
+    t.steps.push(std.num.max(done, entry - set.gate[1]))
+    t.steps.push(entry)
+    t.next = t.now
+    if t.stage < 4 { return }
+    let handled = if out > 0 { std.num.max(entry, out - set.exit[1]) } else { entry }
+    t.steps.push(entry)
+    t.steps.push(handled)
+    t.steps.push(if out > 0 { out } else { entry })
+    t.zone = (t.visit % 2).to_i64()
+    t.next = -1
+}
+
+/// The moment a day's file stands for: the last time in it, or else the one that leaves the fewest
+/// trucks ahead of their appointment or behind it by their statuses, taken from a truck that has come or
+/// the day's first. 0 when no truck has a time or a status but booked.
 priv fn moment(y: pistology.stock.Yard, day: Vec<u64>) -> i64 {
+    let known: i64 = 0
+    for i in day { for r in y.visits[i].real { known = std.num.max(known, r) } }
+    if known > 0 { return known }
     let ahead: u64 = 0
     for i in day { if y.visits[i].stage > 0 { ahead += 1 } }
     if ahead == 0 { return 0 }
@@ -348,125 +581,70 @@ priv fn moment(y: pistology.stock.Yard, day: Vec<u64>) -> i64 {
     best
 }
 
-/// Takes a place in the zone whose turn it is, as soon as one is free.
-priv fn to_zone(mut y: pistology.stock.Yard, i: u64, inside: i64, mut turns: u64, mut free: Vec<i64>) -> i64 {
-    let zone = turns % 2
-    turns += 1
-    let k = zone * BAYS
-    for j in 1..BAYS { if free[zone * BAYS + j] < free[k] { k = zone * BAYS + j } }
-    let turn = std.num.max(inside, free[k])
-    free[k] = turn + STAY
-    y.visits[i].zone = zone.to_i64()
-    y.visits[i].place = k - zone * BAYS
-    turn
-}
-
-/// One day. Those inside come first to the zones. The others go to the first desk one at a time, an
-/// urgent one first, then to the other desks and on to the two zones in turn. `served` is the order in
-/// which the office took them.
-priv fn run(mut y: pistology.stock.Yard, day: Vec<u64>, now: i64, mut desk: i64, mut turns: u64, mut free: Vec<i64>, mut served: Vec<u64>) {
-    for stage in [3u64, 2] {
-        for i in day {
-            if y.visits[i].stage != stage { continue }
-            let came = std.num.min(y.visits[i].due, now)
-            let turn = to_zone(mut y, i, now, mut turns, mut free)
-            y.visits[i].steps = [came, came, came, came, turn, turn + STAY]
-        }
-    }
-    let normal: Vec<u64> = []
-    let urgent: Vec<u64> = []
-    for i in day {
-        let v = y.visits[i].clone()
-        let came = std.num.min(v.due, now)
-        if v.stage == 4 { y.visits[i].steps = [came, came, came, came, came, came] }
-        if v.stage > 1 { continue }
-        // Who is still only booked had not come at that moment.
-        y.visits[i].steps = [if v.stage == 1 { came } else if v.due <= now { now + 60 } else { v.due }]
-        if v.urgent { urgent.push(i) } else { normal.push(i) }
-    }
-    normal.sort_by { a, b => if y.visits[a].steps[0] == y.visits[b].steps[0] { y.visits[a].due.cmp(y.visits[b].due) } else { y.visits[a].steps[0].cmp(y.visits[b].steps[0]) } }
-    urgent.sort_by { a, b => if y.visits[a].steps[0] == y.visits[b].steps[0] { y.visits[a].due.cmp(y.visits[b].due) } else { y.visits[a].steps[0].cmp(y.visits[b].steps[0]) } }
-    let a: u64 = 0
-    let b: u64 = 0
-    desk = std.num.max(desk, now)
-    while a < normal.len() || b < urgent.len() {
-        let na = if a < normal.len() { y.visits[normal[a]].steps[0] } else { 9_000_000_000_000 }
-        let nb = if b < urgent.len() { y.visits[urgent[b]].steps[0] } else { 9_000_000_000_000 }
-        let i: u64 = 0
-        if nb <= std.num.max(desk, std.num.min(na, nb)) {
-            i = urgent[b]
-            b += 1
-        } else {
-            i = normal[a]
-            a += 1
-        }
-        let came = y.visits[i].steps[0]
-        let start = std.num.max(desk, came)
-        desk = start + PAPERS
-        let done = start + PAPERS * DESKS.to_i64()
-        let inside = done + ENTRANCE
-        let turn = to_zone(mut y, i, inside, mut turns, mut free)
-        y.visits[i].steps = [came, start, done, inside, turn, turn + STAY]
-        served.push(i)
-    }
-}
-
 priv fn clock_of(seconds: i64) -> str { pistology.stock.stamp(seconds / 60)[11..16].clone() }
 
-priv fn check_trucks(mut y: pistology.stock.Yard, order: Vec<u64>, served: Vec<u64>) {
-    // One finding for each hour over what the office handles.
-    let hour: str = ""
-    let here: Vec<u64> = []
-    let came: Vec<u64> = []
-    for i in order { if y.visits[i].with < 0 { came.push(i) } }
-    for k in 0..=came.len() {
-        let now: str = if k < came.len() { y.visits[came[k]].at[0..13].clone() } else { "" }
-        if now != hour {
-            if here.len() > HOURLY { add(mut y, "RDV_HOUR", "warn", "${here.len()} trucks are booked on ${hour[8..10].clone()}/${hour[5..7].clone()} from ${hour[11..13].clone()}:00, and the office handles $HOURLY an hour", here) }
-            here.clear()
-            hour = now
+priv fn day_of(seconds: i64) -> str {
+    let s = pistology.stock.stamp(seconds / 60)
+    "${s[8..10].clone()}/${s[5..7].clone()}"
+}
+
+/// Days and hours with more trucks than can pass, and lines longer than the road.
+priv fn check_hours(mut y: pistology.stock.Yard, full: Vec<(i64, u64)>) {
+    let f = y.flow.clone()
+    for d in full {
+        let booked: u64 = 0
+        let room: u64 = 0
+        for s in f.slots {
+            if s.at / 86400 != d.0 { continue }
+            booked += s.booked
+            room += s.room
         }
-        if k < came.len() { here.push(came[k]) }
+        add(mut y, "RDV_DAY", "error", "$booked trucks are booked on ${day_of(d.0 * 86400)}, and ${d.1} find no free hour that day: $room can pass", [])
     }
-    // The longest line of each day, from when each truck truly joins it.
-    came.clear()
-    for i in served { came.push(i) }
-    came.sort_by { a, b => if y.visits[a].steps[0] == y.visits[b].steps[0] { a.cmp(b) } else { y.visits[a].steps[0].cmp(y.visits[b].steps[0]) } }
-    let gone: u64 = 0
-    let day: str = ""
-    let most: u64 = 0
-    let when: i64 = 0
-    let longest: u64 = 0
-    for k in 0..=came.len() {
-        let now: str = if k < came.len() { pistology.stock.stamp(y.visits[came[k]].steps[0] / 60)[0..10].clone() } else { "" }
-        if now != day {
-            if most > PLACES { add(mut y, "RDV_PLACES", "warn", "$most trucks are in line on ${day[8..10].clone()}/${day[5..7].clone()} at ${clock_of(when)}, and the road has $PLACES places", [longest]) }
-            most = 0
-            day = now
-        }
-        if k == came.len() { break }
-        let t = y.visits[came[k]].steps[0]
-        while gone < served.len() && y.visits[served[gone]].steps[2] <= t { gone += 1 }
-        if k + 1 - gone > most {
-            most = k + 1 - gone
-            when = t
-            longest = came[k]
-        }
+    let better: Map<u64, i64> = Map.new()
+    for m in f.moves { better.insert(m.visit, m.to) }
+    let hours: Map<i64, u64> = Map.new()
+    let here: Vec<Vec<u64>> = []
+    for k in 0..f.slots.len() {
+        hours.insert(f.slots[k].at, k)
+        here.push([])
     }
+    for i in f.heads { if hours.get_cloned(y.visits[i].due / 3600 * 3600) is .Some(k) { here[k].push(i) } }
+    for k in 0..f.slots.len() {
+        let s = f.slots[k].clone()
+        if s.booked <= s.room { continue }
+        let next: i64 = 0
+        for i in here[k] { if next == 0 { next = better.get_cloned(i) ?? 0 } }
+        let said = "${s.booked} trucks are booked on ${day_of(s.at)} from ${clock_of(s.at)}, and ${s.room} can pass"
+        add(mut y, "RDV_HOUR", "warn", if next > 0 { "$said. The nearest free hour is ${clock_of(next / 3600 * 3600)}" } else { said }, here[k])
+    }
+    for t in f.tallies {
+        if t.plan == "file" && t.pace == 1 && t.most > f.set.places.to_u64() { add(mut y, "RDV_PLACES", "warn", "${t.most} trucks are on the road on ${day_of(t.at)} at ${clock_of(t.at)}, and it has ${f.set.places} places", []) }
+    }
+}
+
+priv fn check_trucks(mut y: pistology.stock.Yard, order: Vec<u64>) {
+    let slack = y.flow.set.slack * 60
     let last: Map<str, u64> = Map.new()
     for i in order {
         let v = y.visits[i].clone()
+        if v.with < 0 {
+            if v.free { add(mut y, "RDV_NONE", "warn", "${name_of(v)} came at ${clock_of(v.due)} without an appointment, and goes after those on time", [i]) }
+            else if v.real[0] > v.due + slack { add(mut y, "RDV_LATE", "warn", "${name_of(v)} came ${(v.real[0] - v.due) / 60} min late, and goes after those on time", [i]) }
+            else if v.real[0] > 0 && v.real[0] < v.due - slack { add(mut y, "RDV_EARLY", "warn", "${name_of(v)} came ${(v.due - v.real[0]) / 60} min early, and waits for its turn", [i]) }
+            if v.stage < 2 && !v.why.is_empty() { add(mut y, "RDV_HOLD", if v.why == "driver" { "warn" } else { "error" }, "${name_of(v)} is held up: ${reason_name(v.why)}", [i]) }
+        }
         if v.with >= 0 || v.stage > 1 {
             if v.with < 0 && v.stage < 4 && !v.plate.is_empty() { last.insert(plate_of(v.plate), i) }
             continue
         }
         if v.stage == 0 && v.due < v.since { add(mut y, "RDV_LATE", "warn", "${name_of(v)} was due at ${clock_of(v.due)} and has not come, though later trucks have", [i]) }
-        let waits = (v.steps[2] - v.steps[0] + 59) / 60
+        let waits = (v.steps[3] - v.steps[0] + 59) / 60
         if waits > v.minutes.to_i64() { add(mut y, "RDV_LONG", "warn", "${name_of(v)} parks for $waits min with the line at that time, and booked ${v.minutes}", [i]) }
         if v.plate.is_empty() { continue }
         let key = plate_of(v.plate)
         if last.get_cloned(key) is .Some(j) {
-            if y.visits[j].steps[5] > v.steps[0] { add(mut y, "RDV_TRUCK", "error", "${v.plate} is booked at ${clock_of(v.due)} and is still busy with its visit of ${clock_of(y.visits[j].due)}", [j, i]) }
+            if y.visits[j].steps[7] > v.steps[0] { add(mut y, "RDV_TRUCK", "error", "${v.plate} is booked at ${clock_of(v.due)} and is still busy with its visit of ${clock_of(y.visits[j].due)}", [j, i]) }
         }
         last.insert(key, i)
     }
@@ -529,6 +707,11 @@ priv fn check_containers(mut y: pistology.stock.Yard, order: Vec<u64>) {
     }
 }
 
+priv fn reason_name(s: str) -> str {
+    for p in [("papers", "a document is missing"), ("stamp", "a stamp is missing"), ("unpaid", "the invoice is not paid"), ("customs", "customs"), ("driver", "the driver is on a break")] { if p.0 == s { return p.1.clone() } }
+    "other reason"
+}
+
 priv fn does_name(s: str) -> str { if s == "Delivery" { "Livraison" } else if s == "Reception" { "Réception" } else { "" } }
 
 /// The sheet of the Excel model.
@@ -538,13 +721,54 @@ pub fn table(visits: Vec<Visit>) -> pistology.xlsx.Table {
         pistology.xlsx.Column { title: "Numéro Conducteur", wide: 20 }, pistology.xlsx.Column { title: "Transporteur", wide: 18 }, pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true },
         pistology.xlsx.Column { title: "Opération", wide: 13, pick: "Listes!$$H$$2:$$H$$3", must: true }, pistology.xlsx.Column { title: "Terminal", wide: 11 }, pistology.xlsx.Column { title: "Stationnement (min)", wide: 21, look: .Number },
         pistology.xlsx.Column { title: "Urgent", wide: 10, pick: "Listes!$$C$$2:$$C$$3" }, pistology.xlsx.Column { title: "Numéro Bon", wide: 14 }, pistology.xlsx.Column { title: "Statut", wide: 16, pick: "Listes!$$I$$2:$$I$$8" },
+        pistology.xlsx.Column { title: "Blocage", wide: 21, pick: "Listes!$$J$$2:$$J$$7" }, pistology.xlsx.Column { title: "Arrivée réelle", wide: 15, look: .Hour }, pistology.xlsx.Column { title: "Bon remis", wide: 12, look: .Hour }, pistology.xlsx.Column { title: "Entrée réelle", wide: 15, look: .Hour }, pistology.xlsx.Column { title: "Sortie réelle", wide: 15, look: .Hour },
     ] }
     for v in visits {
         let status: str = ""
         for p in STATUSES { if p.0 == v.status { status = p.1.clone() } }
         let day = pistology.stock.serial(v.at)
         let cut = day.find(".") ?? 0
-        t.rows.push([day[0..cut].clone(), if day.is_empty() { "" } else { "0${day[cut..day.len()].clone()}" }, v.plate.clone(), v.driver.clone(), v.carrier.clone(), v.id.clone(), does_name(v.does), v.terminal.clone(), "${v.minutes}", if v.urgent { "Oui" } else { "" }, v.bon.clone(), status])
+        let why: str = ""
+        for p in REASONS { if p.0 == v.why { why = p.1.clone() } }
+        t.rows.push([day[0..cut].clone(), if day.is_empty() || v.free { "" } else { hour_of(v.at) }, v.plate.clone(), v.driver.clone(), v.carrier.clone(), v.id.clone(), does_name(v.does), v.terminal.clone(), "${v.minutes}", if v.urgent { "Oui" } else { "" }, v.bon.clone(), status, why, real_of(v, 0), real_of(v, 1), real_of(v, 2), real_of(v, 3)])
+    }
+    move t
+}
+
+/// The hour of a stamp as Excel keeps it.
+priv fn hour_of(at: str) -> str {
+    let n = pistology.stock.serial(at)
+    "0${n[(n.find(".") ?? n.len())..n.len()].clone()}"
+}
+
+priv fn real_of(v: Visit, k: u64) -> str { if v.real[k] > 0 { hour_of(pistology.stock.stamp(v.real[k] / 60)) } else { "" } }
+
+priv fn minutes_text(seconds: i64) -> str {
+    let tenths = (seconds * 10 + 30) / 60
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+/// The settings and the incidents, as sheets of the Excel model.
+pub fn settings_table(set: pistology.flow.Settings) -> pistology.xlsx.Table {
+    let t = pistology.xlsx.Table { name: "Réglages", columns: [
+        pistology.xlsx.Column { title: "Réglage", wide: 52, must: true }, pistology.xlsx.Column { title: "Rapide", wide: 10, look: .Number }, pistology.xlsx.Column { title: "Moyen", wide: 10, look: .Number, must: true }, pistology.xlsx.Column { title: "Lent", wide: 10, look: .Number },
+    ] }
+    let long: [(str, Vec<i64>); 5] = [("Taxation (min par camion)", set.desk.clone()), ("Contrôle d'entrée (min par camion)", set.gate.clone()), ("Au ZI (min par camion)", set.zone.clone()), ("Contrôle de sortie (min par camion)", set.exit.clone()), ("Régler un blocage (min)", set.fix.clone())]
+    for l in long { t.rows.push([l.0.clone(), minutes_text(l.1[0]), minutes_text(l.1[1]), minutes_text(l.1[2])]) }
+    for l in [("Guichets (taxation)", set.desks), ("Voies d'entrée", set.gates), ("Voies de sortie", set.exits), ("Camions à la fois par ZI", set.bays), ("Places sur la route", set.places), ("Ouverture de la taxation (h)", set.opens), ("Fermeture de la taxation (h)", set.closes), ("Tolérance (min)", set.slack), ("Sans rendez-vous, arrivées à partir de (h)", set.rush_from), ("Sans rendez-vous, arrivées jusqu'à (h)", set.rush_to), ("Camions qui ignorent leur heure (%)", set.ignore)] { t.rows.push([l.0.clone(), "", "${l.1}", ""]) }
+    move t
+}
+
+pub fn incidents_table(all: Vec<pistology.flow.Incident>) -> pistology.xlsx.Table {
+    let t = pistology.xlsx.Table { name: "Incidents", columns: [
+        pistology.xlsx.Column { title: "Date", wide: 13, look: .Day, must: true }, pistology.xlsx.Column { title: "Début", wide: 9, look: .Hour, must: true }, pistology.xlsx.Column { title: "Fin", wide: 9, look: .Hour, must: true }, pistology.xlsx.Column { title: "Incident", wide: 24, pick: "Listes!$$K$$2:$$K$$7", must: true }, pistology.xlsx.Column { title: "Note", wide: 40 },
+    ] }
+    for i in all {
+        let what: str = ""
+        for p in STOPPED { if p.0 == i.what { what = p.1.clone() } }
+        let from = pistology.stock.stamp(i.from / 60)
+        let day = pistology.stock.serial(from)
+        t.rows.push([day[0..(day.find(".") ?? day.len())].clone(), hour_of(from), hour_of(pistology.stock.stamp(i.to / 60)), what, i.note.clone()])
     }
     move t
 }

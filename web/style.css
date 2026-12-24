@@ -172,3 +172,14 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 .steps .past{color:var(--ink)}
 #panel .order{display:grid;grid-template-columns:5em 7.4em 1fr;gap:0 10px}
 #panel .order small{grid-column:2/-1;color:var(--mute)}
+.plans{overflow-x:auto}
+.plans th,.plans td{padding:5px 0 5px 8px;vertical-align:middle}
+.plans th:first-child,.plans td:first-child{padding-left:0}
+#panel .plans tr :nth-child(4):last-child{white-space:normal}
+.plans td:first-child{width:36%}
+.plans th{white-space:normal;vertical-align:bottom}
+.plans th:not(:first-child),.plans td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.plans td button{width:100%;text-align:left;height:auto;min-height:30px;padding:4px 8px;white-space:normal}
+.plans .on td{font-weight:600}
+.plans small{display:block;color:var(--soft)}
+#panel summary{cursor:pointer;padding:6px 0}

@@ -160,7 +160,10 @@ pub struct Stop { pub x: f64, pub z: f64, pub ahead_x: f64, pub ahead_z: f64 }
 pub struct Lanes {
     /// The first is at the taxation office.
     pub line: Vec<Stop> = []
+    /// Where trucks stand once the line is full: beside it, then two abreast down the port road.
+    pub tail: Vec<Stop> = []
     pub entrance: Vec<Stop> = []
+    pub exit: Vec<Stop> = []
     /// Waiting for ZI1 and ZI2, then their places.
     pub wait: Vec<Vec<Stop>> = []
     pub at: Vec<Vec<Stop>> = []
@@ -683,7 +686,7 @@ priv fn stop(q: Pose, along: f64, inland: f64, ahead: P) -> Stop {
     let on = quay(1)
     let c = q.put(on.spot(along, inland))
     let e = q.put(on.spot(along + ahead.x, inland + ahead.y))
-    Stop { x: pistology.round2(c.x), z: pistology.round2(c.y), ahead_x: std.f64.round(e.x - c.x), ahead_z: std.f64.round(e.y - c.y) }
+    Stop { x: pistology.round2(c.x), z: pistology.round2(c.y), ahead_x: pistology.round2(e.x - c.x), ahead_z: pistology.round2(e.y - c.y) }
 }
 
 /// The middle of the long port road along Quai Nord, `inland` of it, from the map.
@@ -719,6 +722,29 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
             l.line.push(stop(q, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
         }
     }
+    for i in 0..27 {
+        let t = -18.0 - i.to_f64() * 17.5
+        l.tail.push(stop(q, long_road(t) + 1.8, t, P { x: 0.0, y: 1.0 }))
+    }
+    // The port road from its junction to the south, from the map.
+    let way: [(f64, f64); 29] = [(-313.3, -492.7), (-473.6, -553.4), (-490.2, -565.5), (-604.3, -716.8), (-620.2, -743.7), (-631.8, -789.1), (-632.1, -809.6), (-591.8, -920.5), (-576.0, -1015.6), (-574.9, -1052.9), (-579.3, -1090.4), (-588.6, -1114.3), (-601.6, -1136.6), (-622.1, -1159.2), (-637.0, -1146.6), (-653.4, -1142.6), (-691.1, -1151.2), (-772.4, -1211.9), (-779.3, -1222.6), (-786.5, -1257.1), (-792.5, -1267.2), (-857.0, -1316.9), (-902.0, -1359.3), (-934.1, -1383.5), (-949.4, -1408.5), (-986.1, -1506.0), (-1004.8, -1528.4), (-1023.0, -1536.7), (-1333.2, -1626.3)]
+    let left = 14.0
+    for i in 0..way.len() - 1 {
+        let a = P { x: way[i].0, y: way[i].1 }
+        let d = less(P { x: way[i + 1].0, y: way[i + 1].1 }, a)
+        let long = std.f64.sqrt(dot(d, d))
+        let back = unit(d)
+        while left < long {
+            let p = go(a, back, left)
+            for side in [1.8f64, -1.8] {
+                let c = go(p, right(back), side)
+                l.tail.push(stop(q, c.x, c.y, P { x: 0.0 - back.x, y: 0.0 - back.y }))
+            }
+            left += 18.0
+        }
+        left -= long
+    }
+    for m in [-84.0f64, -66.0] { l.exit.push(stop(q, m, road(m) - 1.8, P { x: -1.0, y: 0.0 })) }
     for m in [-103.0f64, -121.0] { l.entrance.push(stop(q, m, road(m) + 1.8, east)) }
     for z in pistology.yard.zones() {
         if !(z.kind is .Exchange) { continue }

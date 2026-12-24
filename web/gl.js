@@ -5,9 +5,9 @@ const TURN = `#version 300 es
 vec3 turn(vec3 v,float a){ float c=cos(a), s=sin(a); return vec3(v.x*c-v.z*s,v.y,v.x*s+v.z*c); }`;
 const BOX_VS = TURN + `
 layout(location=0) in vec3 p; layout(location=1) in vec3 n;
-layout(location=2) in vec3 at; layout(location=3) in vec3 size; layout(location=4) in vec4 tint;
+layout(location=2) in vec3 at; layout(location=3) in vec3 size; layout(location=4) in vec4 tint; layout(location=5) in float yaw;
 uniform mat4 m; uniform vec4 pose; uniform float sun; out vec3 q; flat out vec3 nn; flat out vec3 ln; flat out vec3 sz; flat out vec4 c; out vec3 w;
-void main(){ q=p; nn=n; ln=turn(n,pose.w-sun); sz=size; c=tint; w=turn(at+p*size,pose.w)+pose.xyz; gl_Position=m*vec4(w,1.); }`;
+void main(){ q=p; nn=n; ln=turn(n,yaw+pose.w-sun); sz=size; c=tint; w=turn(at+turn(p*size,yaw),pose.w)+pose.xyz; gl_Position=m*vec4(w,1.); }`;
 // tint.a: 1 container, 2 selected container, 3 plain structure, below 1 a ghost drawn as edges.
 const BOX_FS = `#version 300 es
 precision highp float; in vec3 q; flat in vec3 nn; flat in vec3 ln; flat in vec3 sz; flat in vec4 c; in vec3 w; uniform vec3 eye,sky; uniform float day; out vec4 o;
@@ -72,7 +72,7 @@ class Renderer {
       }
     }
     this.cube = this.buffer(new Float32Array(f));
-    this.seaVao = this.mesh(); this.landVao = this.portMesh(); this.gear = this.instances(); this.up = this.instances(); this.down = this.instances();
+    this.seaVao = this.mesh(); this.landVao = this.portMesh(); this.gear = this.instances(); this.up = this.instances(); this.down = this.instances(); this.lorries = this.instances([5, 1]);
     const s = 7000; this.setMesh(this.seaVao, [-s, 0, -s, 0, 1, 0, s, 0, -s, 0, 1, 0, s, 0, s, 0, 1, 0, -s, 0, s, 0, 1, 0], [0, 1, 2, 0, 2, 3]);
     // What to draw: `ships` with their poses, the ship on screen, and the port's pose and tide or null.
     this.ships = []; this.ship = null; this.port = null;
@@ -90,11 +90,12 @@ class Renderer {
   }
   buffer(data) { const g = this.g, b = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, b); if (data) g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW); return b; }
   layout(parts, stride, div) { const g = this.g; let o = 0; for (const [i, n] of parts) { g.enableVertexAttribArray(i); g.vertexAttribPointer(i, n, g.FLOAT, false, stride, o); g.vertexAttribDivisor(i, div); o += n * 4; } }
-  instances() {
+  // `more` holds the parts a box has after the usual ten numbers.
+  instances(...more) {
     const g = this.g, vao = g.createVertexArray(); g.bindVertexArray(vao);
     g.bindBuffer(g.ARRAY_BUFFER, this.cube); this.layout([[0, 3], [1, 3]], 24, 0);
-    const b = this.buffer(); this.layout([[2, 3], [3, 3], [4, 4]], 40, 1); g.bindVertexArray(null);
-    return { vao, b, n: 0 };
+    const b = this.buffer(); const wide = 10 + more.length; this.layout([[2, 3], [3, 3], [4, 4], ...more], wide * 4, 1); g.bindVertexArray(null);
+    return { vao, b, n: 0, wide };
   }
   mesh(parts = [[0, 3], [1, 3]], stride = 24) {
     const g = this.g, vao = g.createVertexArray(); g.bindVertexArray(vao);
@@ -104,7 +105,7 @@ class Renderer {
   }
   portMesh() { return this.mesh([[0, 3], [1, 3], [2, 1]], 28); }
   setMesh(m, v, i) { const g = this.g; g.bindVertexArray(m.vao); g.bindBuffer(g.ARRAY_BUFFER, m.b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(v), g.STATIC_DRAW); g.bufferData(g.ELEMENT_ARRAY_BUFFER, new Uint32Array(i), g.STATIC_DRAW); g.bindVertexArray(null); m.n = i.length; }
-  setInstances(t, d, how) { const g = this.g; g.bindBuffer(g.ARRAY_BUFFER, t.b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(d), how ?? g.STATIC_DRAW); t.n = d.length / 10; }
+  setInstances(t, d, how) { const g = this.g; g.bindBuffer(g.ARRAY_BUFFER, t.b); g.bufferData(g.ARRAY_BUFFER, new Float32Array(d), how ?? g.STATIC_DRAW); t.n = d.length / t.wide; }
   addShip() { return { solids: this.instances(), wires: this.instances(), hull: this.mesh(), lines: this.portMesh(), draft: 0, pose: [0, 0, 0, 0], moored: false }; }
   dropShip(s) { const g = this.g; for (const m of [s.solids, s.wires, s.hull, s.lines]) { g.deleteVertexArray(m.vao); g.deleteBuffer(m.b); if (m.e) g.deleteBuffer(m.e); } }
   setHull(s, layout) { s.draft = layout.draft; this.setMesh(s.hull, layout.hull.vertices, layout.hull.indexes); }
@@ -120,7 +121,7 @@ class Renderer {
     const mesh = (p, m, pose) => { g.uniform4fv(p.u.pose, pose); g.bindVertexArray(m.vao); g.drawElements(g.TRIANGLES, m.n, g.UNSIGNED_INT, 0); };
     g.enable(g.DEPTH_TEST); g.disable(g.BLEND); g.enable(g.CULL_FACE); this.use(this.box, cam);
     for (const s of ships) boxes(s.solids, s.pose);
-    if (port) { boxes(this.gear, port.pose); boxes(port.working ? this.down : this.up, port.pose); }
+    if (port) { boxes(this.gear, port.pose); boxes(this.lorries, port.pose); boxes(port.working ? this.down : this.up, port.pose); }
     g.disable(g.CULL_FACE);
     if (port) { this.use(this.land, cam); mesh(this.land, this.landVao, port.pose); for (const s of ships) if (s.moored) mesh(this.land, s.lines, port.pose); }
     const hulls = () => { this.use(this.hull, cam); for (const s of ships) { g.uniform1f(this.hull.u.draft, s.draft); mesh(this.hull, s.hull, s.pose); } };

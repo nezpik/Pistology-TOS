@@ -1,0 +1,589 @@
+/// The line of trucks at the terminal: one taxation desk on the port road, the check at the entrance of
+/// the restricted zone, the two interchange zones and the check at the exit. A day is run through them
+/// as the file has it, and again as it would go without appointments, with the full hours spread, with
+/// trucks that ignore their hour, and without what went wrong. Nobody knows how long a truck takes on a
+/// given day, so each is run three times: fast, medium and slow.
+namespace pistology.flow
+
+/// How long things take, in seconds for a fast, a medium and a slow day, and what there is to pass
+/// through. The workbook's settings sheet replaces these, and times it gives replace both.
+@derive(std.Json)
+pub struct Settings {
+    pub desk: Vec<i64> = [90, 120, 180]
+    pub gate: Vec<i64> = [90, 138, 180]
+    pub zone: Vec<i64> = [360, 510, 720]
+    pub exit: Vec<i64> = [30, 60, 90]
+    /// Until a truck held by its papers can go on.
+    pub fix: Vec<i64> = [2700, 5400, 10800]
+    pub desks: i64 = 1
+    pub gates: i64 = 1
+    pub exits: i64 = 1
+    /// Trucks at a time in each interchange zone.
+    pub bays: i64 = 2
+    pub places: i64 = 25
+    /// The hours the desk is open.
+    pub opens: i64 = 0
+    pub closes: i64 = 24
+    /// Minutes a truck may be early or late and keep its turn.
+    pub slack: i64 = 15
+    /// Without appointments all come between these hours.
+    pub rush_from: i64 = 7
+    pub rush_to: i64 = 12
+    /// How many in a hundred ignore their hour.
+    pub ignore: i64 = 20
+    /// How many times of the file the desk's, the entrance's and the zones' figures come from.
+    pub seen: Vec<u64> = [0, 0, 0]
+}
+
+/// Something that stops work: `what` is taxation, tos, entrance, yard, exit or power.
+@derive(std.Json)
+pub struct Incident { pub what: str, pub from: i64, pub to: i64, pub note: str = "" }
+
+/// One hour of a day: trucks booked, and how many can pass at the medium pace.
+@derive(std.Json)
+pub struct Slot { pub at: i64, pub booked: u64, pub room: u64 }
+
+/// A better hour for a truck booked in a full one.
+@derive(std.Json)
+pub struct Move { pub visit: u64, pub to: i64 }
+
+/// How a day goes: the most trucks on the road and when, the minutes a truck spends there on average
+/// and at worst, and when the last one is out.
+@derive(std.Json)
+pub struct Tally { pub plan: str, pub pace: u64, pub day: i64, pub trucks: u64, pub most: u64, pub at: i64, pub wait: i64, pub longest: i64, pub last: i64 }
+
+/// Every truck's times in one run, `WIDE` numbers for each of `heads`: its eight steps, when the desk
+/// first saw it, turned it away and it was ready again, or zeros, then its zone and place.
+@derive(std.Json)
+pub struct Run { pub plan: str, pub pace: u64, pub times: Vec<i64> = [] }
+
+@derive(std.Json)
+pub struct Flow {
+    pub set: Settings = Settings {}
+    pub incidents: Vec<Incident> = []
+    pub slots: Vec<Slot> = []
+    pub moves: Vec<Move> = []
+    /// What lets the fewest trucks through: taxation, entrance, yard or exit.
+    pub tight: str = "entrance"
+    pub heads: Vec<u64> = []
+    pub tallies: Vec<Tally> = []
+    pub runs: Vec<Run> = []
+}
+
+/// Above this many trucks only the totals of the other runs are kept.
+const KEPT: u64 = 1500
+const FAR: i64 = 9_000_000_000_000
+const DAY: i64 = 86400
+
+/// A truck on its way. `real` holds the arrival, bon, entry and exit the file gives, or zeros.
+pub struct Trip {
+    pub visit: u64
+    pub due: i64
+    pub came: i64
+    /// Came without an appointment.
+    pub free: bool = false
+    pub urgent: bool = false
+    pub why: str = ""
+    pub stage: u64 = 0
+    pub now: i64 = 0
+    pub real: Vec<i64> = [0, 0, 0, 0]
+    pub steps: Vec<i64> = []
+    pub held: Vec<i64> = []
+    pub zone: i64 = -1
+    pub place: i64 = 0
+    /// When it is ready for what comes next, or -1 when that is past.
+    pub next: i64 = -1
+}
+
+struct Halt { from: i64, to: i64 }
+
+/// The end of a job begun at `start`, which waits while work is stopped.
+priv fn ends(start: i64, long: i64, halts: Vec<Halt>) -> i64 {
+    let t = start
+    let left = long
+    for h in halts {
+        if h.to <= t { continue }
+        if h.from >= t + left { break }
+        if h.from > t { left -= h.from - t }
+        t = h.to
+    }
+    t + left
+}
+
+priv fn opens(at: i64, halts: Vec<Halt>) -> i64 {
+    let t = at
+    for h in halts {
+        if h.from > t { break }
+        if h.to > t { t = h.to }
+    }
+    t
+}
+
+/// When one part of the terminal stands still, in order and without overlaps.
+priv fn halts(f: Flow, part: str, days: Vec<i64>, calm: bool) -> Vec<Halt> {
+    let all: Vec<Halt> = []
+    if !calm {
+        for i in f.incidents {
+            // The entrance checks trucks in on the TOS too.
+            let hit = i.what == part || i.what == "power" || (i.what == "tos" && (part == "taxation" || part == "entrance"))
+            if hit { all.push(Halt { from: i.from, to: i.to }) }
+        }
+    }
+    if part == "taxation" && f.set.closes - f.set.opens < 24 {
+        for d in days {
+            // A day's last trucks may be served on the next ones.
+            for k in 0i64..8 { all.push(Halt { from: (d + k - 1) * DAY + f.set.closes * 3600, to: (d + k) * DAY + f.set.opens * 3600 }) }
+        }
+    }
+    all.sort_by { a, b => a.from.cmp(b.from) }
+    let out: Vec<Halt> = []
+    for h in all {
+        if !out.is_empty() && h.from <= out[out.len() - 1].to {
+            let k = out.len() - 1
+            if h.to > out[k].to { out[k].to = h.to }
+        } else { out.push(Halt { from: h.from, to: h.to }) }
+    }
+    move out
+}
+
+priv fn soonest(free: Vec<i64>) -> u64 {
+    let k: u64 = 0
+    for i in 1..free.len() { if free[i] < free[k] { k = i } }
+    k
+}
+
+priv fn idle(n: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for _ in 0..n { out.push(0) }
+    move out
+}
+
+/// 0 for an urgent truck, 1 for one on time, 2 for one that is late, too early still or has no appointment.
+priv fn rank(t: Trip, at: i64, slack: i64) -> u64 {
+    if t.free || t.came > t.due + slack || at < t.due - slack { 2 } else if t.urgent { 0 } else { 1 }
+}
+
+/// The taxation office. A truck whose papers are not in order takes its turn, is sent away and comes
+/// back when they are; it keeps its place on the road and the desk takes the next one meanwhile.
+priv fn taxation(mut trips: Vec<Trip>, set: Settings, pace: u64, stops: Vec<Halt>) {
+    let slack = set.slack * 60
+    let coming: std.BinaryHeap<std.Reverse<(i64, u64)>> = std.BinaryHeap.new()
+    let line: Vec<std.BinaryHeap<std.Reverse<(i64, i64, u64)>>> = [std.BinaryHeap.new(), std.BinaryHeap.new(), std.BinaryHeap.new()]
+    let done: Vec<bool> = []
+    let back: Vec<bool> = []
+    for k in 0..trips.len() {
+        let t = trips[k].clone()
+        done.push(t.next < 0)
+        back.push(!t.held.is_empty())
+        if t.next < 0 { continue }
+        coming.push(std.Reverse.new((t.next, k)))
+        // One too early takes its turn when its time comes.
+        if !t.free && t.next < t.due - slack { coming.push(std.Reverse.new((t.due - slack, k))) }
+    }
+    let free = idle(set.desks)
+    while true {
+        let s = soonest(free)
+        let at = opens(free[s], stops)
+        let soon = FAR
+        while true {
+            if coming.is_empty() { break }
+            let e = std.Reverse.into_inner(coming.pop() ?? std.Reverse.new((FAR, 0)))
+            if e.0 > at {
+                soon = e.0
+                coming.push(std.Reverse.new(e))
+                break
+            }
+            if done[e.1] { continue }
+            let t = trips[e.1].clone()
+            line[rank(t, e.0, slack)].push(std.Reverse.new((t.came, t.due, e.1)))
+        }
+        let k = trips.len()
+        for r in 0..3 {
+            while k == trips.len() && !line[r].is_empty() {
+                let e = std.Reverse.into_inner(line[r].pop() ?? std.Reverse.new((0, 0, 0)))
+                // It may stand in two lines, or be away for its papers.
+                if !done[e.2] && trips[e.2].next <= at { k = e.2 }
+            }
+        }
+        if k == trips.len() {
+            if soon == FAR { break }
+            free[s] = std.num.max(soon, at)
+            continue
+        }
+        let end = ends(at, set.desk[pace], stops)
+        free[s] = end
+        if !trips[k].why.is_empty() && trips[k].why != "driver" && !back[k] {
+            back[k] = true
+            trips[k].next = end + set.fix[pace]
+            trips[k].held = [at, end, end + set.fix[pace]]
+            coming.push(std.Reverse.new((trips[k].next, k)))
+            continue
+        }
+        done[k] = true
+        trips[k].steps = [trips[k].came, at, end]
+        trips[k].next = end
+        if trips[k].why == "driver" {
+            trips[k].next = end + set.fix[pace]
+            trips[k].held = [end, end, trips[k].next]
+        }
+    }
+}
+
+/// Trucks still to pass a check or a zone, in the order they are ready.
+priv fn ready(trips: Vec<Trip>, steps: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..trips.len() { if trips[k].next >= 0 && trips[k].steps.len() == steps { out.push(k) } }
+    out.sort_by { a, b => if trips[a].next != trips[b].next { trips[a].next.cmp(trips[b].next) } else if trips[a].stage != trips[b].stage { trips[b].stage.cmp(trips[a].stage) } else { a.cmp(b) } }
+    move out
+}
+
+/// Runs trucks through the terminal. Those with fewer than three steps go to the desk first.
+pub fn drive(mut trips: Vec<Trip>, f: Flow, pace: u64, calm: bool) {
+    let days: Vec<i64> = []
+    for t in trips { if days.is_empty() || days[days.len() - 1] != t.due / DAY { days.push(t.due / DAY) } }
+    let waiting: Vec<Trip> = []
+    let who: Vec<u64> = []
+    for k in 0..trips.len() {
+        if !trips[k].steps.is_empty() { continue }
+        waiting.push(trips[k].clone())
+        who.push(k)
+    }
+    taxation(mut waiting, f.set, pace, halts(f, "taxation", days, calm))
+    for k in 0..who.len() { trips[who[k]] = waiting[k].clone() }
+    let stops = halts(f, "entrance", days, calm)
+    let free = idle(f.set.gates)
+    for k in ready(trips, 3) {
+        let s = soonest(free)
+        let at = opens(std.num.max(trips[k].next, free[s]), stops)
+        free[s] = ends(at, f.set.gate[pace], stops)
+        trips[k].steps.push(at)
+        trips[k].steps.push(free[s])
+        trips[k].next = free[s]
+    }
+    stops = halts(f, "yard", days, calm)
+    // ZI1 and ZI2 take trucks in turn.
+    let places = idle(f.set.bays * 2)
+    let zone: u64 = 0
+    let bays = f.set.bays.to_u64()
+    for k in ready(trips, 5) {
+        let s = zone * bays
+        for j in 1..bays { if places[zone * bays + j] < places[s] { s = zone * bays + j } }
+        let at = opens(std.num.max(trips[k].next, places[s]), stops)
+        places[s] = ends(at, f.set.zone[pace], stops)
+        trips[k].steps.push(at)
+        trips[k].steps.push(places[s])
+        trips[k].zone = zone.to_i64()
+        trips[k].place = (s - zone * bays).to_i64()
+        trips[k].next = places[s]
+        zone = 1 - zone
+    }
+    stops = halts(f, "exit", days, calm)
+    let out = idle(f.set.exits)
+    for k in ready(trips, 7) {
+        let s = soonest(out)
+        out[s] = ends(opens(std.num.max(trips[k].next, out[s]), stops), f.set.exit[pace], stops)
+        trips[k].steps.push(out[s])
+        trips[k].next = -1
+    }
+}
+
+/// Seconds one part takes for a truck, shared among those working side by side.
+priv fn rate(set: Settings, part: u64) -> f64 {
+    if part == 0 { 3600.0 / set.desk[1].to_f64() * set.desks.to_f64() } else if part == 1 { 3600.0 / set.gate[1].to_f64() * set.gates.to_f64() } else if part == 2 { 3600.0 / set.zone[1].to_f64() * (set.bays * 2).to_f64() } else { 3600.0 / set.exit[1].to_f64() * set.exits.to_f64() }
+}
+
+const PARTS: [str; 4] = ["taxation", "entrance", "yard", "exit"]
+
+/// Which part lets the fewest through.
+pub fn narrowest(set: Settings) -> str {
+    let k: u64 = 0
+    for i in 1..4 { if rate(set, i) < rate(set, k) { k = i } }
+    PARTS[k].clone()
+}
+
+/// How many trucks can pass in the hour from `at`, at the medium pace.
+priv fn passes(f: Flow, at: i64, stops: Vec<Vec<Halt>>) -> u64 {
+    let least = 1.0e9
+    for i in 0..4 {
+        let still: i64 = 0
+        for h in stops[i] { if h.from < at + 3600 && h.to > at { still += std.num.min(h.to, at + 3600) - std.num.max(h.from, at) } }
+        let n = rate(f.set, i) * (3600 - still).to_f64() / 3600.0
+        if n < least { least = n }
+    }
+    (least + 0.000001).to_u64()
+}
+
+/// Counts the trucks of every hour and finds a better hour for those that do not fit. `trips` are in
+/// the order of their appointments. Returns, day by day, how many find no hour.
+pub fn spread(mut f: Flow, trips: Vec<Trip>) -> Vec<(i64, u64)> {
+    let left: Vec<(i64, u64)> = []
+    let from: u64 = 0
+    while from < trips.len() {
+        let day = trips[from].due / DAY
+        let to = from
+        while to < trips.len() && trips[to].due / DAY == day { to += 1 }
+        let stops: Vec<Vec<Halt>> = []
+        for p in PARTS { stops.push(halts(f, p, [day], false)) }
+        let first = f.slots.len()
+        for h in 0..24 { f.slots.push(Slot { at: day * DAY + h.to_i64() * 3600, booked: 0, room: passes(f, day * DAY + h.to_i64() * 3600, stops) }) }
+        let hours: Vec<Vec<u64>> = []
+        for _ in 0..24 { hours.push([]) }
+        let now: i64 = 0
+        for k in from..to {
+            let h = ((trips[k].due - day * DAY) / 3600).to_u64()
+            f.slots[first + h].booked += 1
+            hours[h].push(k)
+            now = std.num.max(now, trips[k].now)
+        }
+        let taken: Vec<u64> = []
+        for h in 0..24 { taken.push(std.num.min(f.slots[first + h].booked, f.slots[first + h].room)) }
+        let none: u64 = 0
+        for h in 0..24 {
+            if f.slots[first + h].booked <= f.slots[first + h].room { continue }
+            let over = f.slots[first + h].booked - f.slots[first + h].room
+            // The last to book give way, and urgent ones only when there is no other.
+            let out: Vec<u64> = []
+            for urgent in [false, true] {
+                let k = hours[h].len()
+                while k > 0 && out.len() < over {
+                    k -= 1
+                    let t = trips[hours[h][k]].clone()
+                    if t.urgent == urgent && t.stage == 0 && !t.free && t.due > now { out.push(hours[h][k]) }
+                }
+            }
+            for k in out {
+                let best: i64 = -1
+                for far in 1..24 {
+                    for g in [h.to_i64() + far.to_i64(), h.to_i64() - far.to_i64()] {
+                        if best >= 0 || g < 0 || g > 23 { continue }
+                        let s = f.slots[first + g.to_u64()].clone()
+                        if s.at >= now && taken[g.to_u64()] < s.room { best = g }
+                    }
+                }
+                if best < 0 {
+                    none += 1
+                    continue
+                }
+                let g = best.to_u64()
+                let s = f.slots[first + g].clone()
+                f.moves.push(Move { visit: trips[k].visit, to: s.at + (taken[g] * 60 / s.room / 5 * 5).to_i64() * 60 })
+                taken[g] += 1
+            }
+        }
+        if none > 0 { left.push((day, none)) }
+        from = to
+    }
+    move left
+}
+
+/// Counts the trucks on the road, from joining the line to their check at the entrance.
+pub fn tally(mut f: Flow, trips: Vec<Trip>, plan: str, pace: u64) {
+    let come: Vec<u64> = []
+    let go: Vec<i64> = []
+    for k in 0..trips.len() {
+        // Where the file only gives a status, how long the truck waited is not known.
+        if trips[k].stage > 1 && trips[k].real[0] == 0 { continue }
+        come.push(k)
+        go.push(trips[k].steps[3])
+    }
+    come.sort_by { a, b => if trips[a].came != trips[b].came { trips[a].came.cmp(trips[b].came) } else { a.cmp(b) } }
+    go.sort_by { a, b => a.cmp(b) }
+    let at: Map<i64, u64> = Map.new()
+    let first = f.tallies.len()
+    let sum: Vec<i64> = []
+    let known: Vec<i64> = []
+    for t in trips {
+        let d = t.due / DAY
+        if at.get_cloned(d).is_none() {
+            at.insert(d, f.tallies.len())
+            f.tallies.push(Tally { plan: plan.clone(), pace, day: d, trucks: 0, most: 0, at: d * DAY, wait: 0, longest: 0, last: 0 })
+            sum.push(0)
+            known.push(0)
+        }
+        let k = at.get_cloned(d) ?? first
+        f.tallies[k].trucks += 1
+        f.tallies[k].last = std.num.max(f.tallies[k].last, t.steps[7])
+    }
+    let gone: u64 = 0
+    for n in 0..come.len() {
+        let t = trips[come[n]].clone()
+        while gone < go.len() && go[gone] <= t.came { gone += 1 }
+        let k = at.get_cloned(t.due / DAY) ?? first
+        if n + 1 - gone > f.tallies[k].most {
+            f.tallies[k].most = n + 1 - gone
+            f.tallies[k].at = t.came
+        }
+        let wait = t.steps[3] - t.came
+        sum[k - first] += wait
+        known[k - first] += 1
+        f.tallies[k].longest = std.num.max(f.tallies[k].longest, (wait + 59) / 60)
+    }
+    for k in 0..sum.len() { if known[k] > 0 { f.tallies[first + k].wait = (sum[k] / known[k] + 30) / 60 } }
+}
+
+/// A made-up but fixed number from 0 to 999 for a truck, to deal arrivals out.
+priv fn lot(k: u64, salt: u64) -> u64 { ((k + 1) * 7919 + salt * 104729 + (k + 1) * (k + 1) * 31) % 1000 }
+
+/// The same trucks with nothing known yet of how their day went.
+priv fn fresh(trips: Vec<Trip>) -> Vec<Trip> {
+    let out: Vec<Trip> = []
+    for t in trips { out.push(Trip { visit: t.visit, due: t.due, came: t.due, next: t.due, urgent: t.urgent, why: t.why.clone() }) }
+    move out
+}
+
+/// Has the chosen trucks come all together in the morning, more of them early on than late.
+priv fn crowd(mut trips: Vec<Trip>, who: Vec<bool>, set: Settings, salt: u64) {
+    let from: u64 = 0
+    while from < trips.len() {
+        let day = trips[from].due / DAY
+        let some: Vec<u64> = []
+        let to = from
+        while to < trips.len() && trips[to].due / DAY == day {
+            if who[to] { some.push(to) }
+            to += 1
+        }
+        some.sort_by { a, b => if lot(a, salt) != lot(b, salt) { lot(a, salt).cmp(lot(b, salt)) } else { a.cmp(b) } }
+        for n in 0..some.len() {
+            let u = (n.to_f64() + 0.5) / some.len().to_f64()
+            let x = if u < 0.3 { std.f64.sqrt(u * 0.3) } else { 1.0 - std.f64.sqrt((1.0 - u) * 0.7) }
+            let at = day * DAY + set.rush_from * 3600 + (x * ((set.rush_to - set.rush_from) * 3600).to_f64()).to_i64()
+            trips[some[n]].came = at
+            trips[some[n]].next = at
+        }
+        from = to
+    }
+}
+
+priv fn keep(mut f: Flow, trips: Vec<Trip>, plan: str, pace: u64) {
+    tally(mut f, trips, plan, pace)
+    if trips.len() > KEPT { return }
+    let r = Run { plan: plan.clone(), pace }
+    for t in trips {
+        for s in t.steps { r.times.push(s) }
+        for k in 0..3 { r.times.push(if t.held.is_empty() { 0 } else { t.held[k] }) }
+        r.times.push(t.zone)
+        r.times.push(t.place)
+    }
+    f.runs.push(move r)
+}
+
+/// Runs the day as the file has it and in the other ways. `trips` come back with their times at the
+/// medium pace.
+pub fn compare(mut f: Flow, mut trips: Vec<Trip>) {
+    let begun = false
+    let trouble = !f.incidents.is_empty()
+    for t in trips {
+        f.heads.push(t.visit)
+        if t.stage > 0 || t.free || t.now > 0 { begun = true }
+        if !t.why.is_empty() { trouble = true }
+    }
+    let better: Map<u64, i64> = Map.new()
+    for m in f.moves { better.insert(m.visit, m.to) }
+    let all: Vec<bool> = []
+    let some: Vec<bool> = []
+    for k in 0..trips.len() {
+        all.push(true)
+        some.push(lot(k, 5) < (f.set.ignore * 10).to_u64())
+    }
+    for pace in [0u64, 2, 1] {
+        let live: Vec<Trip> = []
+        for t in trips { live.push(t.clone()) }
+        drive(mut live, f, pace, false)
+        keep(mut f, live, "file", pace)
+        let rush = fresh(trips)
+        for k in 0..rush.len() {
+            rush[k].urgent = false
+        }
+        crowd(mut rush, all, f.set, 1)
+        // Nobody has an hour to keep.
+        let hours: Vec<i64> = []
+        for k in 0..rush.len() {
+            hours.push(rush[k].due)
+            rush[k].due = rush[k].came
+        }
+        drive(mut rush, f, pace, false)
+        for k in 0..rush.len() { rush[k].due = hours[k] }
+        keep(mut f, rush, "free", pace)
+        if begun {
+            let plain = fresh(trips)
+            drive(mut plain, f, pace, false)
+            keep(mut f, plain, "booked", pace)
+        }
+        if !f.moves.is_empty() {
+            let even = fresh(trips)
+            for k in 0..even.len() {
+                if better.get_cloned(even[k].visit) is .Some(to) {
+                    even[k].due = to
+                    even[k].came = to
+                    even[k].next = to
+                }
+            }
+            drive(mut even, f, pace, false)
+            keep(mut f, even, "spread", pace)
+        }
+        if f.set.ignore > 0 {
+            let loose = fresh(trips)
+            crowd(mut loose, some, f.set, 2)
+            drive(mut loose, f, pace, false)
+            keep(mut f, loose, "ignore", pace)
+        }
+        if trouble {
+            let clean = fresh(trips)
+            for k in 0..clean.len() { clean[k].why = "" }
+            drive(mut clean, f, pace, true)
+            keep(mut f, clean, "clean", pace)
+        }
+        // The medium pace is run last.
+        if pace == 1 { for k in 0..trips.len() { trips[k] = live[k].clone() } }
+    }
+}
+
+/// The quarter, half and three-quarter marks of at least eight times.
+priv fn marks(mut all: Vec<i64>) -> Vec<i64> {
+    if all.len() < 8 { return [] }
+    all.sort_by { a, b => a.cmp(b) }
+    let out: Vec<i64> = []
+    for q in 1..4 { out.push(std.num.max(all[(all.len() - 1) * q / 4], 10)) }
+    move out
+}
+
+/// Works out how long a truck takes from the times in the file: at the desk and the entrance from one
+/// truck to the next while there was one to serve, and inside while nobody had to wait.
+pub fn measure(mut f: Flow, trips: Vec<Trip>) {
+    for part in 0..2 {
+        let some: Vec<u64> = []
+        for k in 0..trips.len() { if trips[k].real[part] > 0 && trips[k].real[part + 1] > 0 && trips[k].why.is_empty() { some.push(k) } }
+        some.sort_by { a, b => if trips[a].real[part + 1] != trips[b].real[part + 1] { trips[a].real[part + 1].cmp(trips[b].real[part + 1]) } else { a.cmp(b) } }
+        let took: Vec<i64> = []
+        let last: i64 = 0
+        for k in some {
+            let end = trips[k].real[part + 1]
+            took.push((end - std.num.max(last, trips[k].real[part])) * (if part == 0 { f.set.desks } else { f.set.gates }))
+            last = end
+        }
+        f.set.seen[part] = took.len()
+        let m = marks(mut took)
+        if m.is_empty() { f.set.seen[part] = 0 } else if part == 0 { f.set.desk = m } else { f.set.gate = m }
+    }
+    let came: Vec<u64> = []
+    let gone: Vec<i64> = []
+    for k in 0..trips.len() {
+        if trips[k].real[2] == 0 || trips[k].real[3] == 0 { continue }
+        came.push(k)
+        gone.push(trips[k].real[3])
+    }
+    came.sort_by { a, b => if trips[a].real[2] != trips[b].real[2] { trips[a].real[2].cmp(trips[b].real[2]) } else { a.cmp(b) } }
+    gone.sort_by { a, b => a.cmp(b) }
+    let took: Vec<i64> = []
+    let out: u64 = 0
+    for n in 0..came.len() {
+        let t = trips[came[n]].clone()
+        while out < gone.len() && gone[out] <= t.real[2] { out += 1 }
+        if n - std.num.min(out, n) < (f.set.bays * 2).to_u64() { took.push(t.real[3] - t.real[2] - f.set.exit[1]) }
+    }
+    let n = took.len()
+    let m = marks(mut took)
+    if m.is_empty() { return }
+    f.set.zone = m
+    f.set.seen[2] = n
+}

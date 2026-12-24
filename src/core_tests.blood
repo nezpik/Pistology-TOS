@@ -491,7 +491,7 @@ test "addresses in the yard follow the report's pattern and match what is drawn"
 
 test "a yard written to Excel reads back the same" {
     let y = pistology.sample.yard()
-    let back = pistology.stock.open(pistology.stock.workbook(y.containers, y.operations, y.visits))
+    let back = pistology.stock.open(pistology.stock.workbook_with(y.containers, y.operations, y.visits, y.flow))
     assert back.ok && back.findings.is_empty()
     back.sample = true
     for i in 0..back.containers.len() { back.containers[i].row = 0 }
@@ -549,7 +549,7 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
     let y = pistology.stock.open(pistology.stock.workbook([], [], list))
     assert y.ok && y.booked && !y.stocked && y.visits.len() == 12
     // The urgent one goes first, and the cancelled one nowhere.
-    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[1] + 120 && y.visits[0].steps[2] == y.visits[0].steps[1] + 360
+    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[1] + 120 && y.visits[0].steps[2] == y.visits[0].steps[1] + 120
     assert y.visits[5].steps.is_empty() && y.visits[5].zone == -1
     assert y.visits[11].zone == 0 && y.visits[0].zone == 1 && y.visits[1].zone == 0 && y.visits[2].zone == 1
     // Through the sample's busy day too: one at the office, one in each place of a zone.
@@ -558,12 +558,13 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
         for i in 0..all.len() {
             let a = all[i].clone()
             if a.steps.is_empty() { continue }
-            for k in 1..6 { assert a.steps[k] >= a.steps[k - 1] }
+            for k in 1..8 { assert a.steps[k] >= a.steps[k - 1] }
             for j in 0..i {
                 let b = all[j].clone()
                 if b.steps.is_empty() || b.with >= 0 || a.with >= 0 { continue }
-                assert a.steps[1] >= b.steps[1] + pistology.trucks.PAPERS || b.steps[1] >= a.steps[1] + pistology.trucks.PAPERS
-                assert a.zone != b.zone || a.place != b.place || a.steps[4] >= b.steps[5] || b.steps[4] >= a.steps[5]
+                assert a.steps[1] >= b.steps[1] + 120 || b.steps[1] >= a.steps[1] + 120
+                assert a.steps[3] >= b.steps[4] || b.steps[3] >= a.steps[4]
+                assert a.zone != b.zone || a.place != b.place || a.steps[5] >= b.steps[6] || b.steps[5] >= a.steps[6]
             }
         }
     }
@@ -572,10 +573,11 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
 test "truck lanes are on land, on the road's side of the yard, and never touch" {
     let s = pistology.port.scene(9)
     let l = s.lanes.clone()
-    assert l.line.len() == pistology.trucks.PLACES && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == pistology.trucks.BAYS
+    assert l.line.len() == 25 && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == 2
     let all: Vec<pistology.port.Stop> = []
     for p in l.line { all.push(p.clone()) }
     for p in l.entrance { all.push(p.clone()) }
+    for p in l.exit { all.push(p.clone()) }
     for z in 0..2 {
         for p in l.wait[z] { all.push(p.clone()) }
         for p in l.at[z] { all.push(p.clone()) }
@@ -643,10 +645,10 @@ test "the file's statuses decide where the trucks are, and the clock goes on fro
     let y = pistology.stock.open(pistology.stock.workbook([], [], list))
     let v = y.visits.clone()
     let now = v[7].due
-    for i in 0..12 { assert v[i].since == now && v[i].steps.len() == 6 }
+    for i in 0..12 { assert v[i].since == now && v[i].steps.len() == 8 }
     // Gone, at the zones, in line, late, and still to come.
-    assert v[0].stage == 4 && v[0].steps[5] <= now
-    for i in 2..5 { assert v[i].steps[4] == now && v[i].steps[5] == now + pistology.trucks.STAY }
+    assert v[0].stage == 4 && v[0].steps[7] <= now
+    for i in 2..5 { assert v[i].steps[5] == now && v[i].steps[6] == now + 510 }
     assert v[3].zone == 0 && v[3].place == 0
     assert v[6].steps[0] == v[6].due && v[6].steps[1] == now && v[7].steps[1] == now + 120 && v[5].steps[0] == now + 60 && v[5].steps[1] == now + 240
     assert v[8].steps[0] == v[8].due && visit_codes(y).contains("RDV_LATE")
@@ -662,6 +664,140 @@ test "the file's statuses decide where the trucks are, and the clock goes on fro
     let words: str = ""
     for x in pistology.stock.open(pistology.xlsx.write([t])).visits { words = "$words${x.status} ${x.does}," }
     assert words == "preparing ,preparing Reception,preparing Delivery,booked Delivery,arrived ,"
+}
+
+priv fn told(y: pistology.stock.Yard, plan: str, pace: u64) -> pistology.flow.Tally {
+    for t in y.flow.tallies { if t.plan == plan && t.pace == pace { return t.clone() } }
+    pistology.flow.Tally { plan: "", pace, day: 0, trucks: 0, most: 0, at: 0, wait: 0, longest: 0, last: 0 }
+}
+
+priv fn booked(n: u64, hour: str) -> Vec<pistology.trucks.Visit> {
+    let out: Vec<pistology.trucks.Visit> = []
+    for i in 0..n { out.push(visit("${10000 + i}-A-99", "2026-12-23 $hour:${if i % 60 < 10 { "0" } else { "" }}${i % 60}", "PXLU1234560", "Delivery")) }
+    move out
+}
+
+test "appointments keep 300 trucks off the road, and full hours are spread" {
+    let y = pistology.sample.yard()
+    for pace in 0..3 {
+        let free = told(y, "free", pace)
+        let even = told(y, "spread", pace)
+        assert free.trucks == 300 && free.most > 100 && even.most * 3 < free.most && even.wait * 2 < free.wait
+        assert told(y, "file", pace).most <= free.most && told(y, "clean", pace).wait <= told(y, "file", pace).wait
+    }
+    assert told(y, "free", 0).wait <= told(y, "free", 1).wait && told(y, "free", 1).wait <= told(y, "free", 2).wait
+    // Every hour is within what can pass once the trucks have moved, and nobody moves twice.
+    let count: Map<i64, u64> = Map.new()
+    let moved: Map<u64, u64> = Map.new()
+    for m in y.flow.moves {
+        assert moved.get_cloned(m.visit).is_none()
+        moved.insert(m.visit, 1)
+        let v = y.visits[m.visit].clone()
+        assert v.due / 3600 != m.to / 3600
+        count.insert(v.due / 3600, (count.get_cloned(v.due / 3600) ?? 1000) - 1)
+        count.insert(m.to / 3600, (count.get_cloned(m.to / 3600) ?? 1000) + 1)
+    }
+    assert y.flow.tight == "entrance" && y.flow.slots.len() == 24
+    for s in y.flow.slots { assert s.booked + (count.get_cloned(s.at / 3600) ?? 1000) <= s.room + 1000 }
+    // The TOS is down for 40 minutes from 14:00.
+    assert y.flow.slots[14].room == 8 && y.flow.slots[15].room == 26
+    for r in y.flow.runs { assert r.times.len() == y.flow.heads.len() * 13 }
+}
+
+test "a truck with a paper problem keeps its place and the desk goes on" {
+    let list = booked(4, "10")
+    list[0].why = "papers"
+    list[2].why = "driver"
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[0].why == "papers" && v[0].held == [v[0].due, v[0].due + 120, v[0].due + 5520] && v[0].steps[1] == v[0].due + 5520
+    assert v[1].steps[1] == v[0].due + 120 && v[2].steps[1] == v[1].steps[2] && v[2].held[2] == v[2].steps[2] + 5400 && v[2].steps[3] >= v[2].held[2]
+    assert v[3].steps[1] == v[2].steps[2] && visit_codes(y).contains("RDV_HOLD")
+}
+
+test "early and late trucks and those without an appointment go after the others" {
+    let list = booked(6, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    // The second is 40 minutes late; the fifth came an hour early; the last has no appointment.
+    list[0].real = [at, 0, 0, 0]
+    list[1].at = "2026-12-23 09:20"
+    list[1].real = [at, 0, 0, 0]
+    list[4].at = "2026-12-23 11:00"
+    list[4].real = [at, 0, 0, 0]
+    list[5].free = true
+    list[5].real = [at, 0, 0, 0]
+    for i in [2u64, 3] {
+        list[i].at = "2026-12-23 10:00"
+        list[i].real = [at, 0, 0, 0]
+    }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[5].free && v[5].at == "2026-12-23 10:00"
+    for i in [0u64, 2, 3] { for j in [1u64, 4, 5] { assert v[i].steps[1] < v[j].steps[1] } }
+    let codes = visit_codes(y)
+    assert codes.contains("RDV_LATE") && codes.contains("RDV_EARLY") && codes.contains("RDV_NONE")
+}
+
+test "real times replace the estimates, and enough of them set the pace" {
+    let list = booked(20, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    // Out every four minutes, though one comes every minute.
+    for i in 0..12 {
+        let k = i.to_i64()
+        list[i].real = [at + k * 60, at + (k + 1) * 240, at + (k + 1) * 240 + 180, at + (k + 1) * 240 + 180 + 600]
+        list[i].bon = "LO1"
+    }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[3].stage == 4 && v[3].steps == [at + 180, at + 720, at + 960, at + 960, at + 1140, at + 1140, at + 1680, at + 1740]
+    assert y.flow.set.desk[1] == 240 && y.flow.set.seen == [12, 12, 12] && y.flow.set.gate[1] == 180 && y.flow.set.zone[1] == 540
+    assert v[12].since == at + 12 * 240 + 780 && v[12].steps[0] == v[12].since + 60 && y.flow.tight == "taxation"
+    // A time before the one ahead of it is not taken.
+    list[0].real[3] = at - 3600
+    assert visit_codes(pistology.stock.open(pistology.stock.workbook([], [], list))).contains("RDV_ORDER")
+}
+
+test "settings and incidents come from the workbook, and what cannot be used is said" {
+    let list = booked(3, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    let f = pistology.flow.Flow {}
+    f.set.desk = [60, 90, 300]
+    f.set.gates = 2
+    f.set.places = 12
+    f.incidents.push(pistology.flow.Incident { what: "tos", from: at, to: at + 3600 })
+    let y = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert visit_codes(y).split(" ").len() > 0 && !visit_codes(y).contains("RDV_SET")
+    assert y.flow.set.desk == [60, 90, 300] && y.flow.set.gates == 2 && y.flow.set.places == 12 && y.flow.incidents.len() == 1
+    assert y.visits[0].steps[1] == at + 3600 && y.visits[0].steps[2] == at + 3690 && told(y, "clean", 1).wait < told(y, "file", 1).wait
+    // Closed at night: the last to come wait for the morning.
+    f.set.opens = 8
+    f.set.closes = 10
+    f.incidents = []
+    let night = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert night.visits[0].steps[1] == at + 22 * 3600 && night.flow.moves[0].to == at - 3600
+    let many = pistology.stock.open(pistology.stock.workbook_with([], [], booked(100, "10"), f))
+    assert visit_codes(many).contains("RDV_DAY RDV_HOUR") && many.flow.moves.len() == 56
+    f.set.opens = 20
+    f.set.rush_to = 3
+    f.set.bays = 0
+    let bad = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert visit_codes(bad).contains("RDV_SET RDV_SET RDV_SET") && bad.flow.set.closes == 24 && bad.flow.set.bays == 2
+}
+
+test "the line behind the 25 places stands on land, two abreast and clear of itself" {
+    let s = pistology.port.scene(9)
+    let l = s.lanes.clone()
+    assert l.tail.len() > 200
+    for i in 0..l.tail.len() {
+        let a = l.tail[i].clone()
+        let long = std.f64.sqrt(a.ahead_x * a.ahead_x + a.ahead_z * a.ahead_z)
+        assert ashore(s, a.x, a.z) && long > 0.98 && long < 1.02
+        for b in l.line { assert std.f64.abs(a.x - b.x) + std.f64.abs(a.z - b.z) > 3.4 }
+        for j in 0..i {
+            let b = l.tail[j].clone()
+            assert std.f64.abs(a.x - b.x) + std.f64.abs(a.z - b.z) > 3.4
+        }
+    }
 }
 
 test "plates that differ by an Arabic letter are different trucks" {

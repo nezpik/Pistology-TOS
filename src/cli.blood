@@ -164,7 +164,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
             std.sys.write_text("${args[1]}/ship-plan.json", pistology.sample.ship_plan())?
             std.sys.write_text("${args[1]}/orders-algeciras.edi", pistology.sample.movins())?
             let y = pistology.sample.yard()
-            std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook(y.containers, y.operations, y.visits))?
+            std.sys.Fs.write_atomic("${args[1]}/yard-stock.xlsx", pistology.stock.workbook_with(y.containers, y.operations, y.visits, y.flow))?
             std.sys.Fs.write_atomic("${args[1]}/yard-model.xlsx", pistology.stock.workbook([], [], []))?
             return 0
         }
