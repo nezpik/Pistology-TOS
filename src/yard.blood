@@ -1,19 +1,20 @@
-/// The container yard behind Quai Nord, from a plan of Marsa Maroc's yard. The plan has no scale and is
-/// drawn with the quay along its foot, so `rect` fits it to the ground between the quay and the back road.
+/// The container yard behind the Ro-Ro berth and berths 12 to 14, from a plan of Marsa Maroc's yard. The
+/// plan has no scale. Its order and shapes are kept, and fitted to the buildings and cross roads of the map.
 namespace pistology.yard
 
 @derive(Copy)
-pub enum Kind { Base, Depot, Repair, Building, Exchange, Customs, Packing }
+pub enum Kind { Base, Depot, Repair, Building, Exchange, Customs, Packing, Service }
 
-/// One piece of the plan. `left`, `top`, `right` and `foot` are where it is drawn, in the plan's own units.
+/// One piece of the plan, in metres: `north` and `south` count down the east quay from its corner with
+/// Quai Nord, `near` and `far` inland from its face.
 pub struct Zone {
     pub code: str
     pub use: str
     pub kind: Kind
-    pub left: f64
-    pub top: f64
-    pub right: f64
-    pub foot: f64
+    pub north: f64
+    pub south: f64
+    pub near: f64
+    pub far: f64
     /// Rows of container places, where the zone has them, and the length of what stands there.
     pub rows: u64 = 0
     pub box: f64 = 0.0
@@ -30,41 +31,38 @@ pub const WIDE: f64 = 2.44
 pub const FULL_HIGH: u64 = 3
 pub const EMPTY_HIGH: u64 = 4
 
-/// Row counts and contents are Marsa Maroc's.
+/// Row counts and contents are Marsa Maroc's. The four buildings stand where the map has them; the gaps
+/// between bases A to D are its cross roads.
 pub fn zones() -> Vec<Zone> {
     [
-        Zone { code: "A", use: "40 ft reefers", kind: .Base, left: 358.0, top: 804.0, right: 524.0, foot: 984.0, rows: 23, box: FEU },
-        Zone { code: "B", use: "20 ft reefers", kind: .Base, left: 546.0, top: 804.0, right: 737.0, foot: 954.0, rows: 19, box: TEU },
-        Zone { code: "C", use: "40 ft dry", kind: .Base, left: 780.0, top: 804.0, right: 1016.0, foot: 954.0, rows: 20, box: FEU },
-        Zone { code: "D", use: "40 ft dry", kind: .Base, left: 1038.0, top: 804.0, right: 1251.0, foot: 954.0, rows: 19, box: FEU },
-        Zone { code: "E", use: "40 ft dry", kind: .Base, left: 1281.0, top: 804.0, right: 1479.0, foot: 954.0, rows: 14, box: FEU },
-        Zone { code: "F", use: "20 ft dry", kind: .Base, left: 1282.0, top: 664.0, right: 1417.0, foot: 765.0, rows: 11, box: TEU },
-        Zone { code: "ZE", use: "Stuffing and stripping", kind: .Packing, left: 319.0, top: 804.0, right: 345.0, foot: 957.0, rows: 2, box: FEU },
-        Zone { code: "ZI1", use: "Truck interchange", kind: .Exchange, left: 788.0, top: 686.0, right: 824.0, foot: 764.0 },
-        Zone { code: "ZI2", use: "Truck interchange", kind: .Exchange, left: 1200.0, top: 686.0, right: 1241.0, foot: 764.0 },
-        Zone { code: "VD", use: "Customs inspection", kind: .Customs, left: 1136.0, top: 505.0, right: 1260.0, foot: 549.0 },
-        Zone { code: "DV1", use: "Empties depot", kind: .Depot, left: 1298.0, top: 499.0, right: 1479.0, foot: 649.0, box: FEU },
-        Zone { code: "DV2", use: "Empties depot", kind: .Depot, left: 1572.0, top: 499.0, right: 1669.0, foot: 649.0, box: FEU },
-        Zone { code: "RV1", use: "Empties repair", kind: .Repair, left: 265.0, top: 507.0, right: 642.0, foot: 604.0 },
-        Zone { code: "RV2", use: "Empties repair", kind: .Repair, left: 842.0, top: 667.0, right: 1168.0, foot: 764.0 },
-        Zone { code: "RV3", use: "Empties repair", kind: .Repair, left: 788.0, top: 590.0, right: 880.0, foot: 649.0 },
-        Zone { code: "Entrepôt frigorifique", use: "Cold store", kind: .Building, left: 265.0, top: 658.0, right: 478.0, foot: 764.0 },
-        Zone { code: "Magasin C", use: "Carton store", kind: .Building, left: 500.0, top: 658.0, right: 732.0, foot: 764.0 },
-        Zone { code: "Atelier", use: "Maintenance workshop", kind: .Building, left: 898.0, top: 507.0, right: 1098.0, foot: 649.0 },
-        Zone { code: "EXP", use: "Operations office", kind: .Building, left: 788.0, top: 505.0, right: 880.0, foot: 565.0 },
+        Zone { code: "A", use: "40 ft reefers", kind: .Base, north: -72.0, south: 27.0, near: 43.0, far: 130.0, rows: 23, box: FEU },
+        Zone { code: "B", use: "20 ft reefers", kind: .Base, north: 40.0, south: 157.0, near: 50.0, far: 130.0, rows: 19, box: TEU },
+        Zone { code: "C", use: "40 ft dry", kind: .Base, north: 171.0, south: 301.0, near: 50.0, far: 130.0, rows: 20, box: FEU },
+        Zone { code: "D", use: "40 ft dry", kind: .Base, north: 314.0, south: 433.0, near: 50.0, far: 130.0, rows: 19, box: FEU },
+        Zone { code: "E", use: "40 ft dry", kind: .Base, north: 449.0, south: 560.0, near: 50.0, far: 130.0, rows: 14, box: FEU },
+        Zone { code: "F", use: "20 ft dry", kind: .Base, north: 490.0, south: 554.0, near: 152.0, far: 200.0, rows: 11, box: TEU },
+        Zone { code: "ZE", use: "Stuffing and stripping", kind: .Packing, north: -94.0, south: -78.0, near: 50.0, far: 130.0, rows: 2, box: FEU },
+        Zone { code: "ZI1", use: "Truck interchange", kind: .Exchange, north: 172.0, south: 190.0, near: 152.0, far: 178.0 },
+        Zone { code: "ZI2", use: "Truck interchange", kind: .Exchange, north: 407.0, south: 426.0, near: 152.0, far: 178.0 },
+        Zone { code: "VD", use: "Customs inspection", kind: .Customs, north: 385.0, south: 450.0, near: 278.0, far: 302.0 },
+        Zone { code: "DV1", use: "Empties depot", kind: .Depot, north: 490.0, south: 574.0, near: 212.0, far: 294.0, box: FEU },
+        Zone { code: "DV2", use: "Empties depot", kind: .Depot, north: 592.0, south: 640.0, near: 212.0, far: 294.0, box: FEU },
+        Zone { code: "RV1", use: "Empties repair", kind: .Repair, north: -109.0, south: 86.0, near: 240.0, far: 300.0 },
+        Zone { code: "RV2", use: "Empties repair", kind: .Repair, north: 200.0, south: 390.0, near: 152.0, far: 206.0 },
+        Zone { code: "RV3", use: "Empties repair", kind: .Repair, north: 232.0, south: 264.0, near: 217.0, far: 240.0 },
+        Zone { code: "Entrepôt frigorifique", use: "Cold store", kind: .Building, north: -127.0, south: -8.0, near: 154.0, far: 224.0 },
+        Zone { code: "Magasin C", use: "Carton store", kind: .Building, north: 19.0, south: 139.0, near: 157.0, far: 214.0 },
+        Zone { code: "Atelier", use: "Maintenance workshop", kind: .Building, north: 303.0, south: 369.0, near: 260.0, far: 300.0 },
+        Zone { code: "EXP", use: "Operations office", kind: .Building, north: 220.0, south: 276.0, near: 270.0, far: 302.0 },
+        Zone { code: "Station gasoil", use: "Fuel station", kind: .Service, north: 204.0, south: 226.0, near: 217.0, far: 236.0 },
+        Zone { code: "Lavage", use: "Washing area", kind: .Service, north: 272.0, south: 292.0, near: 214.0, far: 240.0 },
     ]
 }
 
-/// Where a zone stands. 0.3 m a unit along the quay puts the plan between the cross roads at both ends.
-/// Inland, the bases reach from the main road to the crane tracks. Behind the main road the back road
-/// closes in to the west, so what is drawn there gets less depth.
-pub fn rect(z: Zone) -> Rect {
-    let from = -13.0 + (1479.0 - z.right) * 0.3
-    let to = -13.0 + (1479.0 - z.left) * 0.3
-    if z.top > 800.0 { return Rect { from, to, near: 134.0 - (z.foot - 804.0) * 0.45, far: 134.0 - (z.top - 804.0) * 0.45 } }
-    let deep = if z.right < 760.0 { 0.205 } else if z.right < 1270.0 { 0.33 } else { 0.36 }
-    Rect { from, to, near: 152.0 + (765.0 - z.foot) * deep, far: 152.0 + (765.0 - z.top) * deep }
-}
+/// The length of the east quay. Places along it count from its other end.
+const QUAY: f64 = 667.0
+
+pub fn rect(z: Zone) -> Rect { Rect { from: QUAY - z.south, to: QUAY - z.north, near: z.near, far: z.far } }
 
 /// Container places end to end in one row.
 pub fn places(z: Zone) -> u64 {
@@ -110,6 +108,7 @@ pub fn spots(z: Zone) -> Vec<Spot> {
     match z.kind {
         .Base => {}
         .Building => {}
+        .Service => {}
         .Depot => {
             // Empties stand block to block, six rows to a lane.
             let n = places(z)

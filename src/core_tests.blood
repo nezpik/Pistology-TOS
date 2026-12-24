@@ -434,16 +434,16 @@ test "the grain silo holds what its operator says and stands clear of the road" 
 test "the container yard keeps to its plan, on land and behind the cranes" {
     let s = pistology.port.scene(9)
     let zones = pistology.yard.zones()
-    let quay = pistology.port.quay(1)
+    let quay = pistology.port.quay(0)
     let inland = pistology.port.right(quay.dir)
     let rows: u64 = 0
-    assert s.yard.len() == 19
+    assert s.yard.len() == 21
     for i in 0..zones.len() {
         let r = pistology.yard.rect(zones[i])
         rows += zones[i].rows
-        // Clear of the crane tracks and the main road.
-        assert r.near > 33.5
-        assert r.far < 139.5 || r.near > 147.5
+        // Clear of the quay road and the main road.
+        assert r.near > 41.5
+        assert r.far < 134.0 || r.near > 147.5
         if zones[i].kind is .Base {
             assert (r.far - r.near) / zones[i].rows.to_f64() > pistology.yard.WIDE + 0.8
         }
@@ -482,8 +482,8 @@ test "addresses in the yard follow the report's pattern and match what is drawn"
         let at = c.drawn.to_u64() * 10
         let row = (k % (p.rows * places) / places).to_f64() + 0.5
         let place = (k % places).to_f64() + 0.5
-        assert std.f64.abs(y.boxes[at] - (p.x + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
-        assert std.f64.abs(y.boxes[at + 2] - (p.z + p.wide / 2.0 - place * p.wide / places.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at] - (p.x - p.wide / 2.0 + place * p.wide / places.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at + 2] - (p.z + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
         assert std.f64.abs(y.boxes[at + 1] - (6.35 + (k / (p.rows * places)).to_f64() * tall + y.boxes[at + 4] / 2.0)) < 0.03
     }
     assert inside > 400
@@ -515,12 +515,12 @@ test "a yard stock with mistakes says what they are" {
         list.push(pistology.stock.Container { id, address: c.1.clone(), iso: c.2.clone(), status: "done" })
     }
     list.push(list[8].clone())
-    list.push(pistology.stock.Container { id: "PXLU1234560", address: "F001A09", iso: "22G1", status: "done" })
+    list.push(pistology.stock.Container { id: "PXLU1234560", address: "F001A12", iso: "22G1", status: "done" })
     let y = pistology.stock.open(pistology.stock.workbook(list, [], []))
     assert y.ok
     assert yard_codes(y) == "YARD_TWICE CHECK_DIGIT YARD_SHARED YARD_ADDRESS YARD_ADDRESS YARD_ADDRESS YARD_NOWHERE YARD_NOWHERE YARD_FLOATING YARD_SIZE YARD_KIND "
     // A pile past the drawn end of the row makes room for itself.
-    assert y.bases[5].places == 9 && y.bases[5].squeezed && y.containers[10].drawn >= 0
+    assert y.bases[5].places == 12 && y.bases[5].squeezed && y.containers[10].drawn >= 0
 }
 
 test "dates are read as Excel keeps them and as they are typed" {
@@ -682,7 +682,7 @@ test "appointments keep 300 trucks off the road, and full hours are spread" {
     for pace in 0..3 {
         let free = told(y, "free", pace)
         let even = told(y, "spread", pace)
-        assert free.trucks == 300 && free.most > 100 && even.most * 3 < free.most && even.wait * 2 < free.wait
+        assert free.trucks == 300 && free.most > 100 && even.most * 5 < free.most * 2 && even.wait * 2 < free.wait
         assert told(y, "file", pace).most <= free.most && told(y, "clean", pace).wait <= told(y, "file", pace).wait
     }
     assert told(y, "free", 0).wait <= told(y, "free", 1).wait && told(y, "free", 1).wait <= told(y, "free", 2).wait

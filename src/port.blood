@@ -44,6 +44,9 @@ pub fn quay(i: u64) -> Quay {
     else { Quay { at: P { x: -1831.3, y: 507.7 }, dir: P { x: 0.0 - ALONG.x, y: 0.0 - ALONG.y }, length: 655.0 } }
 }
 
+/// The quay the container yard lies behind.
+const YARD: u64 = 0
+
 /// A berth as the port authority (ANP) lists it, with the extension of the north quay added. `quay`
 /// and `from` place it. No source maps the numbers, so they follow from the order of the list and the
 /// lengths: the east and west quays match to 1 %, the north one is 36 m longer than its berths.
@@ -369,7 +372,7 @@ priv fn Scene.land(mut s: Scene, q: Pose) {
 
 /// Whether a line on the map runs over any of these parts of the yard.
 priv fn crosses(line: Vec<P>, yard: Vec<pistology.yard.Rect>) -> bool {
-    let on = quay(1)
+    let on = quay(YARD)
     for i in 0..line.len() - 1 {
         let d = less(line[i + 1], line[i])
         let long = std.f64.sqrt(dot(d, d))
@@ -386,11 +389,20 @@ priv fn crosses(line: Vec<P>, yard: Vec<pistology.yard.Rect>) -> bool {
 }
 
 priv fn Scene.town(mut s: Scene, q: Pose) {
+    let yard: Vec<pistology.yard.Rect> = []
+    for z in pistology.yard.zones() { yard.push(pistology.yard.rect(z)) }
     let at: u64 = 0
     while at < pistology.agadir.BLOCKS.len() {
         let n = pistology.agadir.BLOCKS[at].to_u64()
         let ring = ring_at(pistology.agadir.BLOCKS, at + 1, n)
         at += 1 + n * 2
+        // The yard draws its own four buildings.
+        let c = less(ring[0], quay(YARD).at)
+        let d0 = less(ring[n / 2], quay(YARD).at)
+        let m = P { x: (dot(c, quay(YARD).dir) + dot(d0, quay(YARD).dir)) / 2.0, y: (dot(c, right(quay(YARD).dir)) + dot(d0, right(quay(YARD).dir))) / 2.0 }
+        let ours = false
+        for r in yard { if m.x > r.from && m.x < r.to && m.y > r.near && m.y < r.far { ours = true } }
+        if ours { continue }
         let area: f64 = 0.0
         let round: f64 = 0.0
         for i in 0..n {
@@ -405,8 +417,6 @@ priv fn Scene.town(mut s: Scene, q: Pose) {
         let h: f64 = if tank { 18.0 } else if area > 1500.0 { 12.0 } else { 7.0 }
         s.raise(q, ring, QUAY_TOP, QUAY_TOP + h, if tank { TANK } else { WALL }, if tank { TANK } else { ROOF })
     }
-    let yard: Vec<pistology.yard.Rect> = []
-    for z in pistology.yard.zones() { yard.push(pistology.yard.rect(z)) }
     at = 0
     while at < pistology.agadir.ROADS.len() {
         let n = pistology.agadir.ROADS[at].to_u64()
@@ -554,21 +564,20 @@ const AMBER: [f64; 3] = [0.86, 0.6, 0.12]
 
 /// A container in the yard, drawn with ribs like those aboard.
 priv fn Scene.stow(mut s: Scene, q: Pose, s0: f64, t: f64, low: f64, size: [f64; 3], tint: [f64; 3]) {
-    s.block(q, quay(1), s0, t, low, size, tint)
+    s.block(q, quay(YARD), s0, t, low, size, tint)
     let _ = s.boxes.pop() ?? 0.0
     s.boxes.push(1.0)
 }
 
-/// Paint on the ground `from` to `to` along Quai Nord and `near` to `far` inland.
-priv fn Scene.paint(mut s: Scene, q: Pose, r: pistology.yard.Rect, up: f64, colour: f64) {
-    let on = quay(1)
+/// Paint on the ground `from` to `to` along a quay and `near` to `far` inland.
+priv fn Scene.paint(mut s: Scene, q: Pose, on: Quay, r: pistology.yard.Rect, up: f64, colour: f64) {
     let y = QUAY_TOP + up
     s.quad(q, [on.spot(r.from, r.near), on.spot(r.to, r.near), on.spot(r.to, r.far), on.spot(r.from, r.far)], [y, y, y, y], P { x: 0.0, y: 0.0 }, 1.0, colour)
 }
 
 /// A straddle carrier over a row, 13 m high to pass a box over two others.
 priv fn Scene.straddle(mut s: Scene, q: Pose, c: f64, t: f64, lifts: f64) {
-    let on = quay(1)
+    let on = quay(YARD)
     let y = QUAY_TOP
     for side in [-1.8f64, 1.8] {
         s.block(q, on, c, t + side, y, [9.4, 1.3, 0.8], DARK)
@@ -589,10 +598,13 @@ pub fn standing(at: pistology.yard.Spot, long: f64, tall: f64, cold: bool, tint:
     s.boxes.clone()
 }
 
+/// Made up, like the other building heights.
+priv fn building_height(z: pistology.yard.Zone) -> f64 { if z.code == "EXP" { 7.0 } else if z.code == "Magasin C" { 9.0 } else { 11.0 } }
+
 /// The container yard, laid out like Marsa Maroc's plan. What stands in it comes from `pistology.stock`. The building heights, the
 /// fence and the machines are made up; no stack is higher than the yard allows.
 priv fn Scene.yard(mut s: Scene, q: Pose) {
-    let on = quay(1)
+    let on = quay(YARD)
     let y = QUAY_TOP
     for z in pistology.yard.zones() {
         let r = pistology.yard.rect(z)
@@ -604,43 +616,59 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
         let plot = Plot { code: z.code.clone(), use: z.use.clone(), rows: z.rows, x: 0.0, y: 0.0, z: 0.0, wide, deep }
         match z.kind {
             .Base => {
-                s.paint(q, r, 0.2, if z.code == "E" || z.code == "F" { PLAN_GREEN } else { PLAN_BLUE })
+                s.paint(q, on, r, 0.2, if z.code == "E" || z.code == "F" { PLAN_GREEN } else { PLAN_BLUE })
                 let pitch = deep / z.rows.to_f64()
                 for row in 1..z.rows {
                     let t = r.near + row.to_f64() * pitch
-                    s.paint(q, pistology.yard.Rect { from: r.from, to: r.to, near: t - 0.35, far: t + 0.35 }, 0.35, ROAD)
+                    s.paint(q, on, pistology.yard.Rect { from: r.from, to: r.to, near: t - 0.35, far: t + 0.35 }, 0.35, ROAD)
                 }
                 high = 3.0 * pistology.yard.level_height(z)
             }
             .Packing => {
-                s.paint(q, r, 0.2, PLAN_BLUE)
+                s.paint(q, on, r, 0.2, PLAN_BLUE)
                 high = 3.0
             }
             .Depot => {
-                s.paint(q, r, 0.2, PLAN_SLATE)
+                s.paint(q, on, r, 0.2, PLAN_SLATE)
                 high = 4.0 * 2.59
             }
             .Repair => {
-                s.paint(q, r, 0.2, PLAN_GREY)
+                s.paint(q, on, r, 0.2, PLAN_GREY)
                 high = 3.0
             }
             .Building => {
-                high = if z.code == "EXP" { 7.0 } else if z.code == "Magasin C" { 9.0 } else { 11.0 }
+                high = building_height(z)
                 s.raise(q, [on.spot(r.from, r.near), on.spot(r.from, r.far), on.spot(r.to, r.far), on.spot(r.to, r.near)], y, y + high, WALL, PLAN_AMBER)
                 // Loading doors on the side of the main road.
                 let doors = if z.code == "EXP" { 0u64 } else { (wide / 12.0).to_u64() }
                 for i in 0..doors { s.block(q, on, r.from + (i.to_f64() + 0.5) * wide / doors.to_f64(), r.near - 0.1, y, [4.0, 4.5, 0.3], DARK) }
             }
+            .Service => {
+                s.paint(q, on, r, 0.2, PLAN_GREY)
+                high = 5.0
+                if z.code == "Lavage" {
+                    // Two wash lanes between low walls.
+                    for m in [r.from + 1.0, mid, r.to - 1.0] { s.block(q, on, m, inland, y, [0.4, 3.0, deep - 6.0], BLUE) }
+                } else {
+                    // Two pumps under a roof, and the tank.
+                    for m in [mid - 5.0, mid + 5.0] {
+                        s.block(q, on, m, inland, y, [1.0, 1.7, 2.0], AMBER)
+                        s.block(q, on, m, inland + 3.0, y, [0.5, 5.0, 0.5], STEEL)
+                    }
+                    s.block(q, on, mid, inland, y + 5.0, [18.0, 0.7, 9.0], STEEL)
+                    s.block(q, on, mid, r.far - 2.0, y, [9.0, 2.4, 2.4], BLUE)
+                }
+            }
             .Exchange => {
-                s.paint(q, r, 0.2, PLAN_WHITE)
-                s.paint(q, pistology.yard.Rect { from: r.from + 0.4, to: r.to - 0.4, near: r.near + 0.4, far: r.far - 0.4 }, 0.35, ROAD)
+                s.paint(q, on, r, 0.2, PLAN_WHITE)
+                s.paint(q, on, pistology.yard.Rect { from: r.from + 0.4, to: r.to - 0.4, near: r.near + 0.4, far: r.far - 0.4 }, 0.35, ROAD)
                 high = 4.0
             }
             .Customs => {
-                s.paint(q, r, 0.2, PLAN_WHITE)
+                s.paint(q, on, r, 0.2, PLAN_WHITE)
                 let m = r.from + 1.2
                 while m + 1.2 < r.to {
-                    s.paint(q, pistology.yard.Rect { from: m, to: m + 1.2, near: r.near, far: r.far }, 0.35, ROAD)
+                    s.paint(q, on, pistology.yard.Rect { from: m, to: m + 1.2, near: r.near, far: r.far }, 0.35, ROAD)
                     m += 2.4
                 }
                 high = 3.0
@@ -657,12 +685,13 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
         let r = pistology.yard.rect(z)
         s.straddle(q, r.from + 1.5 * (r.to - r.from) / pistology.yard.places(z).to_f64(), r.near + (c.1.to_f64() + 0.5) * (r.far - r.near) / z.rows.to_f64(), c.2)
     }
-    s.straddle(q, 180.0, 44.0, 3.0)
-    // The yard is closed: a fence along the back and both ends, open at the quay and at the main road.
-    let fence: [(f64, f64, f64, f64); 6] = [
-        (357.0, 34.0, 357.0, 137.0), (357.0, 149.0, 357.0, 204.8), (357.0, 204.8, -13.0, 294.5),
-        (-26.0, 294.0, -75.0, 243.0), (-75.0, 243.0, -75.0, 150.5), (-15.2, 137.0, -15.2, 34.0),
+    s.straddle(q, 440.0, 24.0, 3.0)
+    // The yard is closed: a fence at both ends and along the port road, with a gap at each road.
+    let fence: [(f64, f64, f64, f64); 9] = [
+        (765.0, 42.0, 765.0, 138.5), (765.0, 149.0, 765.0, 154.0), (794.0, 224.0, 794.0, 225.5), (780.0, 235.0, 780.0, 296.0),
+        (780.0, 296.0, 761.0, 304.5), (761.0, 304.5, 188.0, 304.5), (174.0, 304.5, 22.0, 304.5), (22.0, 304.5, 22.0, 140.0), (22.0, 140.0, 100.0, 45.0),
     ]
+    for shut in [(794.0f64, 230.2f64, 0.25f64, 9.0f64), (181.0, 304.5, 13.0, 0.25)] { s.block(q, on, shut.0, shut.1, y + 1.0, [shut.2, 0.25, shut.3], AMBER) }
     for f in fence {
         let a = on.spot(f.0, f.1)
         let b = on.spot(f.2, f.3)
@@ -676,14 +705,11 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
     }
 }
 
-/// The middle of the main road inland of Quai Nord, from the map.
-priv fn road(along: f64) -> f64 {
-    if along > 67.0 { 144.0 } else if along > -138.0 { 146.0 - (along + 138.0) / 102.5 } else { 142.0 + (along + 232.0) / 23.5 }
-}
+/// The middle of the yard's main road inland of the east quay, from the map.
+priv fn road(along: f64) -> f64 { if along > 603.0 { 143.7 } else { 143.0 - (603.0 - along) / 64.7 } }
 
-/// A truck's place along Quai Nord and inland of it, pointing `ahead`.
-priv fn stop(q: Pose, along: f64, inland: f64, ahead: P) -> Stop {
-    let on = quay(1)
+/// A truck's place along a quay and inland of it, pointing `ahead`.
+priv fn stop(q: Pose, on: Quay, along: f64, inland: f64, ahead: P) -> Stop {
     let c = q.put(on.spot(along, inland))
     let e = q.put(on.spot(along + ahead.x, inland + ahead.y))
     Stop { x: pistology.round2(c.x), z: pistology.round2(c.y), ahead_x: pistology.round2(e.x - c.x), ahead_z: pistology.round2(e.y - c.y) }
@@ -695,36 +721,38 @@ priv fn long_road(inland: f64) -> f64 {
 }
 
 /// Trucks come up the long port road to the taxation office, just before the four tanks, then follow it
-/// round to the main road, where the police and an agent check them in at the entrance of the
+/// round to the head of the yard's main road, where the police and an agent check them in at the entrance of the
 /// restricted zone. The map names neither: both are placed from local knowledge. Their sizes and
 /// the lanes by the interchange are made up.
 priv fn Scene.trucks(mut s: Scene, q: Pose) {
     let on = quay(1)
     let y = QUAY_TOP
-    s.paint(q, pistology.yard.Rect { from: -346.0, to: -316.5, near: -36.0, far: -2.0 }, 0.2, ROAD)
+    s.paint(q, on, pistology.yard.Rect { from: -346.0, to: -316.5, near: -36.0, far: -2.0 }, 0.2, ROAD)
     s.raise(q, [on.spot(-341.0, -32.0), on.spot(-341.0, -6.0), on.spot(-327.0, -6.0), on.spot(-327.0, -32.0)], y, y + 4.5, WALL, PLAN_AMBER)
     for i in 0..5 { s.block(q, on, -326.9, -29.0 + i.to_f64() * 5.0, y + 1.2, [0.3, 1.6, 3.0], DARK) }
     s.block(q, on, -324.6, -19.0, y + 3.2, [4.6, 0.3, 26.0], STEEL)
+    let park = quay(YARD)
     // The entrance: the police, the agent who checks trucks in, and the barrier.
-    s.paint(q, pistology.yard.Rect { from: -122.0, to: -92.0, near: 149.5, far: 160.0 }, 0.2, ROAD)
-    s.block(q, on, -98.0, 154.0, y, [5.0, 3.2, 4.0], BLUE)
-    s.block(q, on, -108.0, 154.0, y, [5.0, 3.2, 4.0], AMBER)
-    for m in [-98.0f64, -108.0] { s.block(q, on, m, 151.9, y + 1.2, [3.0, 1.2, 0.3], DARK) }
-    for t in [141.0f64, 150.8] { s.block(q, on, -93.0, t, y, [0.5, 1.2, 0.5], AMBER) }
-    s.block(q, on, -93.0, 147.6, y + 4.7, [0.25, 0.25, 6.4], STEEL)
-    s.block(q, on, -93.0, 150.8, y, [0.3, 5.0, 0.3], STEEL)
+    s.paint(q, park, pistology.yard.Rect { from: 768.0, to: 798.0, near: 129.0, far: 138.5 }, 0.2, ROAD)
+    for hut in [(774.0f64, BLUE), (784.0, AMBER)] {
+        s.block(q, park, hut.0, 133.0, y, [5.0, 3.2, 4.0], hut.1)
+        s.block(q, park, hut.0, 135.1, y + 1.2, [3.0, 1.2, 0.3], DARK)
+    }
+    for t in [137.4f64, 149.0] { s.block(q, park, 765.0, t, y, [0.5, 1.2, 0.5], AMBER) }
+    s.block(q, park, 765.0, 140.7, y + 4.7, [0.25, 0.25, 6.4], STEEL)
+    s.block(q, park, 765.0, 137.4, y, [0.3, 5.0, 0.3], STEEL)
     let l = Lanes { y }
-    let east = P { x: 1.0, y: 0.0 }
+    let south = P { x: -1.0, y: 0.0 }
     // On the right of the road, from the office back, clear of the crossings.
     for run in [(-18.0f64, 1u64), (-58.0, 5), (-170.0, 8), (-331.0, 4), (-420.0, 3), (-507.0, 2), (-557.0, 2)] {
         for i in 0..run.1 {
             let t = run.0 - i.to_f64() * 17.5
-            l.line.push(stop(q, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
+            l.line.push(stop(q, on, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
         }
     }
     for i in 0..27 {
         let t = -18.0 - i.to_f64() * 17.5
-        l.tail.push(stop(q, long_road(t) + 1.8, t, P { x: 0.0, y: 1.0 }))
+        l.tail.push(stop(q, on, long_road(t) + 1.8, t, P { x: 0.0, y: 1.0 }))
     }
     // The port road from its junction to the south, from the map.
     let way: [(f64, f64); 29] = [(-313.3, -492.7), (-473.6, -553.4), (-490.2, -565.5), (-604.3, -716.8), (-620.2, -743.7), (-631.8, -789.1), (-632.1, -809.6), (-591.8, -920.5), (-576.0, -1015.6), (-574.9, -1052.9), (-579.3, -1090.4), (-588.6, -1114.3), (-601.6, -1136.6), (-622.1, -1159.2), (-637.0, -1146.6), (-653.4, -1142.6), (-691.1, -1151.2), (-772.4, -1211.9), (-779.3, -1222.6), (-786.5, -1257.1), (-792.5, -1267.2), (-857.0, -1316.9), (-902.0, -1359.3), (-934.1, -1383.5), (-949.4, -1408.5), (-986.1, -1506.0), (-1004.8, -1528.4), (-1023.0, -1536.7), (-1333.2, -1626.3)]
@@ -738,27 +766,32 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
             let p = go(a, back, left)
             for side in [1.8f64, -1.8] {
                 let c = go(p, right(back), side)
-                l.tail.push(stop(q, c.x, c.y, P { x: 0.0 - back.x, y: 0.0 - back.y }))
+                l.tail.push(stop(q, on, c.x, c.y, P { x: 0.0 - back.x, y: 0.0 - back.y }))
             }
             left += 18.0
         }
         left -= long
     }
-    for m in [-84.0f64, -66.0] { l.exit.push(stop(q, m, road(m) - 1.8, P { x: -1.0, y: 0.0 })) }
-    for m in [-103.0f64, -121.0] { l.entrance.push(stop(q, m, road(m) + 1.8, east)) }
+    // Trucks keep to the right: in on the quay's side of the main road, out on the other.
+    for m in [757.0f64, 739.0] { l.exit.push(stop(q, park, m, road(m) + 1.8, P { x: 1.0, y: 0.0 })) }
+    for m in [775.0f64, 793.0] { l.entrance.push(stop(q, park, m, road(m) - 1.8, south)) }
     for z in pistology.yard.zones() {
         if !(z.kind is .Exchange) { continue }
         let r = pistology.yard.rect(z)
         let queue: Vec<Stop> = []
-        let first = r.from - 10.5
-        for i in 0..5 { queue.push(stop(q, first - i.to_f64() * 17.5, 149.8, east)) }
+        // Short of the cross road before ZI1.
+        let first = r.to + if z.code == "ZI1" { 29.0 } else { 10.5 }
+        for i in 0..5 {
+            let m = first + i.to_f64() * 17.5
+            queue.push(stop(q, park, m, road(m) - 5.2, south))
+        }
         l.wait.push(move queue)
         let bays: Vec<Stop> = []
-        for m in [r.from + 1.9, r.to - 1.9] { bays.push(stop(q, m, (r.near + r.far) / 2.0, P { x: 0.0, y: -1.0 })) }
+        for m in [r.to - 1.9, r.from + 1.9] { bays.push(stop(q, park, m, (r.near + r.far) / 2.0, P { x: 0.0, y: 1.0 })) }
         l.at.push(move bays)
     }
-    for c in [("taxation", "Taxation office", -334.0f64, -19.0f64), ("entrance", "Entrance: police and check-in", -103.0, 154.0)] {
-        let p = q.put(on.spot(c.2, c.3))
+    for c in [("taxation", "Taxation office", 1u64, -334.0f64, -19.0f64), ("entrance", "Entrance: police and check-in", YARD, 779.0, 133.0)] {
+        let p = q.put(quay(c.2).spot(c.3, c.4))
         s.sights.push(Label { id: c.0.clone(), name: c.1.clone(), x: pistology.round2(p.x), y: y + 8.0, z: pistology.round2(p.y) })
     }
     s.lanes = move l

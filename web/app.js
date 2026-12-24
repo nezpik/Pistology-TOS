@@ -284,7 +284,7 @@ function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
   ride = view !== 'port' && view !== 'yard'; follow = null;
   // As on its plan: from above, with the quay along the foot.
-  if (view === 'yard') return overYard(465, 109, 235, 165, 1.3);
+  if (view === 'yard') return overYard(75, 404, 395, 165, 1.3);
   if (!ride) {
     if (harbour.plan.length > 0) { follow = {}; return place(); }
     const P = renderer.port.pose, [x, z] = turnBy(-67, -6, P[3]);
@@ -300,8 +300,8 @@ function look(view) {
 function overYard(x, z, wide, deep, pitch) {
   ride = false; follow = null;
   const w = $('gl').clientWidth, a = w / $('gl').clientHeight, key = $('colours').offsetWidth + 12, l = key > w * .7 ? 0 : key, tan = Math.tan(.35), dist = Math.max(wide / (tan * a) * w / (w - l), deep / tan);
-  const P = renderer.port.pose, [u, v] = turnBy(x, z - l / w * dist * tan * a, P[3]);
-  Object.assign(cam, { yaw: Math.PI + P[3], pitch, dist, x: u + P[0], y: 0, z: v + P[2] }); redraw();
+  const P = renderer.port.pose, [u, v] = turnBy(x + l / w * dist * tan * a, z, P[3]);
+  Object.assign(cam, { yaw: P[3] - Math.PI / 2, pitch, dist, x: u + P[0], y: 0, z: v + P[2] }); redraw();
 }
 
 // ---- The yard ----
@@ -329,7 +329,7 @@ function paintYard() {
   });
   if (park.at >= 0 && park.one < 0) {
     const z = s.yard[pi], b = yard.bases[pi], k = park.at % levelSize(pi), h = b.tall - .04, row = Math.floor(k / b.places), i = k % b.places;
-    extra = [z.x + z.deep / 2 - (row + .5) * z.deep / z.rows, 6.35 + park.level * b.tall + h / 2, z.z + z.wide / 2 - (i + .5) * z.wide / b.places, 2.44, h, Math.min(b.feet === 40 ? 12.19 : 6.06, z.wide / b.places - .3), 1, .69, .07, .9];
+    extra = [z.x - z.wide / 2 + (i + .5) * z.wide / b.places, 6.35 + park.level * b.tall + h / 2, z.z + z.deep / 2 - (row + .5) * z.deep / z.rows, Math.min(b.feet === 40 ? 12.19 : 6.06, z.wide / b.places - .3), h, 2.44, 1, .69, .07, .9];
   }
   renderer.setInstances(renderer.gear, Float32Array.from([...boxes, ...(extra ?? [])])); renderer.setInstances(renderer.lorries, Float32Array.from(truckBoxes()), renderer.g.DYNAMIC_DRAW);
   [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === pi));
@@ -375,7 +375,7 @@ function yardSection() {
     ...(yard.findings.length ? [el('h3', {}, t('To check in the file')), ...findingGroups(byCode(yard.findings), YARD_CHECKS, () => false, f => goTo(f.units.at(-1)))] : []),
     ...harbour.scene.yard.map((z, i) => el('button', { className: 'row plot', onclick: () => zoneAt(i) }, el('b', {}, z.code), el('span', {}, say(z.use)), el('small', {}, num(yard.containers.filter(c => c.zone === i).length)))),
     off.length ? el('p', { className: 'note' }, t`${num(off.length)} without a place in the yard.`) : null,
-    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the ground behind Quai Nord. Full containers stand up to three high, empty ones up to four.'))];
+    el('p', { className: 'note' }, t('Laid out from a plan of Marsa Maroc\'s yard, which has no scale: here it is fitted to the buildings and roads behind the Ro-Ro berth and berths 12 to 14. Full containers stand up to three high, empty ones up to four.'))];
 }
 function saveModel() { const a = el('a', { href: URL.createObjectURL(new Blob([core.bytes('bv_model')], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), download: 'modele-parc.xlsx' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const swatch = (c, text) => { const i = el('i', { className: 'sw' }); i.style.background = c; return el('span', {}, i, text); };
@@ -493,11 +493,11 @@ function openTruck(i, fly = true) {
   paintYard(); drawPanel(); $('panel').scrollTop = 0; const at = truck.drawn.find(d => d[0] === (v.with >= 0 ? v.with : i)); if (fly && at) toSpot(at[1][0], at[1][2], 95); else redraw();
 }
 // Goes to a point of the port's scene, seen from the quay side.
-function toSpot(x, z, dist) { const P = renderer.port.pose, [u, v] = turnBy(x, z, P[3]); ride = false; follow = null; Object.assign(cam, { yaw: Math.PI + .7 + P[3], pitch: .62, dist: dist * Math.max(1, $('gl').clientHeight / $('gl').clientWidth), x: u + P[0], y: 6, z: v + P[2] }); redraw(); }
+function toSpot(x, z, dist) { const P = renderer.port.pose, [u, v] = turnBy(x, z, P[3]); ride = false; follow = null; Object.assign(cam, { yaw: P[3] - Math.PI / 2 + .7, pitch: .62, dist: dist * Math.max(1, $('gl').clientHeight / $('gl').clientWidth), x: u + P[0], y: 6, z: v + P[2] }); redraw(); }
 function seeTrucks(part) {
   if (!harbour.on) showHarbour(true); if (park.zone >= 0) { leaveZone(); drawPanel(); } tab = 'trucks'; drawPanel();
   const L = harbour.scene.lanes, road = yard.visits.filter(v => v.with < 0 && ON_ROAD.includes(phase(v))).length, s = part === 'line' ? [...L.line, ...L.tail.slice(0, Math.max(0, road - L.line.length)), ...L.entrance] : [...L.wait.flat(), ...L.at.flat()], mid = k => (Math.min(...s.map(p => p[k])) + Math.max(...s.map(p => p[k]))) / 2, half = k => (Math.max(...s.map(p => p[k])) - Math.min(...s.map(p => p[k]))) / 2 + 22;
-  overYard(mid('x'), mid('z'), half('z'), half('x'), 1.05);
+  overYard(mid('x'), mid('z'), half('x'), half('z'), 1.05);
 }
 function truckRow(i) {
   const v = yard.visits[i], day = visitDays().length > 1 ? v.at.slice(8, 10) + '/' + v.at.slice(5, 7) + ' ' : '';

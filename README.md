@@ -68,7 +68,7 @@ Where the figures come from:
 
 ### The container yard
 
-**Yard** shows the ground behind Quai Nord from above, with the quay along the foot. It follows a plan of Marsa Maroc's yard and the description that goes with it:
+**Yard** shows the ground behind the Ro-Ro berth and berths 12 to 14 from above, with the quay along the foot. It follows a plan of Marsa Maroc's yard and the description that goes with it:
 
 | Zone | Use | Rows |
 | --- | --- | --- |
@@ -81,11 +81,11 @@ Where the figures come from:
 | DV1, DV2 | Empties depots | |
 | RV1, RV2, RV3 | Empties repair | |
 
-The cold store, Magasin C, the workshop (Atelier) and the operations office (EXP) are there too. Full containers stand up to three high and empty ones up to four; straddle carriers move them.
+The cold store, Magasin C, the workshop (Atelier), the operations office (EXP), a fuel station and a washing area are there too. Full containers stand up to three high and empty ones up to four; straddle carriers move them.
 
 Click a zone's label, or its line in the Port tab, to go to it. Bases A to F then show every address, one level at a time, with full and empty places counted. Click a place in the grid or a container in 3D to see what stands there, or type a container number or an address in the search box. An address such as `B012A07` is base B, row 012, level A (the lowest of three) and pile 07. A 40 ft container takes two piles and goes by the even one.
 
-- **Fitted:** the plan has no scale. Its widths are drawn at 0.3 m a unit and its depths adjusted to the ground between the crane tracks, the main road and the back road. Service roads on OpenStreetMap that cross a zone are left out.
+- **Fitted:** the plan has no scale. Its cold store and Magasin C match two buildings of OpenStreetMap to a few metres, and its gaps between bases A to D match the cross roads, so the zones are fitted between those. EXP and the workshop take the outlines the map has at their place. Service roads that would cross a zone are left out.
 - **Made up:** the example stock, the number of places in a row, which end of a base rows and piles are counted from, the fence, the trucks and where the machines are.
 
 ### The yard's containers
