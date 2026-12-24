@@ -61,6 +61,8 @@ pub struct Count {
     pub found: u64 = 0
     /// Rows of the tally.
     pub rows: u64 = 0
+    /// Whether the plan or its orders say what goes this way. A plan on arrival does not say what is loaded.
+    pub known: bool = true
 }
 
 @derive(std.Json)
@@ -138,7 +140,7 @@ pub fn tally_heads(sheet: str, r: pistology.xlsx.Row) -> Vec<i64> {
     if h[ID] < 0 { return [] }
     let name = pistology.stock.fold(sheet)
     if name.contains("pointage") || name.contains("tally") || name.contains("differentiel") { return move h }
-    let of_yard = find(r, ["adresse adresseparc address yardaddress", "typeordre ordre ordertype", "statut status", "matriculecamion matricule plaque plate truck camion"])
+    let of_yard = find(r, ["adresse adresseparc address yardaddress", "typeordre ordre ordertype", "statut etat status state", "matriculecamion matricule plaque plate truck camion"])
     for k in of_yard { if k >= 0 { return [] } }
     if h[DAMAGE] >= 0 { move h } else { [] }
 }
@@ -183,10 +185,15 @@ pub fn minutes_in(s: str) -> Option<i64> {
         let m = if n > 0.0 && n < 1.0 { n * 1440.0 } else { n }
         return if m >= 0.5 && m <= 1440.0 { .Some((m + 0.5).to_i64()) } else { .None }
     }
-    let f = pistology.stock.fold(t)
-    for unit in ["minutes", "minute", "min", "mn"] {
-        if f.len() > unit.len() && f.ends_with(unit) {
-            if pistology.stock.figure(f[0..f.len() - unit.len()]) is .Some(n) { return if n >= 1.0 && n <= 1440.0 { .Some(n.to_i64()) } else { .None } }
+    if t.starts_with("-") { return .None }
+    let f = t.clone()
+    for c in ["H", "E", "U", "R", "O", "S", "M", "I", "N", "T"] { f = f.replace(c, pistology.stock.fold(c)) }
+    for unit in [("minutes", 1.0f64), ("minute", 1.0), ("min", 1.0), ("mn", 1.0), ("'", 1.0), ("heures", 60.0), ("heure", 60.0), ("hours", 60.0), ("hour", 60.0), ("h", 60.0)] {
+        if f.len() > unit.0.len() && f.ends_with(unit.0) {
+            if pistology.stock.figure(f[0..f.len() - unit.0.len()].trim()) is .Some(n) {
+                let m = n * unit.1
+                return if m >= 0.5 && m <= 1440.0 { .Some((m + 0.5).to_i64()) } else { .None }
+            }
         }
     }
     if pistology.trucks.time_of(t) is .Some(m) { if m > 0 { .Some(m) } else { .None } } else { .None }
@@ -377,8 +384,9 @@ priv fn gap(code: str, level: str, text: str, t: Tallied, id: str) -> Gap {
     Gap { code: code.clone(), level: level.clone(), text: text.clone(), does: t.does.clone(), id: id.clone(), written: t.id.clone(), iso: t.iso.clone(), full: t.full.clone(), seal: t.seal.clone(), cell: t.cell.clone(), damage: t.damage.clone() }
 }
 
-/// Holds a tally against what was due.
-pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due>) {
+/// Holds a tally against what was due. `others` are the containers on board that neither come off nor go on
+/// here, true for those only moved about on board.
+pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due>, others: Map<str, bool> = Map.new()) {
     let known: Set<str> = Set.new()
     let at: Map<str, u64> = Map.new()
     for i in 0..list.len() {
@@ -392,6 +400,8 @@ pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due
         if list[i].does == "DIS" { q.discharge.planned += 1 } else { q.load.planned += 1 }
     }
     let rows = rows_for(tally, vessel, known)
+    let loaded: Set<str> = Set.new()
+    for r in rows { if r.does == "LOA" { loaded.insert(r.id.clone()) } }
     let seen: Map<str, u64> = Map.new()
     let odd: Vec<Tallied> = []
     let gaps: Vec<Gap> = []
@@ -417,6 +427,12 @@ pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due
             gaps.push(gap("TALLY_SIDE", "error", "${t.id} is tallied as ${verb(t.does)} and is to be ${verb(other)}", t, t.id))
             continue
         }
+        if others.get_cloned(t.id) is .Some(moved) {
+            // One that comes off and goes back on is moved about.
+            if t.does == "DIS" && !moved && !loaded.contains(t.id) { gaps.push(gap("TALLY_STAYS", "error", "${t.id} is discharged and stays on board in the plan", t, t.id)) }
+            continue
+        }
+        if !(if t.does == "DIS" { q.discharge.known } else { q.load.known }) { continue }
         // A plan with containers left without a number cannot tell what is one too many.
         let wrong = !pistology.check.valid_id(t.id)
         let best: u64 = 9
@@ -451,7 +467,7 @@ pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due
         gaps.push(Gap { code: "TALLY_MISSING", level: "warn", text: "${d.unit.id} is to be ${verb(d.does)} and is not in the tally", does: d.does.clone(), id: d.unit.id.clone(), iso: d.unit.iso.clone(), full: if d.unit.full { "P" } else { "V" }, cell: d.unit.cell() })
     }
     // In the order they matter.
-    for code in ["TALLY_EXTRA", "TALLY_SIDE", "TALLY_MISSING", "TALLY_NUMBER", "TALLY_TWICE", "TALLY_TYPE", "TALLY_CELL", "TALLY_DAMAGE"] {
+    for code in ["TALLY_EXTRA", "TALLY_STAYS", "TALLY_SIDE", "TALLY_MISSING", "TALLY_NUMBER", "TALLY_TWICE", "TALLY_TYPE", "TALLY_CELL", "TALLY_DAMAGE"] {
         for g in gaps { if g.code == code { q.gaps.push(g.clone()) } }
     }
 }
@@ -469,6 +485,12 @@ pub fn open(raw: [u8], edi: [u8], orders: [u8]) -> Quay {
     let s = if raw.is_empty() { pistology.sample.quay() } else { read(raw) }
     if !s.error.is_empty() { return Quay { ok: false, error: s.error.clone() } }
     q.stops = s.stops.clone()
+    // One ship written in several ways is one ship.
+    let names: Map<str, str> = Map.new()
+    for i in 0..q.stops.len() {
+        let k = ship_key(q.stops[i].ship)
+        if names.get_cloned(k) is .Some(n) { q.stops[i].ship = n } else { names.insert(k, q.stops[i].ship.clone()) }
+    }
     q.findings = s.findings.clone()
     q.rows = s.tally.len()
     let seen: Set<str> = Set.new()
@@ -484,7 +506,21 @@ pub fn open(raw: [u8], edi: [u8], orders: [u8]) -> Quay {
     if !before.ok { return move q }
     let after = if orders.is_empty() { pistology.document.Document {} } else { pistology.document.instruct(edi, [], [], orders, true) }
     let vessel = before.vessel.clone()
-    compare(mut q, s.tally, vessel, due(before, after))
+    let list = due(before, after)
+    let here: Set<str> = Set.new()
+    for d in list { here.insert(d.unit.id.clone()) }
+    if orders.is_empty() {
+        q.load.known = before.port == HERE || before.next_port != HERE
+        q.discharge.known = !q.load.known
+    } else {
+        q.load.known = false
+        q.discharge.known = false
+        for d in list { if d.does == "DIS" { q.discharge.known = true } else { q.load.known = true } }
+    }
+    let others: Map<str, bool> = Map.new()
+    for u in before.units { if !u.id.is_empty() && !here.contains(u.id) { others.insert(pistology.stock.number_of(u.id), false) } }
+    if before.work is .Some(w) { for t in w.tasks { if (t.does == "SHI" || t.does == "RES") && t.unit >= 0 { others.insert(pistology.stock.number_of(before.units[t.unit.to_u64()].id), true) } } }
+    compare(mut q, s.tally, vessel, move list, others)
     move q
 }
 

@@ -31,7 +31,7 @@ const FR = {
   '{} stops': '{0} {0|arrêt|arrêts}',
   'Compared with the orders of the MOVINS.': 'Comparé aux ordres du MOVINS.',
   'Compared with the BAPLIE. With a MOVINS open, its orders are used.': 'Comparé au BAPLIE. Si un MOVINS est ouvert, ses ordres sont utilisés.',
-  'Not in the plan': 'Absent du plan',
+  'Not in the plan': 'Absent du plan', 'Stays on board in the plan': 'Reste à bord dans le plan', '{} tallied, not in this plan': '{0} {0|pointé|pointés}, hors de ce plan',
   'Wrong operation': 'Mauvaise opération',
   'Not tallied': 'Non pointé',
   'Number probably wrong': 'Numéro sans doute faux',
@@ -225,6 +225,7 @@ const FR = {
 const FR_CORE = {
   // Quay
   '{} is {} and not in the plan, and its check digit is wrong': '{0} est {1} et absent du plan, et son chiffre de contrôle est faux',
+  '{} is discharged and stays on board in the plan': '{0} est débarqué et reste à bord dans le plan',
   '{} is {} and not in the plan': '{0} est {1} et absent du plan',
   '{} is tallied as {} and is to be {}': '{0} est pointé {1} et doit être {2}',
   '{} is to be {} and is not in the tally': '{0} doit être {1} et n’est pas au pointage',

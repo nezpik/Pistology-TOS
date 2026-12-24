@@ -172,6 +172,8 @@ The three grey ships are left out when there are several.
 
 The fit check compares length with the quay, and draught plus 10% with the depth and tide. The 10% is a rule of thumb, not a port rule. It does not cover the depth of the approach channel or crane reach. Not for navigation.
 
+A plan on arrival does not say what is loaded, nor one on departure what came off. Rows for the side the plan does not cover are counted and not called mistakes. A container tallied off that the plan keeps on board is an error, unless it is also tallied back on.
+
 ## Checks
 
 - **File:** cut short, segment count, missing cell, number, weight or port, repeated container or cell, check digit, length against bay number.

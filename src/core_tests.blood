@@ -1231,6 +1231,33 @@ test "stops of work are read from the usual words" {
     for c in pistology.quay.CAUSES { assert pistology.quay.cause_of(c.1) == c.0 }
 }
 
+test "a stop's minutes are read however they are written" {
+    for c in [("12.5 min", 13i64), ("12,5 min", 13), ("1.5 h", 90), ("1,5h", 90), ("2 heures", 120), ("30'", 30), ("1h30", 90), ("1 h 30 min", 90), ("0:25", 25), ("15mn", 15), ("45", 45)] { assert (pistology.quay.minutes_in(c.0) ?? 0) == c.1 }
+    for c in ["-5 min", "-5", "0", "2000", "30 h", "abc", ""] { assert pistology.quay.minutes_in(c).is_none() }
+}
+
+test "what a plan does not cover is not called a mistake" {
+    let on = pistology.sample.unit_id("PXLU", 700)
+    let other = pistology.sample.unit_id("PXLU", 9000)
+    let shifted = pistology.sample.unit_id("PXLU", 50000)
+    let rows: Vec<pistology.quay.Tallied> = [
+        pistology.quay.Tallied { row: 2, id: on.clone(), does: "DIS" }, pistology.quay.Tallied { row: 3, id: other, does: "LOA" },
+        pistology.quay.Tallied { row: 4, id: shifted.clone(), does: "DIS" }, pistology.quay.Tallied { row: 5, id: shifted.clone(), does: "LOA" },
+    ]
+    let others: Map<str, bool> = Map.new()
+    others.insert(on.clone(), false)
+    others.insert(shifted, false)
+    let q = pistology.quay.Quay {}
+    q.load.known = false
+    pistology.quay.compare(mut q, rows, "", [], others)
+    assert q.gaps.len() == 1 && q.gaps[0].code == "TALLY_STAYS" && q.gaps[0].id == on
+}
+
+test "a yard list with an Etat column stays the yard's" {
+    let y = pistology.stock.open(quay_book("Parc", ["Conteneur", "Code ISO", "Etat"], [["PXLU1234560", "22G1", "Exécuté"]]))
+    assert y.ok && y.containers.len() == 1
+}
+
 test "numbers close to each other and cells however they are written" {
     assert pistology.quay.apart("PXLU1234560", "PXLU1234560") == 0 && pistology.quay.apart("PXLU1234560", "PXLU1243560") == 1
     assert pistology.quay.apart("PXLU1234560", "PXLU123456") == 1 && pistology.quay.apart("PXLU1234560", "PXL1234560") == 1 && pistology.quay.apart("PXLU1234560", "PXLU12345601") == 1

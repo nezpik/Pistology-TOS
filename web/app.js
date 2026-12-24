@@ -768,7 +768,7 @@ function ordersPanel() {
 // ---- Quay: tally, stops of work, documents ----
 const NONE = new Uint8Array(0);
 const TALLY = {
-  TALLY_EXTRA: 'Not in the plan', TALLY_SIDE: 'Wrong operation', TALLY_MISSING: 'Not tallied', TALLY_NUMBER: 'Number probably wrong', TALLY_TWICE: 'Tallied twice', TALLY_TYPE: 'Type differs', TALLY_CELL: 'Another cell', TALLY_DAMAGE: 'Damage and reserves',
+  TALLY_EXTRA: 'Not in the plan', TALLY_STAYS: 'Stays on board in the plan', TALLY_SIDE: 'Wrong operation', TALLY_MISSING: 'Not tallied', TALLY_NUMBER: 'Number probably wrong', TALLY_TWICE: 'Tallied twice', TALLY_TYPE: 'Type differs', TALLY_CELL: 'Another cell', TALLY_DAMAGE: 'Damage and reserves',
   QUAY_MINUTES: 'Minutes not readable', QUAY_DATE: 'Date not readable', QUAY_NO_ID: 'No container number',
 };
 const CAUSES = { twist: 'Twistlock boxes', sailing: 'Unberthing', crane: 'Crane breakdown', gantry: 'Crane move', setup: 'Crane set-up', tractor: 'Tractors late', straddle: 'Straddle carrier late', hatch: 'Hatch covers', start: 'Shift started late', other: 'Other' };
@@ -787,14 +787,14 @@ function quayPanel() {
   return [...head, ...(q ? [...tallyPart(q), ...stopsPart(q)] : []), ...papersPart()].filter(Boolean);
 }
 function tallyPart(q) {
-  if (!q.rows) return [];
+  if (!q.rows) return unread(q);
   const all = q.discharge.rows + q.load.rows, title = el('h2', { className: 'part' }, t`Tally of ${doc.vessel || t('Unnamed vessel')}`);
   if (!all) return [title, el('p', { className: 'note' }, t`The tally has no container for this ship. It names ${q.ships.join(', ') || t('no ship')}.`), ...unread(q)];
   const at = new Map(doc.units.map(u => [norm(u.id), u.i])), find = g => g.id ? at.get(norm(g.id)) ?? -1 : -1;
   // Cargo to come off is only on show before the work, and cargo to load only after it.
   const points = q.gaps.map(g => ({ ...g, units: find(g) >= 0 ? [find(g)] : g.id && job ? [-1] : [] }));
   const go = g => { if (g.units[0] < 0) showWork(g.does === 'LOA'); const i = doc.units.findIndex(u => norm(u.id) === norm(g.id)); if (i >= 0) { flyTo([i]); select(i, [i]); } };
-  const side = (c, name) => c.planned || c.rows ? el('div', { className: 'lost' }, el('span', {}, t(name)), el('div', {}, line(c.planned ? c.found / c.planned : 0)), el('span', {}, c.rows ? t`${num(c.found)} of ${num(c.planned)}` : t`Not begun, ${num(c.planned)} due`)) : null;
+  const side = (c, name) => c.planned || c.rows ? el('div', { className: 'lost' }, el('span', {}, t(name)), el('div', {}, line(c.planned ? c.found / c.planned : 0)), el('span', {}, !c.known ? t`${num(c.rows)} tallied, not in this plan` : c.rows ? t`${num(c.found)} of ${num(c.planned)}` : t`Not begun, ${num(c.planned)} due`)) : null;
   title.className = ''; return [el('div', { className: 'bar part' }, title, el('button', { onclick: () => saveTally(q), disabled: !q.gaps.length }, t('Save CSV'))), side(q.discharge, 'Discharge'), side(q.load, 'Loading'),
     el('p', { className: 'note' }, [t(job ? 'Compared with the orders of the MOVINS.' : 'Compared with the BAPLIE. With a MOVINS open, its orders are used.'), q.unnumbered && t`${num(q.unnumbered)} containers of the plan have no number and cannot be compared.`].filter(Boolean).join(' ')),
     ...findingGroups(byCode(points), TALLY, g => selected >= 0 && g.units[0] === selected, go), points.length ? null : el('p', {}, t('The tally agrees with the plan.')), ...unread(q)];
@@ -803,7 +803,7 @@ const unread = q => q.findings.length ? [el('h3', {}, t('Rows not used')), ...fi
 const line = part => { const i = el('i'); i.style.width = Math.min(100, part * 100) + '%'; return i; };
 // The differential statement, one difference to a row.
 function saveTally(q) {
-  const rows = [['Mark', 'Number', 'Type', 'Full or empty', 'Operation', 'Short', 'Extra', 'Difference', 'Seal', 'Cell', 'Damage and reserves', 'Detail'].map(h => t(h)), ...q.gaps.map(g => { const id = g.written || g.id; return [id.slice(0, 4), id.slice(4), g.iso, g.full === 'V' ? t('Empty') : g.full ? t('Full') : '', t(SIDES[g.does]), g.code === 'TALLY_MISSING' ? 1 : '', g.code === 'TALLY_EXTRA' ? 1 : '', t(TALLY[g.code]), g.seal, g.cell, g.damage, say(g.text)]; })];
+  const rows = [['Mark', 'Number', 'Type', 'Full or empty', 'Operation', 'Short', 'Extra', 'Difference', 'Seal', 'Cell', 'Damage and reserves', 'Detail'].map(h => t(h)), ...q.gaps.map(g => { const id = g.written || g.id; return [id.slice(0, 4), id.slice(4), g.iso, g.full === 'V' ? t('Empty') : g.full ? t('Full') : '', t(SIDES[g.does]), g.code === 'TALLY_MISSING' ? 1 : '', g.code === 'TALLY_EXTRA' || g.code === 'TALLY_STAYS' ? 1 : '', t(TALLY[g.code]), g.seal, g.cell, g.damage, say(g.text)]; })];
   saveCsv(rows, `${t('tally')}-${doc.voyage || 'plan'}`);
 }
 function stopsPart(q) {
@@ -1026,7 +1026,7 @@ async function takeYard(file, quiet) {
   if (!file) return;
   if (file.size > 64e6) return banner([() => t`${file.name} is too big for a yard stock.`], true);
   try {
-    const raw = new Uint8Array(await file.arrayBuffer()); let y = core.yard(raw); const q = core.quay(raw, NONE, NONE), some = q.ok && q.rows + q.stops.length > 0;
+    const raw = new Uint8Array(await file.arrayBuffer()); let y = core.yard(raw); const q = core.quay(raw, NONE, NONE), some = q.ok && q.rows + q.stops.length + q.findings.length > 0;
     if (!y.ok && !some) return banner([() => `${file.name}: ${say(y.error)}`], true);
     const told = some ? [() => t`${file.name}: ${num(q.rows)} containers tallied and ${num(q.stops.length)} stops of work.`] : [];
     if (some) { books.quay = raw; quayFile = file.name; lost.ship = ''; }
