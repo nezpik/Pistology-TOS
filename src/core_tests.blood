@@ -570,12 +570,29 @@ test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in 
     }
 }
 
+/// Two trucks of 15.7 by 2.5 m that stand clear of each other, whichever way they point.
+priv fn spaced(a: pistology.port.Stop, b: pistology.port.Stop) -> bool {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    if dx * dx + dz * dz > 260.0 { return true }
+    for n in [(a.ahead_x, a.ahead_z), (0.0 - a.ahead_z, a.ahead_x), (b.ahead_x, b.ahead_z), (0.0 - b.ahead_z, b.ahead_x)] {
+        let reach: f64 = 0.0
+        for t in [(a.ahead_x, a.ahead_z), (b.ahead_x, b.ahead_z)] {
+            reach += 7.85 * std.f64.abs(t.0 * n.0 + t.1 * n.1) + 1.25 * std.f64.abs(t.0 * n.1 - t.1 * n.0)
+        }
+        if std.f64.abs(dx * n.0 + dz * n.1) > reach { return true }
+    }
+    false
+}
+
 test "truck lanes are on land, on the road's side of the yard, and never touch" {
     let s = pistology.port.scene(9)
     let l = s.lanes.clone()
-    assert l.line.len() == 25 && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == 2
+    assert l.office.len() == 3 && l.line.len() == 25 && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == 2
     let all: Vec<pistology.port.Stop> = []
+    for p in l.office { all.push(p.clone()) }
     for p in l.line { all.push(p.clone()) }
+    for p in l.tail { all.push(p.clone()) }
     for p in l.entrance { all.push(p.clone()) }
     for p in l.exit { all.push(p.clone()) }
     for z in 0..2 {
@@ -584,12 +601,9 @@ test "truck lanes are on land, on the road's side of the yard, and never touch" 
     }
     for i in 0..all.len() {
         let a = all[i].clone()
-        assert ashore(s, a.x, a.z) && std.f64.abs(a.ahead_x) + std.f64.abs(a.ahead_z) == 1.0
+        assert ashore(s, a.x, a.z) && std.f64.abs(a.ahead_x * a.ahead_x + a.ahead_z * a.ahead_z - 1.0) < 0.03
         for j in 0..i {
-            let b = all[j].clone()
-            let wide = if a.ahead_x == 0.0 { 2.5 } else { 15.7 }
-            let other = if b.ahead_x == 0.0 { 2.5 } else { 15.7 }
-            assert std.f64.abs(a.x - b.x) > (wide + other) / 2.0 || std.f64.abs(a.z - b.z) > (18.2 - wide + 18.2 - other) / 2.0
+            assert spaced(a, all[j].clone())
         }
     }
 }
@@ -1195,4 +1209,91 @@ test "a damaged MOVINS never traps" (_seed: u64, mut random: std.Tape) {
     for _ in 0..random.pick(5) + 1 { m[60 + random.pick(m.len() - 60)] = random.pick(256).to_u8() }
     let d = pistology.document.instruct(on_board(), [], [], m, random.pick(2) == 0)
     assert d.ok || !d.error.is_empty()
+}
+
+priv fn quay_book(name: str, heads: [str], rows: Vec<Vec<str>>) -> Vec<u8> {
+    let t = pistology.xlsx.Table { name: name.clone(), columns: [] }
+    for h in heads { t.columns.push(pistology.xlsx.Column { title: h.clone(), wide: 9 }) }
+    for r in rows { t.rows.push(r.clone()) }
+    pistology.xlsx.write([t])
+}
+
+test "stops of work are read from the usual words" {
+    let s = pistology.quay.read(quay_book("Feuil1", ["DATE", "SHIFT", "NAVIRE", "Opération", "Cause d'arrêt", "DUREE (min)"], [
+        ["23/12/2026", "SH 1", "Atlas", "Import", "Fermeture des box twist", "25"], ["23/12/2026", "2", "Atlas", "Export", "Panne grue", "1h10"], ["", "Nuit", "", "", "Grève", "0:15"], ["", "", "", "", "Retard des tracteurs", "20 min"],
+        ["", "", "", "", "Appareillage", "beaucoup"], ["", "", "", "", "", ""],
+    ]))
+    let got: str = ""
+    for x in s.stops { got = "$got${x.day}/${x.shift}/${x.does}/${x.cause}/${x.minutes} " }
+    assert got == "2026-12-23/1/DIS/twist/25 2026-12-23/2/LOA/crane/70 /3//Grève/15 /0//tractor/20 "
+    assert s.findings.len() == 1 && s.findings[0].code == "QUAY_MINUTES"
+    // Every cause of the list reads back as itself.
+    for c in pistology.quay.CAUSES { assert pistology.quay.cause_of(c.1) == c.0 }
+}
+
+test "numbers close to each other and cells however they are written" {
+    assert pistology.quay.apart("PXLU1234560", "PXLU1234560") == 0 && pistology.quay.apart("PXLU1234560", "PXLU1243560") == 1
+    assert pistology.quay.apart("PXLU1234560", "PXLU123456") == 1 && pistology.quay.apart("PXLU1234560", "PXL1234560") == 1 && pistology.quay.apart("PXLU1234560", "PXLU12345601") == 1
+    assert pistology.quay.apart("PXLU1234560", "PXLU1239960") == 2 && pistology.quay.apart("PXLU1234560", "NORU7654321") == 9 && pistology.quay.apart("", "ABC") == 9
+    for s in ["0380482", "380482", "38 04 82", "38-04-82", "38 4 82 "] { assert pistology.quay.cell_of(s) == "0380482" }
+    assert pistology.quay.cell_of("B012A07") == "" && pistology.quay.cell_of("") == ""
+}
+
+test "a tally is held against the plan" {
+    let ids: Vec<str> = []
+    for i in 0..8 { ids.push(pistology.sample.unit_id("PXLU", 100000 + i * 12345)) }
+    let list: Vec<pistology.quay.Due> = []
+    for i in 0..8 {
+        let u = pistology.Unit { id: ids[i].clone(), bay: 2, row: i, tier: 82 }
+        pistology.baplie.apply_iso(mut u, "45G1")
+        list.push(pistology.quay.Due { does: if i < 7 { "DIS" } else { "LOA" }, unit: move u })
+    }
+    list.push(pistology.quay.Due { does: "DIS", unit: pistology.Unit {} })
+    let rows: Vec<pistology.quay.Tallied> = []
+    for i in 0..5 { rows.push(pistology.quay.Tallied { row: i + 2, id: ids[i].clone(), ship: "Atlas", iso: "45G0" }) }
+    rows[0].iso = "22G1"
+    rows[1].cell = "0010182"
+    rows[2].cell = "0060282"
+    rows[3].damage = "Porte"
+    rows[4].full = "V"
+    // A slip, a stranger, the same one again, one for loading noted as discharged, and another ship's.
+    rows.push(pistology.quay.Tallied { row: 7, id: "${ids[5][0..5].clone()}${ids[5][6..7].clone()}${ids[5][5..6].clone()}${ids[5][7..11].clone()}", ship: "ATLAS", does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 8, id: pistology.sample.unit_id("NORU", 5), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 9, id: ids[4].clone(), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 10, id: ids[7].clone(), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 11, id: ids[6].clone(), ship: "Other", does: "DIS" })
+    let q = pistology.quay.Quay {}
+    pistology.quay.compare(mut q, rows, "ATLAS", list.clone())
+    let got: str = ""
+    for g in q.gaps { got = "$got${g.code[6..g.code.len()].clone()}:${if g.id.is_empty() { "-" } else { g.id.clone() }} " }
+    assert got == "EXTRA:- SIDE:${ids[7]} MISSING:${ids[6]} NUMBER:${ids[5]} TWICE:${ids[4]} TYPE:${ids[0]} TYPE:${ids[4]} CELL:${ids[2]} DAMAGE:${ids[3]} "
+    assert q.discharge.planned == 7 && q.discharge.found == 6 && q.discharge.rows == 9 && q.load.planned == 1 && q.load.rows == 0 && q.unnumbered == 1
+    // A file that names the ship another way still goes to it.
+    let r = pistology.quay.Quay {}
+    pistology.quay.compare(mut r, rows, "V7AB3", move list)
+    assert r.discharge.found == 6
+}
+
+test "the made-up quay reads back from Excel and the yard leaves it alone" {
+    let s = pistology.sample.quay()
+    let book = pistology.stock.workbook_with([], [], [], pistology.flow.Flow {}, s)
+    let back = pistology.quay.read(book)
+    assert back.error.is_empty() && back.findings.is_empty() && back.stops.len() == s.stops.len() && back.tally.len() == s.tally.len()
+    for i in 0..s.stops.len() { assert std.json.encode(back.stops[i]) == std.json.encode(s.stops[i]) }
+    for i in 0..s.tally.len() {
+        let a = s.tally[i].clone()
+        let b = back.tally[i].clone()
+        assert "${a.day}${a.shift}${a.ship}${a.does}${a.id}${a.iso}${a.full}${a.seal}${a.cell}${a.damage}" == "${b.day}${b.shift}${b.ship}${b.does}${b.id}${b.iso}${b.full}${b.seal}${b.cell}${b.damage}"
+    }
+    assert pistology.stock.open(book).error == "This workbook lists no containers."
+    // A yard's stock is no tally.
+    let y = pistology.sample.yard()
+    assert pistology.quay.read(pistology.stock.workbook(y.containers, y.operations, y.visits)).tally.is_empty()
+    let q = pistology.quay.open([], std.bytes.of_str(pistology.sample.baplie(0)), [])
+    let n: Map<str, u64> = Map.new()
+    for g in q.gaps { n.insert(g.code.clone(), (n.get_cloned(g.code) ?? 0) + 1) }
+    assert q.sample && q.discharge.rows == 0 && q.load.found + (n.get_cloned("TALLY_MISSING") ?? 0) == q.load.planned
+    assert (n.get_cloned("TALLY_NUMBER") ?? 0) == 2 && (n.get_cloned("TALLY_EXTRA") ?? 0) == 1 && (n.get_cloned("TALLY_TWICE") ?? 0) == 1 && (n.get_cloned("TALLY_DAMAGE") ?? 0) >= 4
+    let f = pistology.quay.open([], std.bytes.of_str(pistology.sample.visitor(0)), std.bytes.of_str(pistology.sample.movins()))
+    assert f.discharge.found > 0 && f.discharge.found + 3 >= f.discharge.planned && f.load.found * 3 > f.load.planned && f.load.found * 3 < f.load.planned * 2
 }

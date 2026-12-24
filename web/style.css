@@ -105,7 +105,7 @@ a{color:var(--info)}
 .note.warn{color:var(--warn)}
 aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #tabs{display:flex;border-bottom:1px solid var(--line);flex:none;overflow-x:auto}
-#tabs button{flex:1 0 auto;border:0;border-radius:0;background:none;padding:0 3px;min-height:42px;color:var(--soft)}
+#tabs button{flex:1 0 auto;border:0;border-radius:0;background:none;padding:0 2px;min-height:42px;font-size:13px;color:var(--soft)}
 #tabs [aria-selected=true]{color:var(--ink);box-shadow:inset 0 -3px var(--mark)}
 #panel{flex:1;overflow:auto;padding:14px 16px}
 #unit{padding:12px 16px;border-bottom:1px solid var(--line);flex:none;max-height:46%;overflow:auto}
@@ -152,7 +152,7 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 #voyage .shift{display:flex;flex-direction:column;justify-content:center;padding-right:4px}
 #voyage .shift button{min-height:24px;width:26px;padding:0;border:0;background:none;color:var(--soft)}
 .drop #stage::after{content:attr(data-drop);position:absolute;inset:12px;border:2px dashed var(--mark);background:var(--veil);display:grid;place-items:center;font-size:24px;z-index:5}
-@media(max-width:1100px) and (min-width:801px){#tabs button{font-size:13px;padding:0 2px}}
+@media(max-width:1100px) and (min-width:801px){#tabs{flex-wrap:wrap}#tabs button{min-height:34px;padding:0 6px}}
 @media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) 330px}#figures div:nth-child(n+4){display:none}header{flex-wrap:wrap}}
 @media(max-width:800px){#log .body>dl{grid-template-columns:auto 1fr}#log .top input{flex:1 1 100%;order:3}#log .top select{flex:1;order:4}html,body{height:auto}body{overflow:auto;display:block}main{display:block}#stage{height:62vh;min-height:380px}aside{border:0}#panel{overflow:visible}nav{flex-wrap:wrap}#find{order:3;flex:1}#q{width:100%}button,select,input{min-height:42px}input,select{font-size:16px}footer{display:block}#figures{border:0;border-bottom:1px solid var(--line)}#colours{left:0;right:0;top:0;width:auto;border-width:0 0 1px;border-radius:0;max-height:none}#colours label{display:none}#legend{display:flex;overflow-x:auto}#legend button,#legend button[aria-pressed]{width:auto;flex:none;gap:5px;padding:0 9px 0 0}#unit{max-height:none}}
 .keys .sw{box-shadow:0 0 0 1px var(--line)}
@@ -183,3 +183,16 @@ footer{grid-row:4;background:var(--panel);border-top:1px solid var(--line);displ
 .plans .on td{font-weight:600}
 .plans small{display:block;color:var(--soft)}
 #panel summary{cursor:pointer;padding:6px 0}
+.lost{display:grid;grid-template-columns:9.5em 1fr 7.6em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.lost div{height:10px;background:var(--raise);border-radius:0 4px 4px 0}
+.lost i{display:block;height:100%;min-width:2px;background:#338ced;border-radius:0 4px 4px 0}
+.lost span:last-child{text-align:right;color:var(--soft);font-variant-numeric:tabular-nums}
+.stopped{padding:5px 0;font-size:14px}
+.stopped small,.papers small{display:block;color:var(--soft);font-size:13px}
+.moments{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-bottom:10px}
+.moments label{font-size:13px;color:var(--soft)}
+.moments input{display:block;width:100%}
+.papers td{vertical-align:top;padding:6px 8px 6px 0}
+.papers td:last-child{width:42%}
+.papers .past{color:var(--soft)}
+#panel .part{margin-top:26px}

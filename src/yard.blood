@@ -54,7 +54,7 @@ pub fn zones() -> Vec<Zone> {
         Zone { code: "Magasin C", use: "Carton store", kind: .Building, north: 19.0, south: 139.0, near: 157.0, far: 214.0 },
         Zone { code: "Atelier", use: "Maintenance workshop", kind: .Building, north: 303.0, south: 369.0, near: 260.0, far: 300.0 },
         Zone { code: "EXP", use: "Operations office", kind: .Building, north: 220.0, south: 276.0, near: 270.0, far: 302.0 },
-        Zone { code: "Station gasoil", use: "Fuel station", kind: .Service, north: 204.0, south: 226.0, near: 217.0, far: 236.0 },
+        Zone { code: "Gasoil", use: "Fuel station", kind: .Service, north: 204.0, south: 226.0, near: 217.0, far: 236.0 },
         Zone { code: "Lavage", use: "Washing area", kind: .Service, north: 272.0, south: 292.0, near: 214.0, far: 240.0 },
     ]
 }

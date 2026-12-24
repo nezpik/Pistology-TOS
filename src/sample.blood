@@ -473,3 +473,61 @@ priv fn appointments(mut y: pistology.stock.Yard) {
     y.flow.incidents.push(pistology.flow.Incident { what: "tos", from: (now + 14 * 60) * 60, to: (now + 14 * 60 + 40) * 60 })
     y.visits.sort_by { a, b => a.at.cmp(b.at) }
 }
+
+const DAMAGES: [str; 6] = ["Porte droite enfoncée", "Scellé absent", "Trou au toit, bâche posée", "Montant arrière gauche tordu", "Plancher taché", "Panneau latéral bosselé"]
+
+/// `seed` is the ship, `least` and `most` the shifts it is worked in, counted from the first of 23 December.
+priv fn tallied(mut out: Vec<pistology.quay.Tallied>, list: Vec<pistology.Unit>, does: str, ship: str, seed: u64, first: u64, shifts: u64) {
+    let dice = Dice { s: seed }
+    let n = list.len()
+    for i in 0..n {
+        let u = list[i].clone()
+        // Three left out, two with a slip in the number, one with another size, one stowed elsewhere.
+        if i % (n / 3) == n / 7 { continue }
+        let k = first + i * shifts / n
+        let t = pistology.quay.Tallied { day: "2026-12-${23 + k / 3}", shift: (k % 3 + 1).to_i64(), ship: ship.clone(), does: does.clone(), id: u.id.clone(), iso: u.iso.clone(), full: if u.full { "P" } else { "V" }, cell: u.cell() }
+        if u.full { t.seal = "SC${100000 + dice.roll(899999)}" }
+        if i == n / 5 { t.id = "${u.id[0..6].clone()}${u.id[7..8].clone()}${u.id[6..7].clone()}${u.id[8..11].clone()}" }
+        if i == n / 4 { t.id = "${u.id[0..9].clone()}${(u.id.byte(9) - '0' + 3) % 10}${u.id[10..11].clone()}" }
+        if i == n / 2 { t.iso = if u.feet == 20 { "42G1" } else { "22G1" } }
+        if i == n * 2 / 5 && u.tier > 4 { t.cell = pistology.cell_name(u.bay, u.row, u.tier - 2) }
+        if i % (n / 5) == n / 9 { t.damage = DAMAGES[(i / (n / 5) + seed) % 6].clone() }
+        out.push(t.clone())
+        if i == n * 3 / 5 { out.push(t.clone()) }
+        if i == n * 2 / 3 { out.push(pistology.quay.Tallied { id: unit_id("NORU", 610000 + seed), cell: "", damage: "", ..t.clone() }) }
+    }
+}
+
+/// Made-up lists of the quay: the first ship tallied on departure, the first feeder halfway through its
+/// loading, and the stops of three days.
+pub fn quay() -> pistology.quay.Sheets {
+    let s = pistology.quay.Sheets {}
+    let main = main_trip()
+    let units = cargo(main)
+    plant_faults(mut units)
+    tallied(mut s.tally, units, "LOA", main.vessel, 3, 0, 5)
+    let feeder = visitor_trip(0)
+    let off: Vec<pistology.Unit> = []
+    for u in cargo(feeder) { if u.pod == "MAAGA" { off.push(u.clone()) } }
+    tallied(mut s.tally, off, "DIS", feeder.vessel, 5, 4, 1)
+    let on: Vec<pistology.Unit> = []
+    try { for o in pistology.baplie.parse_orders(std.bytes.of_str(movins()))?.orders { if o.does == "LOA" && !o.unit.id.is_empty() { on.push(o.unit.clone()) } } } catch { pistology.baplie.NotBaplie { why } => {} }
+    let half: Vec<pistology.Unit> = []
+    for i in 0..on.len() / 2 { half.push(on[i].clone()) }
+    tallied(mut s.tally, half, "LOA", feeder.vessel, 7, 5, 1)
+    // As they stand in the workbook, under its headings.
+    for i in 0..s.tally.len() { s.tally[i].row = i + 2 }
+
+    let ships = [main.vessel.clone(), feeder.vessel.clone(), visitor_trip(1).vessel.clone()]
+    let dice = Dice { s: 5 }
+    let last: u64 = 9
+    for i in 0..27 {
+        let k = dice.roll(9)
+        if k == last { k = (k + 4) % 9 }
+        last = k
+        let who: u64 = i / 9
+        s.stops.push(pistology.quay.Stop { day: "2026-12-${21 + i / 9}", shift: ((i % 9) / 3 + 1).to_i64(), ship: ships[who].clone(), does: if dice.roll(2) == 0 { "DIS" } else { "LOA" }, cause: pistology.quay.CAUSES[k].0.clone(), minutes: (10 + dice.roll(9) * 5).to_i64() })
+    }
+    s.stops.push(pistology.quay.Stop { day: "2026-12-23", shift: 2, ship: ships[0].clone(), does: "LOA", cause: "other", minutes: 35, note: "Vent fort" })
+    move s
+}

@@ -144,7 +144,7 @@ pub struct Scene {
     pub indexes: Vec<u64> = []
     /// x, y, z, length, height, width, r, g, b, 3 each: cranes, yard stacks, fenders.
     pub boxes: Vec<f64> = []
-    /// The quay cranes' booms, up while Quai Nord is empty and down over a ship.
+    /// The quay cranes' booms, up while berths 12 to 14 are empty and down over a ship.
     pub up: Vec<f64> = []
     pub down: Vec<f64> = []
     pub labels: Vec<Label> = []
@@ -161,7 +161,9 @@ pub struct Stop { pub x: f64, pub z: f64, pub ahead_x: f64, pub ahead_z: f64 }
 /// The places a truck goes through, each list from its head.
 @derive(std.Json)
 pub struct Lanes {
-    /// The first is at the taxation office.
+    /// Beside the taxation office.
+    pub office: Vec<Stop> = []
+    /// From the entrance back, past the office.
     pub line: Vec<Stop> = []
     /// Where trucks stand once the line is full: beside it, then two abreast down the port road.
     pub tail: Vec<Stop> = []
@@ -194,6 +196,9 @@ const PLAN_AMBER: f64 = 14.0
 const PLAN_GREY: f64 = 15.0
 const PLAN_SLATE: f64 = 16.0
 const PLAN_WHITE: f64 = 17.0
+/// A bulk carrier's cargo and hatch covers.
+const GRAIN: f64 = 118.0
+const COVER: f64 = 119.0
 
 /// From the map to the scene: `o` is the scene's origin, `ahead` its x axis.
 @derive(Copy)
@@ -446,11 +451,14 @@ const STEEL: [f64; 3] = [0.78, 0.83, 0.85]
 const BLUE: [f64; 3] = [0.2, 0.42, 0.62]
 const DARK: [f64; 3] = [0.1, 0.11, 0.12]
 
-/// Two quay cranes. Marsa Maroc lists two 40 t gantries; where they stand is made up.
+/// Where the two quay cranes stand along the east quay. Either reaches a ship at berths 12 to 14.
+const GANTRIES: [f64; 2] = [180.0, 245.0]
+
+/// The two 40 t gantries Marsa Maroc lists, on the quay the yard is behind. Where along it is made up.
 priv fn Scene.terminal(mut s: Scene, q: Pose) {
-    let on = quay(1)
+    let on = quay(YARD)
     let y = QUAY_TOP
-    for c in [205.0f64, 292.0] {
+    for c in GANTRIES {
         for along in [-9.0f64, 9.0] {
             for t in [3.5f64, 21.5] { s.block(q, on, c + along, t, y, [1.3, 31.0, 1.3], BLUE) }
             s.block(q, on, c + along, 12.5, y + 12.0, [1.0, 1.5, 18.0], BLUE)
@@ -464,11 +472,11 @@ priv fn Scene.terminal(mut s: Scene, q: Pose) {
         s.block(q, on, c, 26.0, y + 32.8, [7.0, 4.0, 9.0], STEEL)
     }
     let still = s.boxes.len()
-    for c in [205.0f64, 292.0] {
+    for c in GANTRIES {
         for along in [-2.5f64, 2.5] { s.block(q, on, c + along, 2.2, y + 33.0, [0.9, 38.0, 1.8], BLUE) }
     }
     let raised = s.boxes.len()
-    for c in [205.0f64, 292.0] {
+    for c in GANTRIES {
         for along in [-2.5f64, 2.5] { s.block(q, on, c + along, -16.5, y + 31.0, [0.9, 1.8, 39.0], BLUE) }
         s.block(q, on, c, -9.0, y + 32.8, [5.0, 1.4, 5.0], STEEL)
         s.block(q, on, c + 4.0, -7.0, y + 28.0, [2.0, 2.4, 2.4], STEEL)
@@ -498,6 +506,24 @@ priv fn Scene.gallery(mut s: Scene, q: Pose, a: P, ya: f64, b: P, yb: f64) {
     s.quad(q, [go(a, r, h), go(b, r, h), go(b, r, 0.0 - h), go(a, r, 0.0 - h)], [ya + tall, yb + tall, yb + tall, ya + tall], up, 1.0, ROOF)
     s.quad(q, [go(b, r, h), go(a, r, h), go(a, r, 0.0 - h), go(b, r, 0.0 - h)], [yb, ya, ya, yb], up, -1.0, WALL)
 }
+
+/// What hangs from a wheeled crane, `out` metres off the quay: down in a hold, or up under the jib.
+priv fn Scene.grab(mut s: Scene, q: Pose, on: Quay, at: f64, out: f64, down: bool) {
+    let low: f64 = if down { 9.5 } else { 34.0 }
+    s.block(q, on, at, 0.0 - out, low + 3.0, [0.5, QUAY_TOP + 38.5 - low, 0.5], DARK)
+    s.block(q, on, at, 0.0 - out, low, [4.4, 3.0, 3.2], DARK)
+}
+
+/// A hopper on the quay, filling a lorry.
+priv fn Scene.hopper(mut s: Scene, q: Pose, on: Quay, at: f64, load: [f64; 3]) {
+    for along in [-3.6f64, 3.6] { for t in [3.4f64, 10.6] { s.block(q, on, at + along, t, QUAY_TOP, [0.5, 9.5, 0.5], STEEL) } }
+    for part in [(9.5f64, 9.0f64, 3.0f64), (7.2, 5.6, 2.3), (5.2, 2.6, 2.0)] { s.block(q, on, at, 7.0, QUAY_TOP + part.0, [part.1, part.2, part.1], AMBER) }
+    s.block(q, on, at, 7.0, QUAY_TOP + 1.0, [6.4, 2.2, 2.5], load)
+    s.block(q, on, at - 4.6, 7.0, QUAY_TOP + 0.5, [2.2, 2.9, 2.5], BLUE)
+}
+
+/// Where the two grain unloaders stand along the west quay.
+const UNLOADERS: [f64; 2] = [112.0, 208.0]
 
 /// `working` lowers the unloaders' arms into the bulk carrier drawn alongside.
 priv fn Scene.grain(mut s: Scene, q: Pose, working: bool) {
@@ -539,7 +565,7 @@ priv fn Scene.grain(mut s: Scene, q: Pose, working: bool) {
     for t in [44.0f64, 60.0] { s.block(q, on, foot, t, y, [1.2, 13.0 + (t - 28.0) * 0.242, 1.2], STEEL) }
 
     // Two travelling unloaders of 600 t/h.
-    for at in [112.0f64, 208.0] {
+    for at in UNLOADERS {
         for along in [-6.5f64, 6.5] {
             for t in [4.0f64, 18.0] { s.block(q, on, at + along, t, y, [1.1, 21.0, 1.1], AMBER) }
             s.block(q, on, at + along, 11.0, y + 12.0, [0.9, 1.2, 14.0], AMBER)
@@ -554,6 +580,9 @@ priv fn Scene.grain(mut s: Scene, q: Pose, working: bool) {
             s.block(q, on, at, 1.8, y + 22.0, [2.4, 22.0, 2.4], AMBER)
         }
     }
+    s.grab(q, on, GRAB, 19.5, working)
+    s.hopper(q, on, 221.0, [0.84, 0.67, 0.32])
+
     let p = q.put(c.at)
     s.sights.push(Label { id: "silo", name: "Grain silo", x: pistology.round2(p.x), y: top + 16.0, z: pistology.round2(p.y) })
 }
@@ -686,10 +715,12 @@ priv fn Scene.yard(mut s: Scene, q: Pose) {
         s.straddle(q, r.from + 1.5 * (r.to - r.from) / pistology.yard.places(z).to_f64(), r.near + (c.1.to_f64() + 0.5) * (r.far - r.near) / z.rows.to_f64(), c.2)
     }
     s.straddle(q, 440.0, 24.0, 3.0)
-    // The yard is closed: a fence at both ends and along the port road, with a gap at each road.
-    let fence: [(f64, f64, f64, f64); 9] = [
+    // The yard is closed: a fence at both ends and along the port road, with a gap at each road. It passes behind
+    // the taxation office.
+    let fence: [(f64, f64, f64, f64); 13] = [
         (765.0, 42.0, 765.0, 138.5), (765.0, 149.0, 765.0, 154.0), (794.0, 224.0, 794.0, 225.5), (780.0, 235.0, 780.0, 296.0),
-        (780.0, 296.0, 761.0, 304.5), (761.0, 304.5, 188.0, 304.5), (174.0, 304.5, 22.0, 304.5), (22.0, 304.5, 22.0, 140.0), (22.0, 140.0, 100.0, 45.0),
+        (780.0, 296.0, 761.0, 304.5), (761.0, 304.5, 578.5, 304.5), (578.5, 304.5, 578.5, 291.0),
+        (578.5, 291.0, 546.0, 291.0), (546.0, 291.0, 546.0, 304.5), (546.0, 304.5, 188.0, 304.5), (174.0, 304.5, 22.0, 304.5), (22.0, 304.5, 22.0, 140.0), (22.0, 140.0, 100.0, 45.0),
     ]
     for shut in [(794.0f64, 230.2f64, 0.25f64, 9.0f64), (181.0, 304.5, 13.0, 0.25)] { s.block(q, on, shut.0, shut.1, y + 1.0, [shut.2, 0.25, shut.3], AMBER) }
     for f in fence {
@@ -720,17 +751,18 @@ priv fn long_road(inland: f64) -> f64 {
     if inland > -187.0 { -312.0 - (inland + 187.0) / 268.0 } else if inland > -399.0 { -309.0 - (inland + 399.0) / 70.7 } else if inland > -493.0 { -313.0 + (inland + 493.0) / 23.5 } else { -310.0 - (inland + 544.0) / 17.0 }
 }
 
-/// Trucks come up the long port road to the taxation office, just before the four tanks, then follow it
+/// Trucks come up the long port road to the taxation office, next to RV1 and just before the four tanks, then follow it
 /// round to the head of the yard's main road, where the police and an agent check them in at the entrance of the
-/// restricted zone. The map names neither: both are placed from local knowledge. Their sizes and
+/// restricted zone. The line starts there. The map names neither: both are placed from local knowledge. Their sizes and
 /// the lanes by the interchange are made up.
 priv fn Scene.trucks(mut s: Scene, q: Pose) {
     let on = quay(1)
     let y = QUAY_TOP
-    s.paint(q, on, pistology.yard.Rect { from: -346.0, to: -316.5, near: -36.0, far: -2.0 }, 0.2, ROAD)
-    s.raise(q, [on.spot(-341.0, -32.0), on.spot(-341.0, -6.0), on.spot(-327.0, -6.0), on.spot(-327.0, -32.0)], y, y + 4.5, WALL, PLAN_AMBER)
-    for i in 0..5 { s.block(q, on, -326.9, -29.0 + i.to_f64() * 5.0, y + 1.2, [0.3, 1.6, 3.0], DARK) }
-    s.block(q, on, -324.6, -19.0, y + 3.2, [4.6, 0.3, 26.0], STEEL)
+    // The office is on the left of the road as trucks come up, next to RV1.
+    s.paint(q, on, pistology.yard.Rect { from: -308.5, to: -291.5, near: -122.0, far: -87.0 }, 0.2, ROAD)
+    s.raise(q, [on.spot(-302.5, -118.0), on.spot(-302.5, -92.0), on.spot(-292.5, -92.0), on.spot(-292.5, -118.0)], y, y + 4.5, WALL, PLAN_AMBER)
+    for i in 0..5 { s.block(q, on, -302.6, -115.0 + i.to_f64() * 5.0, y + 1.2, [0.3, 1.6, 3.0], DARK) }
+    s.block(q, on, -304.8, -105.0, y + 3.4, [4.6, 0.3, 26.0], STEEL)
     let park = quay(YARD)
     // The entrance: the police, the agent who checks trucks in, and the barrier.
     s.paint(q, park, pistology.yard.Rect { from: 768.0, to: 798.0, near: 129.0, far: 138.5 }, 0.2, ROAD)
@@ -743,20 +775,15 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
     s.block(q, park, 765.0, 137.4, y, [0.3, 5.0, 0.3], STEEL)
     let l = Lanes { y }
     let south = P { x: -1.0, y: 0.0 }
-    // On the right of the road, from the office back, clear of the crossings.
-    for run in [(-18.0f64, 1u64), (-58.0, 5), (-170.0, 8), (-331.0, 4), (-420.0, 3), (-507.0, 2), (-557.0, 2)] {
-        for i in 0..run.1 {
-            let t = run.0 - i.to_f64() * 17.5
-            l.line.push(stop(q, on, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
-        }
+    // Beside the office, for the trucks whose papers are being done.
+    for i in 0..3 {
+        let t = -105.0 - i.to_f64() * 17.5
+        l.office.push(stop(q, on, long_road(t) - 1.8, t, P { x: 0.0, y: 1.0 }))
     }
-    for i in 0..27 {
-        let t = -18.0 - i.to_f64() * 17.5
-        l.tail.push(stop(q, on, long_road(t) + 1.8, t, P { x: 0.0, y: 1.0 }))
-    }
-    // The port road from its junction to the south, from the map.
-    let way: [(f64, f64); 29] = [(-313.3, -492.7), (-473.6, -553.4), (-490.2, -565.5), (-604.3, -716.8), (-620.2, -743.7), (-631.8, -789.1), (-632.1, -809.6), (-591.8, -920.5), (-576.0, -1015.6), (-574.9, -1052.9), (-579.3, -1090.4), (-588.6, -1114.3), (-601.6, -1136.6), (-622.1, -1159.2), (-637.0, -1146.6), (-653.4, -1142.6), (-691.1, -1151.2), (-772.4, -1211.9), (-779.3, -1222.6), (-786.5, -1257.1), (-792.5, -1267.2), (-857.0, -1316.9), (-902.0, -1359.3), (-934.1, -1383.5), (-949.4, -1408.5), (-986.1, -1506.0), (-1004.8, -1528.4), (-1023.0, -1536.7), (-1333.2, -1626.3)]
-    let left = 14.0
+    // The line stops at the entrance. From there back, from the map: round RV1, along the long road past the
+    // office, and from its junction down the port road to the south.
+    let way: [(f64, f64); 38] = [(-151.0, 145.6), (-231.7, 141.7), (-245.1, 147.1), (-284.6, 141.8), (-299.3, 134.8), (-315.1, 112.0), (-312.9, 81.1), (-312.0, -187.0), (-309.0, -399.0), (-313.3, -492.7), (-473.6, -553.4), (-490.2, -565.5), (-604.3, -716.8), (-620.2, -743.7), (-631.8, -789.1), (-632.1, -809.6), (-591.8, -920.5), (-576.0, -1015.6), (-574.9, -1052.9), (-579.3, -1090.4), (-588.6, -1114.3), (-601.6, -1136.6), (-622.1, -1159.2), (-637.0, -1146.6), (-653.4, -1142.6), (-691.1, -1151.2), (-772.4, -1211.9), (-779.3, -1222.6), (-786.5, -1257.1), (-792.5, -1267.2), (-857.0, -1316.9), (-902.0, -1359.3), (-934.1, -1383.5), (-949.4, -1408.5), (-986.1, -1506.0), (-1004.8, -1528.4), (-1023.0, -1536.7), (-1333.2, -1626.3)]
+    let left: f64 = 9.0
     for i in 0..way.len() - 1 {
         let a = P { x: way[i].0, y: way[i].1 }
         let d = less(P { x: way[i + 1].0, y: way[i + 1].1 }, a)
@@ -765,10 +792,18 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
         while left < long {
             let p = go(a, back, left)
             for side in [1.8f64, -1.8] {
+                // On the right the places keep clear of the crossings and of the office's own.
+                let free = true
+                if side > 0.0 && p.x > -320.0 && p.x < -305.0 {
+                    if p.y < -88.0 && p.y > -157.0 { free = false }
+                    for c in [-45.5f64, -311.5, -401.0, -481.0] { if std.f64.abs(p.y - c) < 9.0 { free = false } }
+                }
+                if !free { continue }
                 let c = go(p, right(back), side)
-                l.tail.push(stop(q, on, c.x, c.y, P { x: 0.0 - back.x, y: 0.0 - back.y }))
+                let place = stop(q, on, c.x, c.y, P { x: 0.0 - back.x, y: 0.0 - back.y })
+                if side > 0.0 && l.line.len() < 25 { l.line.push(place) } else { l.tail.push(place) }
             }
-            left += 18.0
+            left += 17.5
         }
         left -= long
     }
@@ -790,12 +825,15 @@ priv fn Scene.trucks(mut s: Scene, q: Pose) {
         for m in [r.to - 1.9, r.from + 1.9] { bays.push(stop(q, park, m, (r.near + r.far) / 2.0, P { x: 0.0, y: 1.0 })) }
         l.at.push(move bays)
     }
-    for c in [("taxation", "Taxation office", 1u64, -334.0f64, -19.0f64), ("entrance", "Entrance: police and check-in", YARD, 779.0, 133.0)] {
+    for c in [("taxation", "Taxation office", 1u64, -297.5f64, -105.0f64), ("entrance", "Entrance: police and check-in", YARD, 779.0, 133.0)] {
         let p = q.put(quay(c.2).spot(c.3, c.4))
         s.sights.push(Label { id: c.0.clone(), name: c.1.clone(), x: pistology.round2(p.x), y: y + 8.0, z: pistology.round2(p.y) })
     }
     s.lanes = move l
 }
+
+/// Where the crane with a grab stands along the west quay.
+const GRAB: f64 = 233.0
 
 /// Fenders and bollards along the three quays, and wheeled cranes at the bulk berths.
 priv fn Scene.furniture(mut s: Scene, q: Pose) {
@@ -808,7 +846,7 @@ priv fn Scene.furniture(mut s: Scene, q: Pose) {
             m += 16.0
         }
     }
-    for c in [(0u64, 215.0f64), (0, 330.0), (2, 290.0)] {
+    for c in [(0u64, 330.0f64), (0, 420.0), (2, GRAB)] {
         let on = quay(c.0)
         let at = go(on.at, on.dir, c.1)
         let land = right(on.dir)
@@ -823,8 +861,11 @@ priv fn Scene.furniture(mut s: Scene, q: Pose) {
 priv fn Quay.spot(c: Quay, along: f64, aside: f64) -> P { go(go(c.at, c.dir, along), right(c.dir), aside) }
 priv fn Quay.slab(c: Quay, a: f64, z: f64, w: f64) -> Vec<P> { [c.spot(a, w), c.spot(z, w), c.spot(z, 0.0 - w), c.spot(a, 0.0 - w)] }
 
-/// Another vessel to scale, in grey. Only its length and beam are real.
-priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, beam: f64, boxes: bool) {
+/// What a bulk carrier has: its holds, none for a container ship, and the places on the quay whose holds are open.
+priv struct Bulk { holds: u64 = 0, open: Vec<f64> = [] }
+
+/// Another vessel to scale, in grey, with containers or as a bulk carrier. Only its length and beam are real.
+priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, beam: f64, bulk: Bulk) {
     let c = Quay { at: go(go(on.at, on.dir, mid), right(on.dir), 0.0 - beam / 2.0 - FENDER), dir: on.dir, length: loa }
     let h = loa / 2.0
     let b = beam / 2.0
@@ -835,10 +876,24 @@ priv fn Scene.neighbour(mut s: Scene, q: Pose, on: Quay, mid: f64, loa: f64, bea
     ]
     s.raise(q, ring, -6.0, 6.5, HULL, HULL)
     let d = Dice { s: loa.to_u64() }
-    s.raise(q, c.slab(0.0 - h * 0.84, 0.0 - h * 0.84 + 13.0, b * 0.8), 6.5, 31.0, HOUSE, HOUSE)
-    let m = 0.0 - h * 0.84 + 15.0
+    let long = std.f64.min(13.0, loa * 0.1)
+    s.raise(q, c.slab(0.0 - h * 0.84, 0.0 - h * 0.84 + long, b * 0.8), 6.5, std.f64.min(31.0, 8.0 + loa * 0.11), HOUSE, HOUSE)
+    let m = 0.0 - h * 0.84 + long + 2.0
+    if bulk.holds > 0 {
+        let pitch = (h * 0.7 - m) / bulk.holds.to_f64()
+        for i in 0..bulk.holds {
+            let from = m + i.to_f64() * pitch
+            let open = false
+            for at in bulk.open { if at - mid >= from && at - mid < from + pitch { open = true } }
+            s.raise(q, c.slab(from, from + pitch - 5.0, b * 0.62), 6.5, if open { 8.4 } else { 9.0 }, CARGO, if open { CARGO } else { COVER })
+            if open { s.raise(q, c.slab(from + 1.2, from + pitch - 6.2, b * 0.62 - 1.2), 8.4, 8.6, GRAIN, GRAIN) }
+        }
+        let p = q.put(c.spot(0.0 - h * 0.65, 0.0))
+        s.sights.push(Label { id: "grain", name: "Grain carrier", x: pistology.round2(p.x), y: 34.0, z: pistology.round2(p.y) })
+        return
+    }
     while m + 12.2 < h * 0.7 {
-        s.raise(q, c.slab(m, m + 12.2, b * 0.96), 7.5, if boxes { 7.5 + 2.6 * (1 + d.roll(4)).to_f64() } else { 8.6 }, CARGO, CARGO)
+        s.raise(q, c.slab(m, m + 12.2, b * 0.96), 7.5, 7.5 + 2.6 * (1 + d.roll(4)).to_f64(), CARGO, CARGO)
         m += 14.0
     }
 }
@@ -865,8 +920,8 @@ pub fn mooring(b: Berth, mid: f64, loa: f64, beam: f64, freeboard: f64) -> Scene
     move s
 }
 
-/// The port itself. `alone` is the berth of the only ship there: three ships that called in 2026 then
-/// lie at the other quays. Any number above the last berth leaves the quays free.
+/// The port itself. `alone` is the berth of the only ship there: ships that called in 2026 then lie
+/// at the other places. Any number above the last berth leaves the quays free.
 pub fn scene(alone: u64) -> Scene {
     let all = berths()
     let q = frame()
@@ -880,9 +935,9 @@ pub fn scene(alone: u64) -> Scene {
     s.trucks(q)
     // MSC Olia, CMA CGM Dakhla and Pan Topaz.
     if alone < all.len() {
-        if alone != 0 { s.neighbour(q, quay(1), 249.0, 231.0, 32.0, true) }
-        if alone != 1 { s.neighbour(q, quay(0), 100.0, 152.0, 24.0, true) }
-        if alone != 3 { s.neighbour(q, quay(2), 160.0, 230.0, 32.0, false) }
+        if alone != 0 { s.neighbour(q, quay(1), 249.0, 231.0, 32.0, Bulk {}) }
+        if alone != 1 { s.neighbour(q, quay(0), 100.0, 152.0, 24.0, Bulk {}) }
+        if alone != 3 { s.neighbour(q, quay(2), 160.0, 230.0, 32.0, Bulk { holds: 7, open: [UNLOADERS[0], UNLOADERS[1], GRAB] }) }
     }
     for c in all {
         let on = quay(c.quay)

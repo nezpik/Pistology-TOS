@@ -81,6 +81,11 @@ pub fn yard(book: [u8], visits: [u8], mut out: [u8]) -> u32 {
     put(std.json.encode(if book.is_empty() { pistology.sample.yard() } else if visits.is_empty() { pistology.stock.open(book) } else { pistology.stock.open_both(book, visits) }), mut out)
 }
 
+/// The quay's tally and stops in a workbook, or the made-up ones when it is empty, and how the tally differs
+/// from a plan and its MOVINS. Both of those may be empty.
+@export("bv_quay")
+pub fn quay(book: [u8], edi: [u8], movins: [u8], mut out: [u8]) -> u32 { put(std.json.encode(pistology.quay.open(book, edi, movins)), mut out) }
+
 /// The Excel model to fill in, as bytes.
 @export("bv_model")
 pub fn model(mut out: [u8]) -> u32 { put_bytes(pistology.stock.workbook([], [], []), mut out) }

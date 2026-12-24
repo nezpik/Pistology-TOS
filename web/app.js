@@ -46,6 +46,7 @@ const core = {
   },
   // A mark after a plate's Arabic letter keeps the digits that follow it on its right.
   yard: (book, visits = new Uint8Array(0)) => JSON.parse(core.text([book, visits], 'bv_yard').replace(/(\d[\s|/-]*[\u0621-\u064a]{1,2})(?=[\s|/-]*\d)/g, '$1\u200e')),
+  quay: (book, edi, movins) => JSON.parse(core.text([book, edi, movins], 'bv_quay')),
   open: (edi, ship, ports) => JSON.parse(core.text([edi, ship, enc(ports.join(','))], 'bv_open')),
   orders: (edi, ship, ports, movins, after) => JSON.parse(core.text([edi, ship, enc(ports.join(',')), movins], 'bv_orders', after ? 1 : 0)),
   movins: (a, b) => JSON.parse(core.text([a, b], 'bv_movins', Date.now() / 6e4 - new Date().getTimezoneOffset())),
@@ -193,7 +194,7 @@ function place() {
   const from = (x, z) => turnBy(x - me[0], z - me[1], -me[2]);
   fleet.forEach((f, i) => { const [x, z] = from(at[i][0], at[i][1]); f.gpu.pose = [x, L.draft - f.doc.layout.draft, z, at[i][2] - me[2]]; f.gpu.moored = moored(harbour.plan.ships[i], t); });
   const [x, z] = from(0, 0);
-  renderer.port = { pose: [x, L.draft - harbour.tide, z, -me[2]], tide: harbour.tide, working: harbour.plan.ships.some(s => s.berth === 0 && moored(s, t)) };
+  renderer.port = { pose: [x, L.draft - harbour.tide, z, -me[2]], tide: harbour.tide, working: harbour.plan.ships.some(s => s.berth === 1 && moored(s, t)) };
   if (follow) keepInView(at, me, t); else redraw();
 }
 // Frames every ship under way or alongside, seen from the sea. `follow` holds the point looked at and the distance, in the port's frame.
@@ -253,7 +254,7 @@ function play(on) {
 function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 // Goes to a landmark, seen from the water.
 function visit(l) {
-  if (l.id !== 'silo') { tab = 'trucks'; seeTrucks('line'); return; }
+  if (!['silo', 'grain'].includes(l.id)) { tab = 'trucks'; seeTrucks('line'); return; }
   const P = renderer.port.pose, [x, z] = turnBy(l.x, l.z, P[3]); ride = false; follow = null;
   Object.assign(cam, { yaw: 2.35 + P[3], pitch: .36, dist: 380 * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw();
 }
@@ -266,8 +267,12 @@ function placeNames(m) {
   };
   // The yard's names show from near enough to tell its parts apart.
   const plots = harbour.scene.yard.map(p => { const [x, z] = turnBy(p.x, p.z, P[3]); return [x + P[0], p.y + P[1], z + P[2]]; });
-  $('plots').hidden = plots.some(p => m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15] > 900);
-  if (!$('plots').hidden) plots.forEach((p, i) => put($('plots').children[i], p));
+  const reach = cam.pitch > .8 ? 1600 : 900; $('plots').hidden = plots.some(p => m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15] > reach);
+  // From above they show from farther. A name that would cover another gives way.
+  const names = []; if (!$('plots').hidden) plots.forEach((p, i) => {
+    const b = $('plots').children[i], [x, y] = put(b, p), half = 9 + b.textContent.length * 3.8; if (b.hidden) return;
+    if (names.some(o => Math.abs(o[0] - x) < o[2] + half && Math.abs(o[1] - y) < 22)) b.hidden = true; else names.push([x, y, half]);
+  });
   if (!show) return;
   // Ships close together get their names stacked.
   const seen = [];
@@ -308,7 +313,7 @@ function overYard(x, z, wide, deep, pitch) {
 // What stands there: an Excel workbook's containers, or a made-up day. `yardFile` is the workbook's name.
 let yard, yardFile = '';
 // The workbooks the stock and the appointments come from, null for the example.
-let books = { stock: null, visits: null }, visitsFile = '';
+let books = { stock: null, visits: null, quay: null }, visitsFile = '', quayFile = '';
 // The zone looked at, the level shown, the place picked as a number in the zone's `addresses`, the container picked, and what the colours tell.
 const park = { zone: -1, level: 0, at: -1, one: -1, by: 'full' };
 const FULL = [.78, .16, .16], FREE = '#ffb300';
@@ -459,7 +464,7 @@ function rushOf(day) { return fileTime(day) || yard.flow.tallies.find(x => x.pla
 function startTrucks() { const d = visitDays(); Object.assign(truck, { one: -1, q: '', phase: '', most: 60, plan: 'file', pace: 1, day: d[0] ?? 0 }); truck.now = d.length ? rushOf(d[0]) : 0; }
 // The trucks at that time, as boxes for the port's scene.
 function truckBoxes() {
-  const L = harbour.scene.lanes, out = [], desks = yard.flow.set.desks; truck.drawn = [];
+  const L = harbour.scene.lanes, out = []; truck.drawn = [];
   if (!yard.visits.some(v => v.steps.length)) return out;
   const at = { line: [], office: [], gate: [], wait0: [], wait1: [], park: [], exit: [] };
   yard.visits.forEach((v, i) => { if (v.with >= 0) return; const p = phase(v); if (p === 'wait') at['wait' + v.zone].push(i); else if (p === 'stuck' || p === 'ready') at.line.push(i); else if (at[p]) at[p].push(i); });
@@ -476,8 +481,8 @@ function truckBoxes() {
     const c = Math.abs(s.ahead_x), d = Math.abs(s.ahead_z), n = Math.min(c, d) < .05 ? 1 : 5;
     truck.drawn.push([i, ...[0, 1, -1, 2, -2].slice(0, n).map(k => [s.x + s.ahead_x * k * 16 / n, L.y + 2, s.z + s.ahead_z * k * 16 / n, c * 16 / n + d * 2.4, 4, d * 16 / n + c * 2.4])]);
   };
-  // The first places are the office's. When nobody is there the next in line has not moved up yet.
-  stand(at.office, L.line.slice(0, desks), 1); stand(at.line, [...L.line.slice(desks), ...L.tail], 0); stand(at.gate, L.entrance, 3); stand(at.wait0, L.wait[0], 4); stand(at.wait1, L.wait[1], 4); stand(at.exit, L.exit, 6);
+  // The line starts at the entrance. Only the trucks being taxed stand beside the office.
+  at.line.push(...at.office.sort(first(1)).splice(L.office.length)); stand(at.office, L.office, 1); stand(at.line, [...L.line, ...L.tail], 0); stand(at.gate, L.entrance, 3); stand(at.wait0, L.wait[0], 4); stand(at.wait1, L.wait[1], 4); stand(at.exit, L.exit, 6);
   for (const i of at.park) put(i, L.at[yard.visits[i].zone][yard.visits[i].place]);
   return out;
 }
@@ -518,7 +523,7 @@ function truckCard(i) {
     steps.length ? el('ol', { className: 'steps' }, ...steps.map(([at, text], k) => el('li', { className: truck.now >= at ? 'past' : '' }, el('button', { onclick: () => { setTruckTime(at); drawPanel(); } }, clockText(at)), el('span', {}, text)))) : null,
     el('div', { className: 'bar' }, box >= 0 && yard.containers[box].zone >= 0 ? el('button', { className: 'main', onclick: () => goTo(box) }, t('See the container')) : null, el('button', { onclick: () => { truck.one = -1; paintYard(); drawPanel(); redraw(); } }, t('Close'))));
 }
-const newBooks = () => { books = { stock: null, visits: null }; yard = core.yard(new Uint8Array(0)); yardFile = visitsFile = ''; startTrucks(); };
+const newBooks = () => { books = { ...books, stock: null, visits: null }; yard = core.yard(new Uint8Array(0)); yardFile = visitsFile = ''; startTrucks(); };
 function trucksPanel() {
   const days = visitDays(), some = yard.visits.length;
   const head = [el('div', { className: 'bar' }, el('h2', { className: 'whole' }, t('Truck appointments')), some ? el('button', { onclick: () => seeTrucks('line') }, t('See the line')) : null, some ? el('button', { onclick: () => seeTrucks('zones') }, t('See ZI1 and ZI2')) : null),
@@ -658,7 +663,7 @@ function drawUnit() {
 // ---- Panels ----
 function drawPanel() {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
-  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel, trucks: trucksPanel, ships: shipsPanel }[tab]()); if (tab === 'trucks') drawTruckList();
+  $('panel').replaceChildren(...{ checks: checksPanel, bay: bayPanel, weights: weightsPanel, changes: changesPanel, port: portPanel, trucks: trucksPanel, quay: quayPanel, ships: shipsPanel }[tab]()); if (tab === 'trucks') drawTruckList();
 }
 const openGroups = new Set();
 function checksPanel() {
@@ -675,11 +680,13 @@ const findingGroups = (groups, names, isOn, pick) => [...groups].map(([code, lis
   return d;
 });
 function saveChecks() {
-  // A leading =, +, - or @ would run as a formula in a spreadsheet.
-  const q = s => `"${String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
   const rows = [['level', 'check', 'finding', 'containers', 'cells'].map(h => t(h)), ...doc.findings.map(f => [lang === 'fr' ? t(LEVEL[f.level]).toLowerCase() : f.level, f.code, say(f.text), f.units.map(i => doc.units[i].id).filter(Boolean).join(' '), f.units.map(i => { const u = doc.units[i]; return String(u.bay).padStart(3, '0') + String(u.row).padStart(2, '0') + String(u.tier).padStart(2, '0'); }).join(' ')])];
-  // A French spreadsheet splits columns at semicolons.
-  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(lang === 'fr' ? ';' : ',')).join('\r\n')], { type: 'text/csv' })), download: `${t('checks')}-${doc.voyage || 'plan'}.csv`.replace(/[^\w.-]/g, '_') });
+  saveCsv(rows, `${t('checks')}-${doc.voyage || 'plan'}`);
+}
+function saveCsv(rows, name) {
+  // A leading =, +, - or @ would run as a formula in a spreadsheet, and a French one splits columns at semicolons.
+  const q = s => `"${String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(lang === 'fr' ? ';' : ',')).join('\r\n')], { type: 'text/csv' })), download: `${name}.csv`.replace(/[^\w.-]/g, '_') });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function bayPanel() {
@@ -758,6 +765,75 @@ function ordersPanel() {
     ...Object.entries(ORDERS).map(([k, [name]]) => [k, name, w.tasks.filter(o => o.does === k)]).filter(g => g[2].length).map(([k, name, list]) => { const id = 'MOVINS_' + k, d = el('details', { open: openGroups.has(id), ontoggle: () => d.open ? openGroups.add(id) : openGroups.delete(id) }, el('summary', {}, el('b', {}, t(name)), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300).map(row), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : null); return d; })].filter(Boolean);
 }
 
+// ---- Quay: tally, stops of work, documents ----
+const NONE = new Uint8Array(0);
+const TALLY = {
+  TALLY_EXTRA: 'Not in the plan', TALLY_SIDE: 'Wrong operation', TALLY_MISSING: 'Not tallied', TALLY_NUMBER: 'Number probably wrong', TALLY_TWICE: 'Tallied twice', TALLY_TYPE: 'Type differs', TALLY_CELL: 'Another cell', TALLY_DAMAGE: 'Damage and reserves',
+  QUAY_MINUTES: 'Minutes not readable', QUAY_DATE: 'Date not readable', QUAY_NO_ID: 'No container number',
+};
+const CAUSES = { twist: 'Twistlock boxes', sailing: 'Unberthing', crane: 'Crane breakdown', gantry: 'Crane move', setup: 'Crane set-up', tractor: 'Tractors late', straddle: 'Straddle carrier late', hatch: 'Hatch covers', start: 'Shift started late', other: 'Other' };
+const SIDES = { DIS: 'Discharge', LOA: 'Loading' };
+// The stops of one ship, or of all.
+const lost = { ship: '' };
+// The open workbook against the ship on screen. The made-up one only goes with the made-up ships.
+function quayNow() {
+  if (!books.quay && !isSample) return null;
+  const f = here(), was = f.quay; if (was && was.book === books.quay && was.edi === edi && was.job === job) return was.r;
+  const r = core.quay(books.quay ?? NONE, edi, job ?? NONE); f.quay = { book: books.quay, edi, job, r }; return r;
+}
+function quayPanel() {
+  const q = quayNow(), files = el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => ask('yard') }, t('Open Excel file')), el('button', { onclick: saveModel }, t('Excel model')), books.quay ? el('button', { onclick: () => { books.quay = null; quayFile = ''; lost.ship = ''; banner(); drawPanel(); } }, t('Close')) : null);
+  const head = [files, el('p', { className: 'note' }, !q ? t('Fill in the Pointage and Arrêts sheets of the Excel model: the containers tallied at the quay, and the stops of work with the minutes they cost.') : q.sample ? t('Example, made up. Open an Excel file with your own tally and stops.') : t`${quayFile}: ${num(q.rows)} containers tallied and ${num(q.stops.length)} stops of work.`)];
+  return [...head, ...(q ? [...tallyPart(q), ...stopsPart(q)] : []), ...papersPart()].filter(Boolean);
+}
+function tallyPart(q) {
+  if (!q.rows) return [];
+  const all = q.discharge.rows + q.load.rows, title = el('h2', { className: 'part' }, t`Tally of ${doc.vessel || t('Unnamed vessel')}`);
+  if (!all) return [title, el('p', { className: 'note' }, t`The tally has no container for this ship. It names ${q.ships.join(', ') || t('no ship')}.`), ...unread(q)];
+  const at = new Map(doc.units.map(u => [norm(u.id), u.i])), find = g => g.id ? at.get(norm(g.id)) ?? -1 : -1;
+  // Cargo to come off is only on show before the work, and cargo to load only after it.
+  const points = q.gaps.map(g => ({ ...g, units: find(g) >= 0 ? [find(g)] : g.id && job ? [-1] : [] }));
+  const go = g => { if (g.units[0] < 0) showWork(g.does === 'LOA'); const i = doc.units.findIndex(u => norm(u.id) === norm(g.id)); if (i >= 0) { flyTo([i]); select(i, [i]); } };
+  const side = (c, name) => c.planned || c.rows ? el('div', { className: 'lost' }, el('span', {}, t(name)), el('div', {}, line(c.planned ? c.found / c.planned : 0)), el('span', {}, c.rows ? t`${num(c.found)} of ${num(c.planned)}` : t`Not begun, ${num(c.planned)} due`)) : null;
+  title.className = ''; return [el('div', { className: 'bar part' }, title, el('button', { onclick: () => saveTally(q), disabled: !q.gaps.length }, t('Save CSV'))), side(q.discharge, 'Discharge'), side(q.load, 'Loading'),
+    el('p', { className: 'note' }, [t(job ? 'Compared with the orders of the MOVINS.' : 'Compared with the BAPLIE. With a MOVINS open, its orders are used.'), q.unnumbered && t`${num(q.unnumbered)} containers of the plan have no number and cannot be compared.`].filter(Boolean).join(' ')),
+    ...findingGroups(byCode(points), TALLY, g => selected >= 0 && g.units[0] === selected, go), points.length ? null : el('p', {}, t('The tally agrees with the plan.')), ...unread(q)];
+}
+const unread = q => q.findings.length ? [el('h3', {}, t('Rows not used')), ...findingGroups(byCode(q.findings), TALLY, () => false, () => {})] : [];
+const line = part => { const i = el('i'); i.style.width = Math.min(100, part * 100) + '%'; return i; };
+// The differential statement, one difference to a row.
+function saveTally(q) {
+  const rows = [['Mark', 'Number', 'Type', 'Full or empty', 'Operation', 'Short', 'Extra', 'Difference', 'Seal', 'Cell', 'Damage and reserves', 'Detail'].map(h => t(h)), ...q.gaps.map(g => { const id = g.written || g.id; return [id.slice(0, 4), id.slice(4), g.iso, g.full === 'V' ? t('Empty') : g.full ? t('Full') : '', t(SIDES[g.does]), g.code === 'TALLY_MISSING' ? 1 : '', g.code === 'TALLY_EXTRA' ? 1 : '', t(TALLY[g.code]), g.seal, g.cell, g.damage, say(g.text)]; })];
+  saveCsv(rows, `${t('tally')}-${doc.voyage || 'plan'}`);
+}
+function stopsPart(q) {
+  if (!q.stops.length) return [];
+  const ships = [...new Set(q.stops.map(s => s.ship).filter(Boolean))], list = q.stops.filter(s => !lost.ship || s.ship === lost.ship), total = list.reduce((a, s) => a + s.minutes, 0), long = m => m < 60 ? t`${m} min` : t`${Math.floor(m / 60)} h ${two(m % 60)}`;
+  const pick = el('select', { ariaLabel: t('Ship'), onchange: () => { lost.ship = pick.value; drawPanel(); } }, el('option', { value: '' }, t('All ships')), ...ships.map(s => el('option', { value: s }, s))); pick.value = lost.ship;
+  const group = (title, key, name, byName) => {
+    const m = new Map(); for (const s of list) { const k = key(s), e = m.get(k) ?? [0, 0]; m.set(k, [e[0] + s.minutes, e[1] + 1]); } if (m.size < 2 && byName !== 0) return [];
+    const rows = [...m].sort((a, b) => byName ? a[0] - b[0] : b[1][0] - a[1][0]), most = Math.max(...rows.map(r => r[1][0]));
+    return [el('h3', {}, t(title)), ...rows.map(([k, [min, n]]) => el('div', { className: 'lost', title: t(n === 1 ? '{} stop' : '{} stops', num(n)) }, el('span', {}, name(k)), el('div', {}, line(min / most)), el('span', {}, `${long(min)} · ${num(min / total * 100)}${lang === 'fr' ? '\u00a0' : ''}%`)))];
+  };
+  const day = d => d ? new Date(d + 'T12:00').toLocaleDateString(lang) : t('No date');
+  return [el('div', { className: 'bar part' }, el('h2', {}, t`${long(total)} lost in ${num(list.length)} stops`), ships.length > 1 ? pick : null), ...group('By cause', s => s.cause, k => t(CAUSES[k] ?? '') || k, 0), ...group('By shift', s => s.shift, k => k ? t`Shift ${k}` : t('Not given'), true), ...group('By ship', s => s.ship, k => k || t('Not given')), ...group('By operation', s => s.does, k => k ? t(SIDES[k]) : t('Not given')),
+    el('details', { open: openGroups.has('STOPS'), ontoggle: e => e.target.open ? openGroups.add('STOPS') : openGroups.delete('STOPS') }, el('summary', {}, el('b', {}, t('Every stop')), el('span', { className: 'tag' }, num(list.length))), ...list.slice(0, 300).map(s => el('p', { className: 'stopped' }, el('b', {}, `${long(s.minutes)}, ${t(CAUSES[s.cause] ?? '') || s.cause}`), el('small', {}, [day(s.day), s.shift && t`Shift ${s.shift}`, s.ship, s.does && t(SIDES[s.does]), s.note].filter(Boolean).join(' · ')))), list.length > 300 ? el('p', { className: 'note' }, t('The first 300 are listed.')) : '')];
+}
+// What the port's operating regulation asks for, by article, and the hours before or after which moment.
+const MOMENTS = { roads: 'Arrival in the roads', berth: 'Berthing', worked: 'End of discharge', sailed: 'Departure' };
+const PAPERS = [
+  ['Call announced on Portnet', 'Agent', 'roads', -72, 22], ['Dangerous goods declaration', 'Agent', 'roads', -48, 101], ['Ship’s waste notice', 'Agent', 'roads', -24, 176], ['Sequence of the containers to load', 'Agent', 'berth', -24, 76], ['List of containers to discharge and discharge plan', 'Agent', 'roads', -12, 76],
+  ['List of containers to load and loading plan', 'Agent', 'berth', 2, 76], ['List of the containers discharged', 'Terminal', 'worked', 3, 77], ['Totals by type and port, to the port authority', 'Terminal', 'sailed', 24, 77],
+];
+function papersPart() {
+  const times = here().times ??= {}, local = d => d.toLocaleString(lang, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), count = doc.units.filter(u => u.dg.length).length;
+  const field = ([k, name]) => { const e = el('input', { type: 'datetime-local', value: times[k] ?? '', onchange: () => { times[k] = e.value; drawPanel(); } }); return el('label', {}, t(name), e); };
+  const row = ([name, who, from, h, article]) => {
+    const start = times[from] ? new Date(times[from]) : null, at = start && !isNaN(start) ? new Date(+start + h * 36e5) : null, rule = t({ roads: '{} h before arrival', berth: h < 0 ? '{} h before berthing' : '{} h after berthing', worked: '{} h after the end of discharge', sailed: '{} h after departure' }[from], Math.abs(h));
+    return el('tr', {}, el('td', {}, t(name), el('small', {}, `${t(who)}, ${t`article ${article}`}` + (article === 101 && count ? `. ${t(count === 1 ? '{} dangerous unit on this plan' : '{} dangerous units on this plan', num(count))}` : ''))), el('td', {}, at ? el('b', { className: at < Date.now() ? 'past' : '' }, local(at)) : rule, at ? el('small', {}, at < Date.now() ? `${rule}, ${t('past')}` : rule) : null));
+  };
+  return [el('h2', { className: 'part' }, t('Ship’s documents')), el('p', { className: 'note' }, t('Latest times set by the operating regulation of the port of Agadir. Enter the times of the call to get the dates.')), el('div', { className: 'moments' }, ...Object.entries(MOMENTS).map(field)), el('div', { className: 'papers' }, table(['Document', 'At the latest'], PAPERS.map(row)))];
+}
 function portPanel() {
   if (harbour.on && park.zone >= 0) return zonePanel();
   const L = doc.layout, m = v => num(v, 1) + ' m';
@@ -944,21 +1020,25 @@ async function takeAll(files, kind) {
 }
 // Excel files start like any ZIP archive, and old or locked ones like any OLE file.
 const isBook = async f => { const h = new Uint8Array(await f.slice(0, 4).arrayBuffer()); return h[0] === 0x50 && h[1] === 0x4B || h[0] === 0xD0 && h[1] === 0xCF; };
-// Puts the containers of a workbook in the yard, and its appointments in the Trucks tab. A workbook with
-// only one of the two joins the other already open. Nothing changes unless it can be read.
+// Puts the containers of a workbook in the yard, its appointments in the Trucks tab, and its tally and stops
+// of work in the Quay tab. A workbook with only some of those joins the others already open. Nothing changes unless it can be read.
 async function takeYard(file, quiet) {
   if (!file) return;
   if (file.size > 64e6) return banner([() => t`${file.name} is too big for a yard stock.`], true);
   try {
-    const raw = new Uint8Array(await file.arrayBuffer()); let y = core.yard(raw); if (!y.ok) return banner([() => `${file.name}: ${say(y.error)}`], true);
-    const { stocked, booked } = y, next = { stock: stocked ? raw : books.stock, visits: booked ? raw : books.visits };
+    const raw = new Uint8Array(await file.arrayBuffer()); let y = core.yard(raw); const q = core.quay(raw, NONE, NONE), some = q.ok && q.rows + q.stops.length > 0;
+    if (!y.ok && !some) return banner([() => `${file.name}: ${say(y.error)}`], true);
+    const told = some ? [() => t`${file.name}: ${num(q.rows)} containers tallied and ${num(q.stops.length)} stops of work.`] : [];
+    if (some) { books.quay = raw; quayFile = file.name; lost.ship = ''; }
+    if (!y.ok) { tab = 'quay'; drawPanel(); return banner([...(quiet ? onShow : []), ...told]); }
+    const { stocked, booked } = y, next = { ...books, stock: stocked ? raw : books.stock, visits: booked ? raw : books.visits };
     if (next.stock && next.visits && next.stock !== next.visits) y = core.yard(next.stock, next.visits);
     const kept = quiet ? onShow : []; if (harbour.scene) leaveZone(); yard = y; books = next; if (stocked) yardFile = file.name; if (booked) visitsFile = file.name; startTrucks();
     if (harbour.on) standYard(); else showHarbour(true);
     const only = booked && !stocked; tab = only ? 'trucks' : 'port'; board(); if (only) seeTrucks('line'); else { look('yard'); $('panel').querySelector('#yard')?.scrollIntoView(); }
     const n = stocked ? y.findings.length : 0, m = y.visit_findings.length;
     banner([...kept, ...(stocked ? [() => t`${file.name}: ${num(y.containers.length)} containers in the yard.`] : []), ...(n ? [() => t(n === 1 ? '{} point to check, listed in the Port tab.' : '{} points to check, listed in the Port tab.', num(n))] : []),
-      ...(booked ? [() => t`${file.name}: ${num(y.visits.length)} truck appointments.`] : []), ...(m && y.visits.length ? [() => t(m === 1 ? '{} point to check, listed in the Trucks tab.' : '{} points to check, listed in the Trucks tab.', num(m))] : [])]);
+      ...(booked ? [() => t`${file.name}: ${num(y.visits.length)} truck appointments.`] : []), ...(m && y.visits.length ? [() => t(m === 1 ? '{} point to check, listed in the Trucks tab.' : '{} points to check, listed in the Trucks tab.', num(m))] : []), ...told]);
   } catch (err) { console.error(err); banner([() => t`${file.name} could not be read: ${say(err.message)}`], true); }
 }
 const isOrders = async f => /UNH\W[^'+]*\WMOVINS\W/.test(new TextDecoder('latin1').decode(await f.slice(0, 1200).arrayBuffer()));

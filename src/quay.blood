@@ -1,0 +1,526 @@
+/// What is written down beside the ship: the tally of the containers that come off and go on, compared
+/// with the plan, and the stops of work with the minutes they cost. Both come from sheets of the Excel
+/// model, or from a workbook of their own.
+namespace pistology.quay
+
+@derive(std.Json)
+pub struct Stop {
+    /// `2026-12-23`, or "".
+    pub day: str = ""
+    /// 1 to 9, or 0 when not given.
+    pub shift: i64 = 0
+    pub ship: str = ""
+    /// DIS, LOA or "".
+    pub does: str = ""
+    /// One of `CAUSES`, or the file's own words.
+    pub cause: str = ""
+    pub minutes: i64 = 0
+    pub note: str = ""
+}
+
+/// A container as the tally clerk wrote it.
+pub struct Tallied {
+    pub row: u64 = 0
+    pub day: str = ""
+    pub shift: i64 = 0
+    pub ship: str = ""
+    pub id: str = ""
+    pub does: str = ""
+    pub iso: str = ""
+    /// P, V or "".
+    pub full: str = ""
+    pub seal: str = ""
+    /// `0380482`, or "".
+    pub cell: str = ""
+    /// Damage and reserves.
+    pub damage: str = ""
+}
+
+/// A difference between the tally and the plan, or damage noted at the quay.
+@derive(std.Json)
+pub struct Gap {
+    pub code: str
+    pub level: str
+    pub text: str
+    pub does: str = ""
+    /// The number in the plan, to find the container by. "" when the plan does not have it.
+    pub id: str = ""
+    /// The number in the tally, "" when it is not there.
+    pub written: str = ""
+    pub iso: str = ""
+    pub full: str = ""
+    pub seal: str = ""
+    pub cell: str = ""
+    pub damage: str = ""
+}
+
+@derive(std.Json)
+pub struct Count {
+    /// Containers the plan has for this side, and how many of those the tally has.
+    pub planned: u64 = 0
+    pub found: u64 = 0
+    /// Rows of the tally.
+    pub rows: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Quay {
+    pub ok: bool = true
+    pub error: str = ""
+    pub sample: bool = false
+    /// Rows of the tally, for every ship, and the ships they name.
+    pub rows: u64 = 0
+    pub ships: Vec<str> = []
+    pub stops: Vec<Stop> = []
+    pub discharge: Count = Count {}
+    pub load: Count = Count {}
+    /// Containers of the plan without a number, which no tally can be matched to.
+    pub unnumbered: u64 = 0
+    pub gaps: Vec<Gap> = []
+    /// Rows that could not be used.
+    pub findings: Vec<pistology.Finding> = []
+}
+
+/// A workbook's two lists.
+pub struct Sheets {
+    pub stops: Vec<Stop> = []
+    pub tally: Vec<Tallied> = []
+    pub findings: Vec<pistology.Finding> = []
+    pub error: str = ""
+}
+
+pub const CAUSES: [(str, str); 10] = [("twist", "Box twist"), ("sailing", "Appareillage"), ("crane", "Panne de grue"), ("gantry", "Déplacement de la grue"), ("setup", "Mise en place de la grue"), ("tractor", "Retard des tracteurs"), ("straddle", "Retard du cavalier"), ("hatch", "Panneaux de cale"), ("start", "Retard au début du shift"), ("other", "Autre")]
+pub const SIDES: [(str, str); 2] = [("DIS", "Débarquement"), ("LOA", "Embarquement")]
+
+const DAY: str = "date jour day dateheure datetime"
+const SHIFT: str = "shift poste quart equipe nshift numeroshift"
+const SHIP: str = "navire nomdunavire nomnavire ship vessel vesselname shipname"
+const DOES: str = "operation typeoperation sens importexport mouvement operationtype"
+
+const STOP_HEADS: [str; 7] = [
+    DAY, SHIFT, SHIP, DOES,
+    "cause causes causedarret causedelarret arret arrets typedarret naturedelarret raisondarret stoppage downtime",
+    "duree dureemin dureearret dureearretmin dureedelarret dureeminutes minutes min tempsperdu tempsperdumin minuteslost duration durationmin",
+    "remarque remarques note notes commentaire observation observations comment remark",
+]
+
+const ID: u64 = 4
+const DAMAGE: u64 = 9
+const TALLY_HEADS: [str; 10] = [
+    DAY, SHIFT, SHIP, DOES,
+    "numeroconteneur numeroduconteneur nconteneur noconteneur conteneur numerotc numerodutc ntc notc tc container containernumber containerno containerid",
+    "codeiso iso isocode typeiso typetc typeconteneur type sizetype containertype",
+    "pv pleinvide fe ef fullempty",
+    "numeroscelle numeroduscelle nscelle scelle plomb seal sealnumber sealno",
+    "position cellule cell stowage slot bayrowtier baierangeeniveau positionabord positionnavire",
+    "avariesreserves avaries avarie reserves reserve avariesetreserves avarieetreserves dommage dommages etat damage damages condition",
+]
+
+priv fn find(r: pistology.xlsx.Row, words: [str]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for w in words {
+        let at: i64 = -1
+        for i in 0..r.cells.len() { if at < 0 && pistology.stock.one_of(pistology.stock.fold(r.cells[i]), w) { at = i.to_i64() } }
+        out.push(at)
+    }
+    move out
+}
+
+/// Where the columns of a list of stops are. Empty when the row does not head one.
+pub fn stop_heads(r: pistology.xlsx.Row) -> Vec<i64> {
+    let h = find(r, STOP_HEADS)
+    if h[4] >= 0 && h[5] >= 0 { move h } else { [] }
+}
+
+/// The same for a tally. A list with yard addresses or statuses is the yard's.
+pub fn tally_heads(sheet: str, r: pistology.xlsx.Row) -> Vec<i64> {
+    let h = find(r, TALLY_HEADS)
+    if h[ID] < 0 { return [] }
+    let name = pistology.stock.fold(sheet)
+    if name.contains("pointage") || name.contains("tally") || name.contains("differentiel") { return move h }
+    let of_yard = find(r, ["adresse adresseparc address yardaddress", "typeordre ordre ordertype", "statut status", "matriculecamion matricule plaque plate truck camion"])
+    for k in of_yard { if k >= 0 { return [] } }
+    if h[DAMAGE] >= 0 { move h } else { [] }
+}
+
+pub fn side_of(s: str) -> str {
+    let f = pistology.stock.fold(s)
+    if pistology.stock.one_of(f, "debarquement debarque debarquee debarquer dechargement decharge import dis discharge discharged discharging unloading unloaded") { return "DIS" }
+    if pistology.stock.one_of(f, "embarquement embarque embarquee embarquer chargement charge export loa load loaded loading") { return "LOA" }
+    ""
+}
+
+pub fn cause_of(s: str) -> str {
+    let f = pistology.stock.fold(s)
+    let crane = f.contains("grue") || f.contains("crane") || f.contains("portique")
+    if f.contains("twist") { return "twist" }
+    if f.contains("appareil") || f.contains("unberth") || f.contains("castingoff") || f.contains("sailing") { return "sailing" }
+    if f.contains("panneau") || f.contains("hatch") { return "hatch" }
+    if crane && (f.contains("panne") || f.contains("breakdown")) { return "crane" }
+    if crane && (f.contains("deplace") || f.contains("move") || f.contains("moving")) { return "gantry" }
+    if crane && (f.contains("miseenplace") || f.contains("setup")) { return "setup" }
+    if f.contains("tracteur") || f.contains("tractor") { return "tractor" }
+    if f.contains("cavalier") || f.contains("straddle") { return "straddle" }
+    if (f.contains("shift") || f.contains("poste")) && (f.contains("retard") || f.contains("late") || f.contains("debut") || f.contains("commence")) { return "start" }
+    if pistology.stock.one_of(f, "autre autres other others autreraison") { return "other" }
+    s.trim().clone()
+}
+
+/// `1`, `SH 1` and `Shift 1` are the first.
+priv fn shift_of(s: str) -> i64 {
+    let f = pistology.stock.fold(s)
+    if f.contains("nuit") || f.contains("night") { return 3 }
+    if f.contains("apresmidi") || f.contains("afternoon") || f.contains("soir") { return 2 }
+    if f.contains("matin") || f.contains("morning") { return 1 }
+    for i in 0..f.len() { if f.byte(i) >= '1' && f.byte(i) <= '9' { return (f.byte(i) - '0').to_i64() } }
+    0
+}
+
+/// `25`, `25 min`, `0:25`, `1h30`, or a part of a day as Excel keeps an hour.
+pub fn minutes_in(s: str) -> Option<i64> {
+    let t = s.trim().replace(",", ".")
+    if pistology.stock.figure(t) is .Some(n) {
+        let m = if n > 0.0 && n < 1.0 { n * 1440.0 } else { n }
+        return if m >= 0.5 && m <= 1440.0 { .Some((m + 0.5).to_i64()) } else { .None }
+    }
+    let f = pistology.stock.fold(t)
+    for unit in ["minutes", "minute", "min", "mn"] {
+        if f.len() > unit.len() && f.ends_with(unit) {
+            if pistology.stock.figure(f[0..f.len() - unit.len()]) is .Some(n) { return if n >= 1.0 && n <= 1440.0 { .Some(n.to_i64()) } else { .None } }
+        }
+    }
+    if pistology.trucks.time_of(t) is .Some(m) { if m > 0 { .Some(m) } else { .None } } else { .None }
+}
+
+/// `0380482` from `0380482`, `380482`, `38 04 82` or `38-04-82`.
+pub fn cell_of(s: str) -> str {
+    let parts: Vec<str> = [""]
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= '0' && c <= '9' { parts[parts.len() - 1].push(s[i..i + 1]) } else if !parts[parts.len() - 1].is_empty() { parts.push("") }
+    }
+    // An end that is not a digit leaves an empty part.
+    let n = if parts[parts.len() - 1].is_empty() { parts.len() - 1 } else { parts.len() }
+    let out: str = ""
+    if n == 1 { out = parts[0].clone() } else if n == 3 {
+        for p in parts {
+            if p.is_empty() { continue }
+            out = "$out${if p.len() == 1 { "0" } else { "" }}$p"
+        }
+    }
+    if out.len() < 5 || out.len() > 7 { return "" }
+    while out.len() < 7 { out = "0$out" }
+    move out
+}
+
+priv fn add(mut s: Sheets, code: str, text: str) { s.findings.push(pistology.Finding { code: code.clone(), level: "warn", text: text.clone(), units: [] }) }
+
+priv fn day_of(s: str, from_1904: bool) -> str {
+    let d = pistology.stock.when(s, from_1904) ?? ""
+    if d.len() >= 10 { d[0..10].clone() } else { "" }
+}
+
+priv fn read_stop(mut s: Sheets, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool) {
+    let cause = pistology.stock.cell(r, h, 4)
+    let long = pistology.stock.cell(r, h, 5)
+    if cause.trim().is_empty() && long.trim().is_empty() { return }
+    let m = minutes_in(long) ?? 0
+    if m == 0 {
+        add(mut s, "QUAY_MINUTES", "The stop on row ${r.number} is not counted: its minutes cannot be read")
+        return
+    }
+    let day = pistology.stock.cell(r, h, 0)
+    let stop = Stop { day: day_of(day, from_1904), shift: shift_of(pistology.stock.cell(r, h, 1)), ship: pistology.stock.cell(r, h, 2).trim().clone(), does: side_of(pistology.stock.cell(r, h, 3)), cause: cause_of(cause), minutes: m, note: pistology.stock.cell(r, h, 6) }
+    if stop.day.is_empty() && !day.trim().is_empty() { add(mut s, "QUAY_DATE", "The date on row ${r.number} cannot be read: $day") }
+    if stop.cause.is_empty() { stop.cause = "other" }
+    s.stops.push(move stop)
+}
+
+priv fn read_tally(mut s: Sheets, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool) {
+    let id = pistology.stock.number_of(pistology.stock.cell(r, h, ID))
+    let damage = pistology.stock.cell(r, h, DAMAGE).trim().clone()
+    if id.is_empty() {
+        if !damage.is_empty() || !pistology.stock.cell(r, h, 5).trim().is_empty() { add(mut s, "QUAY_NO_ID", "Row ${r.number} of the tally has no container number") }
+        return
+    }
+    // Words that say nothing is wrong.
+    if pistology.stock.one_of(pistology.stock.fold(damage), "ras rien neant non aucun aucune bon bonetat ok none no good") { damage = "" }
+    s.tally.push(Tallied { row: r.number, day: day_of(pistology.stock.cell(r, h, 0), from_1904), shift: shift_of(pistology.stock.cell(r, h, 1)), ship: pistology.stock.cell(r, h, 2).trim().clone(), id, does: side_of(pistology.stock.cell(r, h, 3)), iso: pistology.stock.number_of(pistology.stock.cell(r, h, 5)), full: pistology.stock.full_of(pistology.stock.cell(r, h, 6)), seal: pistology.stock.cell(r, h, 7).trim().clone(), cell: cell_of(pistology.stock.cell(r, h, 8)), damage })
+}
+
+pub fn read(raw: [u8]) -> Sheets {
+    let s = Sheets {}
+    let book = pistology.xlsx.Book {}
+    try { book = pistology.xlsx.read(raw)? } catch {
+        pistology.xlsx.BadBook { why } => {
+            s.error = why
+            return move s
+        }
+    }
+    for sheet in book.sheets {
+        let h: Vec<i64> = []
+        let stops = false
+        for i in 0..sheet.rows.len() {
+            if h.is_empty() {
+                if i >= 30 { break }
+                h = stop_heads(sheet.rows[i])
+                stops = !h.is_empty()
+                if h.is_empty() { h = tally_heads(sheet.name, sheet.rows[i]) }
+                continue
+            }
+            if stops { read_stop(mut s, sheet.rows[i], h, book.from_1904) } else { read_tally(mut s, sheet.rows[i], h, book.from_1904) }
+        }
+    }
+    move s
+}
+
+// ---- Comparing ----
+
+/// A container the plan has for the quay.
+pub struct Due {
+    pub does: str
+    pub unit: pistology.Unit
+    pub met: bool = false
+}
+
+const HERE: str = "MAAGA"
+
+/// What is to come off and go on. Orders say so outright. Without them, a plan from another port has the
+/// containers for this one, and a plan on departure those loaded here.
+pub fn due(before: pistology.document.Document, after: pistology.document.Document) -> Vec<Due> {
+    let out: Vec<Due> = []
+    if before.work is .Some(w) {
+        for t in w.tasks { if t.does == "DIS" && t.unit >= 0 { out.push(Due { does: "DIS", unit: before.units[t.unit.to_u64()].clone() }) } }
+        if after.work is .Some(x) { for t in x.tasks { if t.does == "LOA" && t.unit >= 0 { out.push(Due { does: "LOA", unit: after.units[t.unit.to_u64()].clone() }) } } }
+        return move out
+    }
+    let left = before.port == HERE || before.next_port != HERE
+    let port = if before.port == HERE || before.next_port == HERE { HERE } else { before.port.clone() }
+    for u in before.units {
+        if u.fixed || u.kind == "bulk" { continue }
+        if left && u.pol == port { out.push(Due { does: "LOA", unit: u.clone() }) }
+        if !left && u.pod == port { out.push(Due { does: "DIS", unit: u.clone() }) }
+    }
+    move out
+}
+
+/// How many signs differ. Two swapped neighbours or one sign too many or too few count as one. 9 for more
+/// than two.
+pub fn apart(a: str, b: str) -> u64 {
+    if a.len() == b.len() {
+        let off: Vec<u64> = []
+        for i in 0..a.len() {
+            if a.byte(i) != b.byte(i) { off.push(i) }
+            if off.len() > 2 { return 9 }
+        }
+        if off.len() == 2 && off[1] == off[0] + 1 && a.byte(off[0]) == b.byte(off[1]) && a.byte(off[1]) == b.byte(off[0]) { return 1 }
+        return off.len()
+    }
+    let long = if a.len() > b.len() { a.clone() } else { b.clone() }
+    let short = if a.len() > b.len() { b.clone() } else { a.clone() }
+    if long.len() != short.len() + 1 { return 9 }
+    let i: u64 = 0
+    while i < short.len() && long.byte(i) == short.byte(i) { i += 1 }
+    if long[i + 1..long.len()] == short[i..short.len()] { 1 } else { 9 }
+}
+
+priv fn same_type(a: str, b: str) -> bool {
+    if a.len() != 4 || b.len() != 4 || a == b { return true }
+    let u = pistology.Unit {}
+    let v = pistology.Unit {}
+    pistology.baplie.apply_iso(mut u, a)
+    pistology.baplie.apply_iso(mut v, b)
+    u.feet == v.feet && u.kind == v.kind && (u.h > 2.8) == (v.h > 2.8)
+}
+
+/// A 40 ft container may be noted under either of the two odd bays it stands on.
+priv fn same_cell(u: pistology.Unit, cell: str) -> bool {
+    if cell.is_empty() || u.cell() == cell { return true }
+    for b in u.bays() { if pistology.cell_name(b, u.row, u.tier) == cell { return true } }
+    false
+}
+
+priv fn ship_key(s: str) -> str { pistology.stock.fold(s) }
+
+/// The rows that are for this ship: those that name it or no ship. When the file names it another way,
+/// those of the ship that has most of the plan's containers.
+priv fn rows_for(tally: Vec<Tallied>, vessel: str, known: Set<str>) -> Vec<Tallied> {
+    let out: Vec<Tallied> = []
+    let own = ship_key(vessel)
+    let hits: Map<str, u64> = Map.new()
+    let all: Map<str, u64> = Map.new()
+    let named = false
+    for t in tally {
+        let k = ship_key(t.ship)
+        if k == own { named = true }
+        all.insert(k.clone(), (all.get_cloned(k) ?? 0) + 1)
+        if known.contains(t.id) { hits.insert(k.clone(), (hits.get_cloned(k) ?? 0) + 1) }
+    }
+    let best: str = ""
+    if !named {
+        for t in tally {
+            let k = ship_key(t.ship)
+            let n = hits.get_cloned(k) ?? 0
+            if n * 2 > (all.get_cloned(k) ?? 0) && n > (hits.get_cloned(best) ?? 0) { best = k }
+        }
+    }
+    for t in tally {
+        let k = ship_key(t.ship)
+        if k.is_empty() || k == own || k == best { out.push(t.clone()) }
+    }
+    move out
+}
+
+priv fn verb(does: str) -> str { if does == "DIS" { "discharged" } else { "loaded" } }
+
+priv fn gap(code: str, level: str, text: str, t: Tallied, id: str) -> Gap {
+    Gap { code: code.clone(), level: level.clone(), text: text.clone(), does: t.does.clone(), id: id.clone(), written: t.id.clone(), iso: t.iso.clone(), full: t.full.clone(), seal: t.seal.clone(), cell: t.cell.clone(), damage: t.damage.clone() }
+}
+
+/// Holds a tally against what was due.
+pub fn compare(mut q: Quay, tally: Vec<Tallied>, vessel: str, move list: Vec<Due>) {
+    let known: Set<str> = Set.new()
+    let at: Map<str, u64> = Map.new()
+    for i in 0..list.len() {
+        let id = pistology.stock.number_of(list[i].unit.id)
+        if id.is_empty() {
+            q.unnumbered += 1
+            continue
+        }
+        known.insert(id.clone())
+        at.insert("${list[i].does}$id", i)
+        if list[i].does == "DIS" { q.discharge.planned += 1 } else { q.load.planned += 1 }
+    }
+    let rows = rows_for(tally, vessel, known)
+    let seen: Map<str, u64> = Map.new()
+    let odd: Vec<Tallied> = []
+    let gaps: Vec<Gap> = []
+    for r in rows {
+        let t = r.clone()
+        if t.does.is_empty() { t.does = if at.get_cloned("DIS${t.id}").is_some() { "DIS" } else if at.get_cloned("LOA${t.id}").is_some() || q.discharge.planned == 0 { "LOA" } else { "DIS" } }
+        if t.does == "DIS" { q.discharge.rows += 1 } else { q.load.rows += 1 }
+        if !t.damage.is_empty() { gaps.push(gap("TALLY_DAMAGE", "info", "${t.id}: ${t.damage}", t, t.id)) }
+        let key = "${t.does}${t.id}"
+        if seen.get_cloned(key) is .Some(first) {
+            gaps.push(gap("TALLY_TWICE", "warn", "${t.id} is tallied twice, on rows $first and ${t.row}", t, t.id))
+            continue
+        }
+        seen.insert(key.clone(), t.row)
+        if at.get_cloned(key) is .Some(i) {
+            list[i].met = true
+            differ(mut gaps, t, list[i].unit)
+        } else { odd.push(move t) }
+    }
+    for t in odd {
+        let other = if t.does == "DIS" { "LOA" } else { "DIS" }
+        if at.get_cloned("$other${t.id}").is_some() {
+            gaps.push(gap("TALLY_SIDE", "error", "${t.id} is tallied as ${verb(t.does)} and is to be ${verb(other)}", t, t.id))
+            continue
+        }
+        // A plan with containers left without a number cannot tell what is one too many.
+        let wrong = !pistology.check.valid_id(t.id)
+        let best: u64 = 9
+        let pick = list.len()
+        let tied = false
+        for i in 0..list.len() {
+            if list[i].met || list[i].does != t.does || list[i].unit.id.is_empty() { continue }
+            let d = apart(pistology.stock.number_of(list[i].unit.id), t.id)
+            if d > 2 || (d == 2 && !wrong) { continue }
+            if d < best {
+                best = d
+                pick = i
+                tied = false
+            } else if d == best { tied = true }
+        }
+        if pick < list.len() && !tied {
+            list[pick].met = true
+            let u = list[pick].unit.clone()
+            gaps.push(gap("TALLY_NUMBER", "warn", "${t.id} is probably ${u.id}, which is in the plan and not in the tally", t, u.id))
+            differ(mut gaps, t, u)
+        } else if wrong { gaps.push(gap("TALLY_EXTRA", "error", "${t.id} is ${verb(t.does)} and not in the plan, and its check digit is wrong", t, "")) }
+        else { gaps.push(gap("TALLY_EXTRA", "error", "${t.id} is ${verb(t.does)} and not in the plan", t, "")) }
+    }
+    for d in list {
+        if d.unit.id.is_empty() { continue }
+        if d.met {
+            if d.does == "DIS" { q.discharge.found += 1 } else { q.load.found += 1 }
+            continue
+        }
+        // A side the tally has not begun has nothing missing yet.
+        if (if d.does == "DIS" { q.discharge.rows } else { q.load.rows }) == 0 { continue }
+        gaps.push(Gap { code: "TALLY_MISSING", level: "warn", text: "${d.unit.id} is to be ${verb(d.does)} and is not in the tally", does: d.does.clone(), id: d.unit.id.clone(), iso: d.unit.iso.clone(), full: if d.unit.full { "P" } else { "V" }, cell: d.unit.cell() })
+    }
+    // In the order they matter.
+    for code in ["TALLY_EXTRA", "TALLY_SIDE", "TALLY_MISSING", "TALLY_NUMBER", "TALLY_TWICE", "TALLY_TYPE", "TALLY_CELL", "TALLY_DAMAGE"] {
+        for g in gaps { if g.code == code { q.gaps.push(g.clone()) } }
+    }
+}
+
+priv fn differ(mut gaps: Vec<Gap>, t: Tallied, u: pistology.Unit) {
+    if !u.iso.is_empty() && !same_type(t.iso, u.iso) { gaps.push(gap("TALLY_TYPE", "warn", "${u.id} is ${t.iso} in the tally and ${u.iso} in the plan", t, u.id)) }
+    if u.known && !t.full.is_empty() && (t.full == "P") != u.full { gaps.push(gap("TALLY_TYPE", "warn", if u.full { "${u.id} is empty in the tally and full in the plan" } else { "${u.id} is full in the tally and empty in the plan" }, t, u.id)) }
+    if !same_cell(u, t.cell) { gaps.push(gap("TALLY_CELL", "warn", "${u.id} is tallied in ${t.cell} and planned in ${u.cell()}", t, u.id)) }
+}
+
+/// Reads a workbook, or the made-up one when it is empty, and holds its tally against a plan. The plan may
+/// be empty, and so may its MOVINS.
+pub fn open(raw: [u8], edi: [u8], orders: [u8]) -> Quay {
+    let q = Quay { sample: raw.is_empty() }
+    let s = if raw.is_empty() { pistology.sample.quay() } else { read(raw) }
+    if !s.error.is_empty() { return Quay { ok: false, error: s.error.clone() } }
+    q.stops = s.stops.clone()
+    q.findings = s.findings.clone()
+    q.rows = s.tally.len()
+    let seen: Set<str> = Set.new()
+    for t in s.tally {
+        let k = ship_key(t.ship)
+        if !k.is_empty() && !seen.contains(k) {
+            seen.insert(k)
+            q.ships.push(t.ship.clone())
+        }
+    }
+    if edi.is_empty() { return move q }
+    let before = if orders.is_empty() { pistology.document.open(edi, [], []) } else { pistology.document.instruct(edi, [], [], orders, false) }
+    if !before.ok { return move q }
+    let after = if orders.is_empty() { pistology.document.Document {} } else { pistology.document.instruct(edi, [], [], orders, true) }
+    let vessel = before.vessel.clone()
+    compare(mut q, s.tally, vessel, due(before, after))
+    move q
+}
+
+// ---- Writing the workbook ----
+
+priv fn day_cell(day: str) -> str {
+    if day.is_empty() { return "" }
+    let n = pistology.stock.serial("$day 00:00")
+    n[0..(n.find(".") ?? n.len())].clone()
+}
+
+priv fn side_name(s: str) -> str {
+    for p in SIDES { if p.0 == s { return p.1.clone() } }
+    ""
+}
+
+priv fn cause_name(s: str) -> str {
+    for p in CAUSES { if p.0 == s { return p.1.clone() } }
+    s.clone()
+}
+
+pub fn tally_table(list: Vec<Tallied>) -> pistology.xlsx.Table {
+    let t = pistology.xlsx.Table { name: "Pointage", columns: [
+        pistology.xlsx.Column { title: "Date", wide: 13, look: .Day }, pistology.xlsx.Column { title: "Shift", wide: 8, look: .Number }, pistology.xlsx.Column { title: "Navire", wide: 20 }, pistology.xlsx.Column { title: "Opération", wide: 16, pick: "Listes!$$L$$2:$$L$$3", must: true },
+        pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true }, pistology.xlsx.Column { title: "Code ISO", wide: 11 }, pistology.xlsx.Column { title: "P/V", wide: 7, pick: "Listes!$$A$$2:$$A$$3" }, pistology.xlsx.Column { title: "Numéro Scellé", wide: 16 },
+        pistology.xlsx.Column { title: "Position", wide: 12 }, pistology.xlsx.Column { title: "Avaries / Réserves", wide: 44 },
+    ] }
+    for c in list { t.rows.push([day_cell(c.day), if c.shift > 0 { "${c.shift}" } else { "" }, c.ship.clone(), side_name(c.does), c.id.clone(), c.iso.clone(), c.full.clone(), c.seal.clone(), c.cell.clone(), c.damage.clone()]) }
+    move t
+}
+
+pub fn stops_table(list: Vec<Stop>) -> pistology.xlsx.Table {
+    let t = pistology.xlsx.Table { name: "Arrêts", columns: [
+        pistology.xlsx.Column { title: "Date", wide: 13, look: .Day, must: true }, pistology.xlsx.Column { title: "Shift", wide: 8, look: .Number }, pistology.xlsx.Column { title: "Navire", wide: 20 }, pistology.xlsx.Column { title: "Opération", wide: 16, pick: "Listes!$$L$$2:$$L$$3" },
+        pistology.xlsx.Column { title: "Cause", wide: 28, pick: "Listes!$$M$$2:$$M$$11", must: true }, pistology.xlsx.Column { title: "Durée (min)", wide: 13, look: .Number, must: true }, pistology.xlsx.Column { title: "Remarque", wide: 40 },
+    ] }
+    for s in list { t.rows.push([day_cell(s.day), if s.shift > 0 { "${s.shift}" } else { "" }, s.ship.clone(), side_name(s.does), cause_name(s.cause), "${s.minutes}", s.note.clone()]) }
+    move t
+}

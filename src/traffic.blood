@@ -125,8 +125,8 @@ priv struct Choice { place: Option<Place>, why: str }
 /// The berth for a ship, chosen or first free. `tide` is what it needs to reach it, .None if it is there.
 priv fn choose(v: Vessel, taken: Vec<Place>, now: f64, tide: Option<f64>, alone: bool) -> Choice {
     let all = pistology.port.berths()
-    // Container quay first, the deep new quay next, the bulk and Ro-Ro berths last.
-    let order: Vec<u64> = [0, 4, 1, 3, 2]
+    // The quay with the gantries and the yard first, then the north quay and the deep new one, the bulk and Ro-Ro berths last.
+    let order: Vec<u64> = [1, 0, 4, 3, 2]
     if v.berth is .Some(n) { order = [n] }
     let short = false
     let dry = NEVER

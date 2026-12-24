@@ -12,7 +12,7 @@ A 3D viewer for container ship bayplans. Open a BAPLIE file or a MACS3 load repo
 | Load report | PDF saved from the MACS3 loading computer |
 | Ship plan | [Open Vessel Definition](https://github.com/tedivo/OpenVesselDefinition) JSON, or a load report of the same ship |
 | Stowage instructions | MOVINS 2.x (D.95B), see below |
-| Yard stock and truck appointments | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
+| Yard stock, truck appointments, quay tally and stops of work | Excel (.xlsx), [model](examples/yard-model.xlsx) and [filled example](examples/yard-stock.xlsx) |
 
 The reader follows the SMDG guides for 2.2.1 and 3.1.1, including break-bulk, folded flats sharing a cell, bundles and closed slots. Ro/ro cells (nine digits) are reported but not drawn.
 
@@ -63,8 +63,9 @@ Where the figures come from:
 - **Outline:** shores, breakwaters, buildings and roads from OpenStreetMap, simplified to about 2 m. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), through [OpenMapTiles](https://openmaptiles.org/) and [OpenFreeMap](https://openfreemap.org/). Its quays agree with the berth list: 667 m against 660 on the east side, 655 m against 656 on the west, 498 m against 462 on the north.
 - **Quay height:** 6.15 m above datum, from [a history of the port](http://mfd.agadir.free.fr/portdagadir/Construction%20du%20port/partie3/troisiemepartie.html) for one quay, and assumed for the rest.
 - **Inferred:** which berth is where, from the order of the list and those lengths.
-- **Grain silo** behind berths 17 and 18, run by [SOSIPO](http://www.sosipo.com/terminal-cerealier-de-la-sosipo-au-port-dagadir/): 40,000 t, in ten round cells of 3,700 t and three of 1,000 t between them, fed by two unloaders of 600 t/h and a conveyor. The figures are from [ONICL](https://www.onicl.org.ma/portail/filiales/) and [its report of 2000](https://pdfslide.fr/documents/rapport-55a74f3fa8dcd.html), read through search results and not on the pages themselves. The map shows no building there, so the silo stands on the plot its truck road goes round, and its size is worked out from the tonnage. A planned extension of 30,000 t is not drawn.
-- **Made up:** other building heights, crane positions, and where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+- **Grain silo** behind berths 17 and 18, run by [SOSIPO](http://www.sosipo.com/terminal-cerealier-de-la-sosipo-au-port-dagadir/): 40,000 t, in ten round cells of 3,700 t and three of 1,000 t between them, fed by two unloaders of 600 t/h and a conveyor. The figures are from [ONICL](https://www.onicl.org.ma/portail/filiales/) and [its report of 2000](https://pdfslide.fr/documents/rapport-55a74f3fa8dcd.html), read through search results and not on the pages themselves. The map shows no building there, so the silo stands on the plot its truck road goes round, and its size is worked out from the tonnage. A planned extension of 30,000 t is not drawn. The grain carrier alongside, the crane with a grab and its hopper show how the berth works; their places are made up.
+- **Gantries:** two of 40 t, on the quay the yard is behind. A container ship goes to berths 12 to 14 first.
+- **Made up:** other building heights, where the cranes stand along the quay, where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
 
 ### The container yard
 
@@ -117,7 +118,7 @@ The **Trucks** tab holds the day's truck appointments (rendez-vous). It starts w
 
 The plate number is needed and the driver's number is optional. **Livraison** is a truck that collects a container, **Réception** one that brings it. Two rows with the same plate and time are one truck. The letter of a plate may be Arabic. An hour may be typed as `10:35`, `10h35` or `2:30 PM`, or as a slot such as `10h-11h`, which counts from its start. A truck with an arrival and no date or hour came without an appointment. Appointments are read, not edited: change the workbook and open it again. A file with only the yard or only the appointments joins the other one already open.
 
-Every truck follows the same route. It joins the line on the road, shows its papers at the one desk of the taxation office, gets its bon, and waits for the entrance of the restricted zone, where the police and an agent check it in. It waits near ZI1 or ZI2 if they are busy, has its bon stamped there by the storekeeper, is loaded or unloaded, and is checked out at the exit. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. Past the 25 places the line goes on two abreast down the port road, for about 290 trucks. Click a truck, or type its plate number in the search box, for its times and its container.
+Every truck follows the same route. It joins the line on the road, shows its papers at the one desk of the taxation office, gets its bon, and waits for the entrance of the restricted zone, where the police and an agent check it in. It waits near ZI1 or ZI2 if they are busy, has its bon stamped there by the storekeeper, is loaded or unloaded, and is checked out at the exit. ZI1 and ZI2 take trucks in turn. Move the clock to see where each truck stands in 3D, coloured by stage. The line stops at the entrance of the restricted zone and runs back round RV1, past the taxation office on its left; the truck whose papers are being done stands beside the office. Past the 25 places it is two abreast and goes on down the port road, for about 280 trucks. Click a truck, or type its plate number in the search box, for its times and its container.
 
 **The same day in several ways.** A table compares the day with everyone coming when they want, with the appointments, with the full hours spread, with one truck in five ignoring its hour, and with no incident or paper problem. Each gives the longest line, the average wait and when the last truck is out, as a range from a fast day to a slow one. Pick a row to see it in 3D.
 
@@ -129,6 +130,21 @@ Every truck follows the same route. It joins the line on the road, shows its pap
 
 - **Checked:** missing plates and dates, hours and days with too many trucks, a line longer than the road, trucks held up, early, late or without an appointment, parking longer than booked or outside 5 to 30 minutes, a truck or a container booked twice, a truck that went in without a bon, times out of order, settings and incidents that cannot be used, and a container that is not in the yard, is suspended, has no customs clearance, stands under others or is already there.
 - **Assumed:** all the minutes until the file gives real ones, one lane in and one out, two trucks at a time in each interchange zone, and the waiting lanes. TOS trouble is taken to stop taxation and the entrance, and a power cut everything. The drive from the office to the entrance is not counted. The office and the entrance are placed from local knowledge, and their sizes are made up. Trucks are placed by calculation; nothing is tracked.
+
+### The quay
+
+The **Quay** tab holds what is written down beside the ship. The example ships come with made-up lists. These sheets of the Excel model, or a workbook with only them, replace those:
+
+| Sheet | One row per | Columns |
+| --- | --- | --- |
+| Pointage | container that came off or went on | Date, Shift, Navire, **Opération**, **Numéro Conteneur**, Code ISO, P/V, Numéro Scellé, Position, Avaries / Réserves |
+| Arrêts | stop of work | **Date**, Shift, Navire, Opération, **Cause**, **Durée (min)**, Remarque |
+
+**Tally.** It is compared with the orders of the open MOVINS. Without one, a plan arriving at Agadir gives what to discharge, and a plan leaving it what was loaded there. The tab lists containers that are missing, not in the plan, tallied twice, under the wrong operation, of another type or in another cell, and the damage noted. A number that is one slip away from a missing one is shown as probably that one. One file can hold several ships, and each ship gets its own rows. **Save CSV** writes the differential statement. Load reports leave out most container numbers, so little of them can be compared.
+
+**Stops.** Minutes lost by cause, shift, ship and operation. The causes are a list to choose from, and any other words are kept as they are.
+
+**Ship's documents.** The latest times for what the agent and the terminal must send, from the port's [operating regulation](https://www.anp.org.ma/fra/Documents%20partages/Lois_et_reglementation/Reglementations_portuaires/Reglement_dexploitation_port_Agadir.pdf), articles 22, 76, 77, 101 and 176. Enter the times of the call to get the dates. They are not saved.
 
 ### Stowage instructions (MOVINS)
 
