@@ -418,7 +418,7 @@ test "the grain silo holds what its operator says and stands clear of the road" 
     assert std.f64.abs(cell - 3700.0) < 75.0 && std.f64.abs(between - 1000.0) < 40.0
     let s = pistology.port.scene(9)
     let on = pistology.port.quay(2)
-    assert s.sights.len() == 3 && s.labels.len() == 5
+    assert s.sights.len() == 4 && s.labels.len() == 5
     // The loop road runs 38 m inland, then from 155 to 265 m along the quay and out to 117 m.
     for along in [161.0f64, 238.0] {
         for t in [66.0f64, 103.0] {
@@ -1229,6 +1229,14 @@ test "stops of work are read from the usual words" {
     assert s.findings.len() == 1 && s.findings[0].code == "QUAY_MINUTES"
     // Every cause of the list reads back as itself.
     for c in pistology.quay.CAUSES { assert pistology.quay.cause_of(c.1) == c.0 }
+}
+
+test "the bulk zone stands on land outside the yard" {
+    let s = pistology.port.scene(1)
+    let zone = pistology.port.Label { id: "", name: "", x: 0.0, y: 0.0, z: 0.0 }
+    for l in s.sights { if l.id == "bulk" { zone = l.clone() } }
+    assert zone.name == "Bulk zone" && ashore(s, zone.x, zone.z)
+    for p in s.yard { assert std.f64.abs(p.x - zone.x) > p.wide / 2.0 + 20.0 || std.f64.abs(p.z - zone.z) > p.deep / 2.0 + 20.0 }
 }
 
 test "a stop's minutes are read however they are written" {

@@ -65,7 +65,8 @@ Where the figures come from:
 - **Inferred:** which berth is where, from the order of the list and those lengths.
 - **Grain silo** behind berths 17 and 18, run by [SOSIPO](http://www.sosipo.com/terminal-cerealier-de-la-sosipo-au-port-dagadir/): 40,000 t, in ten round cells of 3,700 t and three of 1,000 t between them, fed by two unloaders of 600 t/h and a conveyor. The figures are from [ONICL](https://www.onicl.org.ma/portail/filiales/) and [its report of 2000](https://pdfslide.fr/documents/rapport-55a74f3fa8dcd.html), read through search results and not on the pages themselves. The map shows no building there, so the silo stands on the plot its truck road goes round, and its size is worked out from the tonnage. A planned extension of 30,000 t is not drawn. The grain carrier alongside, the crane with a grab and its hopper show how the berth works; their places are made up.
 - **Gantries:** two of 40 t, on the quay the yard is behind. A container ship goes to berths 12 to 14 first.
-- **Made up:** other building heights, where the cranes stand along the quay, where the three grey ships lie. They are MSC Olia, CMA CGM Dakhla and Pan Topaz, to scale.
+- **Bulk zone** past the depots of empties, outside the yard's fence at berth 12. A plan of the terminal and local knowledge put it there; its outline is the ground left between the yard and the water. Coal is from ANP's list for berths 12 to 14. Empty lorries come one by one under the hopper, which the crane fills from the ship, and leave full. Click the zone's name to see five go through; they also move with the trucks' clock. The heaps, the times, the number of lorries and the ship's place are made up.
+- **Made up:** other building heights, where the cranes stand along the quay, and where the four grey ships lie. They are MSC Olia, CMA CGM Dakhla, Pan Topaz and Rix Onyx, to scale.
 
 ### The container yard
 
@@ -168,7 +169,7 @@ A plan from `MAAGA` leaves, one with next port `MAAGA` arrives, and any other is
 - **Not published by ANP:** the channel's width and depth and the turning circle. Its berth, project and regulation pages, financial reports and public tender notices for Agadir do not give them. Only the depth at the berth is checked, and the room to swing is measured on the map.
 - **Made up:** lanes, speeds, time between ships and waiting places. The tide stands still while ships sail.
 
-The three grey ships are left out when there are several.
+The grey ships are left out when there are several.
 
 The fit check compares length with the quay, and draught plus 10% with the depth and tide. The 10% is a rule of thumb, not a port rule. It does not cover the depth of the approach channel or crane reach. Not for navigation.
 

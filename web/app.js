@@ -254,9 +254,9 @@ function play(on) {
 function berthAt(i) { leaveZone(); here().berth = i; tab = 'port'; const far = cam.dist > 700; setHarbour(); if (fleet.length === 1) { settle(); setHarbour(); } drawPanel(); if (far) look('port'); }
 // Goes to a landmark, seen from the water.
 function visit(l) {
-  if (!['silo', 'grain'].includes(l.id)) { tab = 'trucks'; seeTrucks('line'); return; }
-  const P = renderer.port.pose, [x, z] = turnBy(l.x, l.z, P[3]); ride = false; follow = null;
-  Object.assign(cam, { yaw: 2.35 + P[3], pitch: .36, dist: 380 * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw();
+  if (!['silo', 'grain', 'bulk'].includes(l.id)) { tab = 'trucks'; seeTrucks('line'); return; }
+  const P = renderer.port.pose, dig = l.id === 'bulk', to = dig ? harbour.scene.bulkers.stops[4] : l, [x, z] = turnBy(to.x, to.z, P[3]); ride = false; follow = null;
+  Object.assign(cam, { yaw: (dig ? -.75 : 2.35) + P[3], pitch: dig ? .5 : .36, dist: (dig ? 165 : 380) * Math.max(1, 1.1 * $('gl').clientHeight / $('gl').clientWidth), x: x + P[0], y: 18, z: z + P[2] }); redraw(); if (l.id === 'bulk') runBulk();
 }
 function placeNames(m) {
   const box = $('berths'), on = harbour.on && !isolate, show = on && cam.dist > 420; box.hidden = !show; $('plots').hidden = !on; if (!on) return;
@@ -289,7 +289,7 @@ function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
   ride = view !== 'port' && view !== 'yard'; follow = null;
   // As on its plan: from above, with the quay along the foot.
-  if (view === 'yard') return overYard(75, 404, 395, 165, 1.3);
+  if (view === 'yard') return overYard(55, 404, 440, 165, 1.3);
   if (!ride) {
     if (harbour.plan.length > 0) { follow = {}; return place(); }
     const P = renderer.port.pose, [x, z] = turnBy(-67, -6, P[3]);
@@ -336,7 +336,7 @@ function paintYard() {
     const z = s.yard[pi], b = yard.bases[pi], k = park.at % levelSize(pi), h = b.tall - .04, row = Math.floor(k / b.places), i = k % b.places;
     extra = [z.x - z.wide / 2 + (i + .5) * z.wide / b.places, 6.35 + park.level * b.tall + h / 2, z.z + z.deep / 2 - (row + .5) * z.deep / z.rows, Math.min(b.feet === 40 ? 12.19 : 6.06, z.wide / b.places - .3), h, 2.44, 1, .69, .07, .9];
   }
-  renderer.setInstances(renderer.gear, Float32Array.from([...boxes, ...(extra ?? [])])); renderer.setInstances(renderer.lorries, Float32Array.from(truckBoxes()), renderer.g.DYNAMIC_DRAW);
+  renderer.setInstances(renderer.gear, Float32Array.from([...boxes, ...(extra ?? [])])); standLorries();
   [...$('plots').children].forEach((b, i) => b.setAttribute('aria-pressed', i === pi));
 }
 function zoneAt(i, at = -1) {
@@ -462,6 +462,40 @@ const visitDays = () => [...new Set(yard.visits.filter(v => v.steps.length).map(
 // Starts at the moment the file stands for, or else when most trucks are on the road.
 function rushOf(day) { return fileTime(day) || yard.flow.tallies.find(x => x.plan === truck.plan && x.pace === truck.pace && x.day === day)?.at || day * DAY + 36000; }
 function startTrucks() { const d = visitDays(); Object.assign(truck, { one: -1, q: '', phase: '', most: 60, plan: 'file', pace: 1, day: d[0] ?? 0 }); truck.now = d.length ? rushOf(d[0]) : 0; }
+// The bulk zone's lorries and crane. One lorry takes five minutes of the trucks' clock, or eight seconds after a click on the zone.
+const bulk = { at: 0, until: 0 };
+const smooth = f => { const x = Math.min(1, Math.max(0, f)); return x * x * (3 - 2 * x); };
+function bulkBoxes() {
+  const { stops: S, crane: C, working } = harbour.scene.bulkers, out = [], y0 = harbour.scene.lanes.y, black = [.2, .2, .22], u = working ? truck.now / 300 % 1000 + bulk.at + .5 : 0, n = Math.floor(u), f = u - n;
+  const box = (x, y, z, yaw, len, high, wide, c) => out.push(x, y + high / 2, z, len, high, wide, ...c, 3, yaw);
+  const turn = s => Math.atan2(s.ahead_z, s.ahead_x);
+  // Each moves on one place, stands, and the fifth place is under the hopper.
+  for (let i = 1; i < S.length; i++) {
+    if (!working && i > 4) break;
+    const a = S[i - 1], b = S[i], e = working ? smooth(f / .16) : 1, x = a.x + (b.x - a.x) * e, z = a.z + (b.z - a.z) * e, from = turn(a), yaw = from + Math.atan2(Math.sin(turn(b) - from), Math.cos(turn(b) - from)) * e, c = Math.cos(yaw), s = Math.sin(yaw);
+    const part = (ahead, aside, up, len, high, wide, tint) => box(x + c * ahead - s * aside, y0 + up, z + s * ahead + c * aside, yaw, len, high, wide, tint), body = [.62, .64, .66], full = i > 4 ? 1 : i === 4 ? Math.min(1, Math.max(0, (f - .2) / .75)) : 0;
+    part(3.6, 0, .5, 2, 2.5, 2.4, [[.12, .36, .66], [.75, .3, .16], [.86, .86, .84], [.2, .5, .32]][(n - i + 4000) % 4]);
+    part(-.6, 0, .3, 8.6, .7, 2.2, [.1, .11, .12]); part(-1.1, 0, 1, 6.6, .25, 2.5, body);
+    for (const side of [-1.2, 1.2]) part(-1.1, side, 1.2, 6.6, 1.5, .12, body); for (const end of [-4.35, 2.15]) part(end, 0, 1.2, .12, 1.5, 2.5, body);
+    if (full > 0) { part(-1.1, 0, 1.25, 6.3, .1 + 1.3 * full, 2.25, black); if (full > .8) part(-1.1, 0, 2.6, 4.4, .45 * (full - .8) / .2, 1.5, black); if (i === 4 && full < 1) part(-1.1, 0, 1.4, .7, 3.9, .7, black); }
+  }
+  // Three grabs to a lorry: down in the hold, up, over to the hopper, open, back.
+  const g = f * 3 % 1, hop = S[4], ship = turn(C), over = Math.atan2(hop.z - C.z, hop.x - C.x), swing = working ? smooth((g - .3) / .2) - smooth((g - .65) / .2) : 0, yaw = ship + Math.atan2(Math.sin(over - ship), Math.cos(over - ship)) * swing, c = Math.cos(yaw), s = Math.sin(yaw), reach = 23.6;
+  const low = working ? 8.8 + harbour.tide + (15.2 - harbour.tide) * (swing > 0 ? 1 : g < .3 ? smooth((g - .15) / .15) : 1 - smooth((g - .87) / .13)) : 32, tip = y0 + 42;
+  for (let r = 1; r < reach; r += .9) box(C.x + c * r, y0 + 15.4 + (r - 1) / (reach - 1) * 26, C.z + s * r, yaw, 1, 1.9, 1.3, [.84, .6, .15]);
+  box(C.x + c * reach, low + 3, C.z + s * reach, yaw, .4, tip - low - 3, .4, [.1, .1, .11]); box(C.x + c * reach, low, C.z + s * reach, yaw, 3.4, 3, 3, [.3, .31, .33]);
+  if (working && g > .15 && g < .58) box(C.x + c * reach, low - .5, C.z + s * reach, yaw, 2.6, .9, 2.4, black);
+  return out;
+}
+// Runs five lorries through, as long as the zone is looked at.
+function runBulk() {
+  if (!harbour.scene.bulkers.working || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const on = bulk.until > performance.now(); bulk.until = performance.now() + 40000; if (on) return;
+  let was = performance.now();
+  const step = now => { if (!harbour.on || isolate || now > bulk.until) { bulk.until = 0; return; } bulk.at += Math.min(100, Math.max(0, now - was)) / 8000; was = now; if (harbour.scene.bulkers.working) { standLorries(); redraw(); } requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+const standLorries = () => renderer.setInstances(renderer.lorries, Float32Array.from([...truckBoxes(), ...bulkBoxes()]), renderer.g.DYNAMIC_DRAW);
 // The trucks at that time, as boxes for the port's scene.
 function truckBoxes() {
   const L = harbour.scene.lanes, out = []; truck.drawn = [];
@@ -855,7 +889,7 @@ function portPanel() {
     ...yardSection(),
     el('h3', {}, t('Ships that called in 2026')), el('table', {}, ...[['Ship', 'Calls', 'Length', 'Beam'], ...[...CALLED, [doc.vessel || t('This ship'), 'this ship', '', L.loa, L.beam]].sort((a, b) => b[3] - a[3])].map((r, i) => el('tr', { className: r[1] === 'this ship' ? 'own' : '' }, ...(i ? [el('td', {}, r[0], el('small', {}, t(r[1]))), el('td', {}, r[2]), el('td', {}, num(r[3]) + ' m'), el('td', {}, num(r[4]) + ' m')] : r.map(c => el('th', {}, t(c))))))),
     L.loa > 243.5 ? el('p', { className: 'note warn' }, t('Longer than the longest container ship found in the 2026 calls. Ask the harbour master.')) : null,
-    el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla and Pan Topaz to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
+    el('p', { className: 'note' }, [t('Fit allows 10% of the draught under the keel. Spring tides run from 0.4 to 3.95 m, neaps from 1.45 to 2.94 m.'), fleet.length === 1 && t('The grey ships are MSC Olia, CMA CGM Dakhla, Pan Topaz and Rix Onyx to scale; where they lie is made up.'), t('Building heights, cranes and containers ashore are illustrative. Not for navigation. Outline ©'), ''].filter(x => x !== false).join(' '), link('https://www.openstreetmap.org/copyright', t('OpenStreetMap contributors')), ', ', link('https://openmaptiles.org/', 'OpenMapTiles'), ', ', link('https://openfreemap.org/', 'OpenFreeMap'), '. ' + t('Berths, tides and calls:') + ' ', link('https://www.anp.org.ma/fr/port/agadir/page/PortInfrastructure', 'ANP'), '.')].filter(Boolean);
 }
 function showHarbour(on) { if (!on && harbour.scene) leaveZone(); harbour.on = on; harbour.time = 0; if (on) tab = tab === 'ships' ? tab : 'port'; else if (cam.dist > 700 || !ride) look('iso'); setHarbour(); if (on) { settle(); setHarbour(); } drawPanel(); }
 
