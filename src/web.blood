@@ -1,0 +1,116 @@
+/// The WebAssembly boundary. Every call is a pure function of its arguments. Calls that return text
+/// write it to `out` and answer its length; if that is more than `out` holds, nothing is written and
+/// the caller retries with a bigger buffer.
+namespace pistology.web
+
+priv fn put(text: str, mut out: [u8]) -> u32 {
+    let n = text.len()
+    if n <= out.len() {
+        for i in 0..n { out[i] = text.byte(i) }
+    }
+    n.to_u32()
+}
+
+priv fn port_list(raw: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in pistology.edifact.decode(raw).split(",") {
+        let t = s.trim()
+        if !t.is_empty() { out.push(t) }
+    }
+    move out
+}
+
+/// Parses, lays out and checks a plan. `ship` may be empty; `ports` is a comma-separated rotation.
+@export("bv_open")
+pub fn open(edi: [u8], ship: [u8], ports: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.open(edi, ship, port_list(ports))), mut out)
+}
+
+/// The plan before (`after` 0) or after the orders of a MOVINS.
+@export("bv_orders")
+pub fn orders(after: u32, edi: [u8], ship: [u8], ports: [u8], movins: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.instruct(edi, ship, port_list(ports), movins, after == 1)), mut out)
+}
+
+/// The MOVINS that turns one plan into the other. `minutes` is the time now, from 1 January 1970.
+@export("bv_movins")
+pub fn movins(minutes: f64, before: [u8], after: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.movins.between(before, after, minutes.to_i64())), mut out)
+}
+
+@export("bv_compare")
+pub fn compare(before: [u8], after: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.document.compare(before, after)), mut out)
+}
+
+/// 0 and 1 are the first ship's two plans, 2 its ship plan, 3 and 4 the plans of two more ships, 5 the
+/// orders for the first of those.
+@export("bv_sample")
+pub fn sample(which: u32, mut out: [u8]) -> u32 {
+    put(if which == 2 { pistology.sample.ship_plan() } else if which == 5 { pistology.sample.movins() } else if which > 2 { pistology.sample.visitor(which.to_u64() - 3) } else { pistology.sample.baplie(which.to_u64()) }, mut out)
+}
+
+/// The port. See `pistology.port.scene`.
+@export("bv_port")
+pub fn port(alone: u32, loa: f64, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.scene(alone.to_u64(), loa)), mut out)
+}
+
+/// Plans the ships' movements. `ships` holds loa, beam, draught, middle, freeboard, move, berth (-1 for
+/// any) and turned for each one. See `pistology.traffic.plan`.
+@export("bv_sail")
+pub fn sail(tide: f64, ships: [f64], mut out: [u8]) -> u32 {
+    let all: Vec<pistology.traffic.Vessel> = []
+    for i in 0..ships.len() / 8 {
+        let o = i * 8
+        let does: pistology.traffic.Does = if ships[o + 5] == 0.0 { .Leaves } else if ships[o + 5] == 1.0 { .Arrives } else { .Stays }
+        all.push(pistology.traffic.Vessel { loa: ships[o], beam: ships[o + 1], draft: ships[o + 2], mid: ships[o + 3], freeboard: ships[o + 4], does, berth: if ships[o + 6] < 0.0 { .None } else { .Some(ships[o + 6].to_u64()) }, turned: ships[o + 7] == 1.0 })
+    }
+    put(std.json.encode(pistology.traffic.plan(all, tide)), mut out)
+}
+
+priv fn put_bytes(bytes: [u8], mut out: [u8]) -> u32 {
+    if bytes.len() <= out.len() { for i in 0..bytes.len() { out[i] = bytes[i] } }
+    bytes.len().to_u32()
+}
+
+/// What stands in the container yard and the truck appointments: an Excel workbook, or the made-up day
+/// when it is empty. With `visits`, another workbook, the appointments come from that one.
+@export("bv_yard")
+pub fn yard(book: [u8], visits: [u8], mut out: [u8]) -> u32 {
+    put(std.json.encode(if book.is_empty() { pistology.sample.yard() } else if visits.is_empty() { pistology.stock.open(book) } else { pistology.stock.open_both(book, visits) }), mut out)
+}
+
+/// The quay's tally and stops in a workbook, or the made-up ones when it is empty, and how the tally differs
+/// from a plan and its MOVINS. Both of those may be empty.
+@export("bv_quay")
+pub fn quay(book: [u8], edi: [u8], movins: [u8], mut out: [u8]) -> u32 { put(std.json.encode(pistology.quay.open(book, edi, movins)), mut out) }
+
+/// The Excel model to fill in, as bytes.
+@export("bv_model")
+pub fn model(mut out: [u8]) -> u32 { put_bytes(pistology.stock.workbook([], [], []), mut out) }
+
+/// How the ship fits each berth.
+@export("bv_fit")
+pub fn fit(loa: f64, draft: f64, tide: f64, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.fits(loa, draft, tide)), mut out)
+}
+
+priv fn camera(c: [f64]) -> pistology.view.Camera {
+    pistology.view.Camera { yaw: c[0], pitch: c[1], dist: c[2], target: pistology.view.V3 { x: c[3], y: c[4], z: c[5] }, aspect: c[6] }
+}
+
+/// `c` is yaw, pitch, distance, target x, y, z and aspect. `out` takes 25 numbers.
+@export("bv_camera")
+pub fn view(c: [f64], mut out: [f32]) {
+    let m = camera(c).matrix()
+    for i in 0..25 { out[i] = m[i].to_f32() }
+}
+
+/// Index of the box under the pointer, or -1.
+@export("bv_pick")
+pub fn pick(c: [f64], boxes: [f32], x: f64, y: f64) -> i32 {
+    if camera(c).pick(boxes, x, y) is .Some(i) { i.to_i32() } else { -1 }
+}
+
+pub fn main() {}

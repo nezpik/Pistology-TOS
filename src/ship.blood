@@ -1,0 +1,137 @@
+/// The ship plan. Reads Open Vessel Definition JSON (github.com/tedivo/OpenVesselDefinition).
+namespace pistology.ship
+
+@derive(Copy)
+pub struct Slot {
+    /// Always an odd bay.
+    pub bay: u64
+    pub row: u64
+    pub tier: u64
+    pub s20: bool
+    pub s40: bool
+    pub plug: bool
+}
+
+/// Greatest weight of one stack, in kilograms. 0 means the plan gives none.
+@derive(Copy)
+pub struct Limit {
+    pub bay: u64
+    pub deck: bool
+    pub w20: f64
+    pub w40: f64
+}
+
+pub struct Part {
+    /// bridge or funnel
+    pub kind: str
+    pub bay: u64
+    pub aft: bool
+    pub metres: f64
+}
+
+pub struct Ship {
+    pub name: str = ""
+    pub imo: str = ""
+    pub class: str = ""
+    pub loa: f64 = 0.0
+    pub slots: Vec<Slot> = []
+    pub limits: Vec<Limit> = []
+    pub parts: Vec<Part> = []
+    /// Forward bays that share a 40 ft position with the next odd bay aft.
+    pub joined: Vec<u64> = []
+    /// Bays whose 20 ft boxes lie across the ship.
+    pub across: Vec<u64> = []
+}
+
+pub struct BadShip { pub why: str }
+
+/// A yes in this format is a number above 0 or an object of options, such as `{"cone": 1}`.
+priv fn yes(c: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
+    let .Some(v) = c.opt_field(key)? else { return false }
+    match v.kind()? {
+        .Object => true,
+        .Number => v.as_f64()? > 0.0,
+        _ => false,
+    }
+}
+
+priv fn read_slots(mut ship: Ship, bay: u64, c: std.json.Cursor) fails { std.json.Bad } {
+    let it = c
+    while it.next_field()? is .Some(f) {
+        let pos = f.value.str_or("pos", "")?
+        if pos.len() != 4 { continue }
+        let n = std.num.parse_u64(pos) ?? 0
+        if n % 100 == 0 { continue }
+        let s20 = false
+        let s40 = false
+        if f.value.opt_field("sizes")? is .Some(sizes) {
+            s20 = yes(sizes, "20")?
+            s40 = yes(sizes, "40")? || yes(sizes, "45")?
+        }
+        if !s20 && !s40 { continue }
+        ship.slots.push(Slot { bay, row: n / 100, tier: n % 100, s20, s40, plug: yes(f.value, "reefer")? })
+    }
+}
+
+priv fn read_limit(c: std.json.Cursor, feet: str) -> f64 fails { std.json.Bad } {
+    if c.opt_field("infoByContLength")? is .Some(info) {
+        if info.opt_field(feet)? is .Some(one) { return one.f64_or("rowWeight", 0.0)? / 1000.0 }
+    }
+    0.0
+}
+
+priv fn read(raw: [u8]) -> Ship fails { std.json.Bad } {
+    let root = std.json.Cursor.new(raw)
+    let ship = Ship {}
+    if root.opt_field("shipData")? is .Some(d) {
+        ship.name = d.str_or("shipName", "")?
+        // Some writers give the IMO number as a number.
+        if d.opt_field("imoCode")? is .Some(v) {
+            ship.imo = match v.kind()? {
+                .Number => "${v.as_f64()?.to_u64()}",
+                _ => d.str_or("imoCode", "")?,
+            }
+        }
+        ship.class = d.str_or("shipClass", "")?
+        ship.loa = d.f64_or("loa", 0.0)? / 1000.0
+    }
+    let bays = root.field("baysData")?
+    while bays.next_elem()? is .Some(b) {
+        let bay = std.num.parse_u64(b.str_or("isoBay", "")?) ?? 0
+        // Bay numbers have three digits, and no ship comes near this many.
+        if bay % 2 == 0 || bay > 199 { continue }
+        let deck = b.f64_or("level", 1.0)? < 1.5
+        if b.opt_field("perSlotInfo")? is .Some(slots) { read_slots(mut ship, bay, slots)? }
+        let w20 = read_limit(b, "20")?
+        let w40 = read_limit(b, "40")?
+        if w20 > 0.0 || w40 > 0.0 { ship.limits.push(Limit { bay, deck, w20, w40 }) }
+        // 1 pairs with the bay ahead, 2 with the bay behind.
+        let pair = b.f64_or("pairedBay", 0.0)?
+        let fwd: u64 = if pair == 1.0 && bay > 2 { bay - 2 } else if pair == 2.0 { bay } else { 0 }
+        if fwd > 0 && !ship.joined.contains(fwd) { ship.joined.push(fwd) }
+    }
+    if root.opt_field("vesselPartsData")? is .Some(parts) {
+        while parts.next_elem()? is .Some(p) {
+            let t = p.str_or("type", "")?
+            if t != "BRG" && t != "SMK" { continue }
+            let bay = std.num.parse_u64(p.str_or("slotRefId", "")?) ?? 0
+            if bay == 0 { continue }
+            let mm = p.f64_or("len", 14000.0)?
+            ship.parts.push(Part {
+                kind: if t == "BRG" { "bridge" } else { "funnel" }
+                bay: if bay % 2 == 0 { bay - 1 } else { bay }
+                aft: p.f64_or("posRef", 2.0)? > 1.5
+                metres: std.f64.clamp(mm / 1000.0, 3.0, 40.0)
+            })
+        }
+    }
+    move ship
+}
+
+pub fn parse(raw: [u8]) -> Ship fails { BadShip } {
+    let ship = try { read(raw)? } catch {
+        std.json.Bad { .. } => fail BadShip { why: "This is not an Open Vessel Definition file: baysData is missing or the JSON is broken." }
+    }
+    if ship.slots.is_empty() { fail BadShip { why: "The ship plan has no container slots (perSlotInfo)." } }
+    move ship
+}

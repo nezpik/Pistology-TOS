@@ -1,0 +1,713 @@
+/// What stands in the container yard, from an Excel workbook. One sheet lists the containers with their
+/// addresses, another the history of their operations, headed like the terminal's own screen, and a
+/// third the truck appointments, which `pistology.trucks` reads. The headings are matched whatever their order, accents and case, in French or English.
+namespace pistology.stock
+
+@derive(std.Json)
+pub struct Container {
+    pub id: str = ""
+    pub iso: str = ""
+    pub feet: u64 = 0
+    pub kind: str = ""
+    /// P for full (plein), V for empty (vide), or "".
+    pub full: str = ""
+    pub line: str = ""
+    pub agent: str = ""
+    /// Import, Export or "".
+    pub sense: str = ""
+    pub kg: f64 = 0.0
+    pub temp: Option<f64> = .None
+    pub seal: str = ""
+    /// yes, no or "": on Marsa Maroc's loading sequence, and cleared by customs.
+    pub sequenced: str = ""
+    pub cleared: str = ""
+    /// `2026-12-20 14:05`
+    pub since: str = ""
+    pub status: str = ""
+    pub address: str = ""
+    /// The row of the workbook it comes from.
+    pub row: u64 = 0
+    /// Its zone and its number in that base's addresses, or -1.
+    pub zone: i64 = -1
+    pub place: i64 = -1
+    /// Its number among the boxes drawn, or -1.
+    pub drawn: i64 = -1
+}
+
+/// One line of a container's history.
+@derive(std.Json)
+pub struct Operation {
+    pub id: str = ""
+    /// In, Out, or as filed.
+    pub kind: str = ""
+    pub full: str = ""
+    pub line: str = ""
+    pub agent: str = ""
+    pub order: str = ""
+    pub reference: str = ""
+    /// Truck, Ship, or as filed.
+    pub via: str = ""
+    pub at: str = ""
+    pub terminal: str = ""
+    pub status: str = ""
+    pub address: str = ""
+}
+
+/// The container places of a base. Empty for the other zones.
+@derive(std.Json)
+pub struct Base {
+    pub places: u64 = 0
+    pub feet: u64 = 0
+    pub tall: f64 = 0.0
+    /// More piles in a row than fit at full length, so the boxes are drawn shorter.
+    pub squeezed: bool = false
+    /// Every address, level by level from the bottom, row by row from the inland side, place by place
+    /// from the east, and for each the number of its container, or -1 where it is empty.
+    pub addresses: Vec<str> = []
+    pub stock: Vec<i64> = []
+}
+
+@derive(std.Json)
+pub struct Yard {
+    pub ok: bool = false
+    pub error: str = ""
+    pub sample: bool = false
+    pub containers: Vec<Container> = []
+    pub operations: Vec<Operation> = []
+    /// One per zone of `pistology.yard.zones`.
+    pub bases: Vec<Base> = []
+    pub boxes: Vec<f64> = []
+    pub findings: Vec<pistology.Finding> = []
+    /// Whether the file lists containers, and whether it lists appointments.
+    pub stocked: bool = false
+    pub booked: bool = false
+    pub visits: Vec<pistology.trucks.Visit> = []
+    /// Their `units` count `visits`.
+    pub visit_findings: Vec<pistology.Finding> = []
+    pub flow: pistology.flow.Flow = pistology.flow.Flow {}
+}
+
+/// The report's four statuses in order, then the exceptional one.
+const STATUSES: [(str, str); 5] = [("registered", "Enregistré"), ("active", "Activé"), ("running", "En cours"), ("done", "Exécuté"), ("held", "Suspendu")]
+
+// ---- Reading cells ----
+
+/// Lower-case letters and digits only, accents taken off: `N° Conteneur` is `nconteneur`.
+pub fn fold(s: str) -> str {
+    let t = s.clone()
+    for p in [("é", "e"), ("è", "e"), ("ê", "e"), ("É", "e"), ("È", "e"), ("Ê", "e"), ("à", "a"), ("â", "a"), ("À", "a"), ("ç", "c"), ("î", "i"), ("ï", "i"), ("ô", "o"), ("û", "u"), ("ù", "u")] { t = t.replace(p.0, p.1) }
+    let b = std.bytes.Bytes.new()
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= 'A' && c <= 'Z' { b.push_byte(c + 32) } else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { b.push_byte(c) }
+    }
+    b.to_str() ?? ""
+}
+
+pub fn one_of(s: str, list: str) -> bool { !s.is_empty() && " $list ".contains(" $s ") }
+
+const ID: u64 = 0
+const ADDRESS: u64 = 1
+const ISO: u64 = 2
+const FULL: u64 = 3
+const LINE: u64 = 4
+const AGENT: u64 = 5
+const SENSE: u64 = 6
+const KG: u64 = 7
+const TEMP: u64 = 8
+const SEAL: u64 = 9
+const SEQUENCED: u64 = 10
+const CLEARED: u64 = 11
+const AT: u64 = 12
+const STATUS: u64 = 13
+const KIND: u64 = 14
+const ORDER: u64 = 15
+const REFERENCE: u64 = 16
+const VIA: u64 = 17
+const TERMINAL: u64 = 18
+const SIZE: u64 = 19
+
+const HEADINGS: [str; 20] = [
+    "numeroconteneur numeroduconteneur nconteneur noconteneur conteneur numerotc numerodutc ntc notc tc nomduconteneur container containernumber containerno containerid",
+    "adresse adresseparc position positionconteneur emplacement address yardaddress yardposition location",
+    "codeiso iso isocode typeiso typetc typeconteneur type sizetype containertype",
+    "pv pleinvide fe ef fullempty",
+    "armateur compagnie compagniemaritime carrier line shippingline operator",
+    "agentmaritime agent shippingagent",
+    "sens importexport impexp regime trafic direction",
+    "poids poidsbrut poidskg poidsbrutkg poidst poidsbrutt vgm vgmkg weight weightkg grossweight grossweightkg",
+    "temperature temperaturec temp tempc consigne settemperature",
+    "numeroscelle numeroduscelle nscelle scelle plomb seal sealnumber sealno",
+    "sequence sequencee sequenced",
+    "accorddouane accordedouane accordedouanier accorddeladouane douane mainlevee customs customscleared cleared",
+    "dateheure date datetime dateentree dateheureentree datedentree entreele arrivee since",
+    "statut etat status state",
+    "typeoperation operation mouvement movement typemouvement operationtype",
+    "typeordre ordre ordertype order",
+    "referenceordre refordre reference orderreference",
+    "voie mode moyen via",
+    "terminal",
+    "taille pieds dimension size length",
+]
+
+/// Which column holds what, or -1. Empty when the row is not a row of headings.
+priv fn headings(r: pistology.xlsx.Row) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let found: u64 = 0
+    for h in HEADINGS {
+        let at: i64 = -1
+        for i in 0..r.cells.len() {
+            if at < 0 && one_of(fold(r.cells[i]), h) { at = i.to_i64() }
+        }
+        if at >= 0 { found += 1 }
+        out.push(at)
+    }
+    if out[ID] < 0 || found < 2 { [] } else { move out }
+}
+
+pub fn cell(r: pistology.xlsx.Row, heads: Vec<i64>, what: u64) -> str {
+    if heads[what] < 0 { return "" }
+    let i = heads[what].to_u64()
+    if i < r.cells.len() { r.cells[i].clone() } else { "" }
+}
+
+/// Capitals and digits only.
+pub fn number_of(s: str) -> str { std.text.ascii_upper_str(fold(s)) }
+
+/// Zeros typed as the letter O, spaces and dashes are put right: `bo12-a07` is `B012A07`.
+priv fn address_of(s: str) -> str {
+    let t = number_of(s)
+    if t.len() != 7 || t.byte(0) > 'F' { return t }
+    let out: str = ""
+    for i in 0..7 { out.push(if t.byte(i) == 'O' && i != 0 && i != 4 { "0" } else { t[i..i + 1].clone() }) }
+    out
+}
+
+/// "" stays "", and what is not known comes back as `None`.
+priv fn status_of(s: str) -> Option<str> {
+    let f = fold(s)
+    .Some(if f.is_empty() { "" } else if f.starts_with("enregistr") || f.starts_with("regist") { "registered" } else if f.starts_with("activ") { "active" }
+        else if f.starts_with("encours") || f.contains("prepar") || f == "inprogress" || f == "running" { "running" } else if f.starts_with("execut") || f == "completed" || f == "done" { "done" }
+        else if f.starts_with("suspend") { "held" } else { return .None })
+}
+
+pub fn full_of(s: str) -> str {
+    let f = fold(s)
+    if one_of(f, "p plein pleine f full 5") { "P" } else if one_of(f, "v vide e empty mt 4") { "V" } else { "" }
+}
+
+pub fn yes_of(s: str) -> str {
+    let f = fold(s)
+    if f.is_empty() { "" } else if f == "n" || f == "0" || f == "false" || f == "faux" || f.starts_with("no") { "no" } else { "yes" }
+}
+
+pub fn figure(s: str) -> Option<f64> { pistology.baplie.number(s.replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "")) }
+
+/// Days from 1 January 1970 to a date.
+pub fn day_number(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 }
+    let era = y / 400
+    let yoe = y - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Minutes from 1 January 1970, written `2026-12-20 14:05`.
+pub fn stamp(minutes: i64) -> str {
+    let z = minutes / 1440 + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    "${yoe + era * 400 + (if m <= 2 { 1 } else { 0 })}-${two(m)}-${two(doy - (153 * mp + 2) / 5 + 1)} ${two(minutes % 1440 / 60)}:${two(minutes % 60)}"
+}
+
+/// The minutes a `stamp` stands for.
+pub fn minutes_of(at: str) -> i64 {
+    if at.len() < 16 { return 0 }
+    day_number(digits(at, 0, 4).to_i64(), digits(at, 5, 7).to_i64(), digits(at, 8, 10).to_i64()) * 1440 + digits(at, 11, 13).to_i64() * 60 + digits(at, 14, 16).to_i64()
+}
+
+/// An hour of the 12-hour clock on the 24-hour one. `half` is am, pm or "".
+pub fn of_day(h: i64, half: str) -> i64 { if half == "pm" && h < 12 { h + 12 } else if half == "am" && h == 12 { 0 } else { h } }
+
+/// A day number as Excel keeps dates, from 1980 on, or text: `08/07/2024 12:22`, day first, or `2024-07-08T12:22`.
+pub fn when(s: str, from_1904: bool) -> Option<str> {
+    let t = s.trim()
+    let serial = pistology.baplie.number(t) ?? 0.0
+    if serial >= 1.0 && serial < 80000.0 {
+        let at = (serial * 1440.0 + 0.5).to_i64() + (if from_1904 { 1462 } else { 0 }) * 1440 - 25569 * 1440
+        return if at < 3652 * 1440 { .None } else { .Some(stamp(at)) }
+    }
+    let parts: Vec<i64> = []
+    let inside = false
+    let first_wide = false
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' {
+            if inside && parts.len() == 1 && parts[0] > 999 { first_wide = true }
+            inside = false
+            continue
+        }
+        if !inside { parts.push(0) }
+        inside = true
+        let k = parts.len() - 1
+        if parts[k] > 9999 { return .None }
+        parts[k] = parts[k] * 10 + (c - '0').to_i64()
+    }
+    if parts.len() < 3 { return .None }
+    let (y, m, d) = if first_wide { (parts[0], parts[1], parts[2]) } else { (parts[2], parts[1], parts[0]) }
+    if y < 100 { y += 2000 }
+    // Month first is only taken where nothing else is possible.
+    if !first_wide && m > 12 && d <= 12 {
+        let was = m
+        m = d
+        d = was
+    }
+    let words = fold(t)
+    let h = of_day(if parts.len() > 3 { parts[3] } else { 0 }, if words.ends_with("pm") { "pm" } else if words.ends_with("am") { "am" } else { "" })
+    let min = if parts.len() > 4 { parts[4] } else { 0 }
+    if y < 1980 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 || h > 23 || min > 59 { return .None }
+    let out = stamp(day_number(y, m, d) * 1440 + h * 60 + min)
+    // 31 April comes back as 1 May.
+    if out[5..7].clone() != two(m) { .None } else { .Some(out) }
+}
+
+priv fn add(mut y: Yard, code: str, level: str, text: str, units: Vec<u64>) {
+    y.findings.push(pistology.Finding { code: code.clone(), level: level.clone(), text: text.clone(), units: units.clone() })
+}
+
+/// A size and type code, or words such as `40 frigo`.
+pub fn set_type(mut c: Container, iso: str, size: str) {
+    let t = number_of(iso)
+    let u = pistology.Unit { bay: 0, row: 0, tier: 0 }
+    if t.len() == 4 && ((t.byte(0) >= '1' && t.byte(0) <= '9') || t.byte(0) == 'L' || t.byte(0) == 'M') {
+        pistology.baplie.apply_iso(mut u, t)
+        c.iso = t
+        c.feet = u.feet
+        c.kind = u.kind
+        return
+    }
+    let words = "${fold(iso)} ${fold(size)}"
+    c.iso = iso.clone()
+    c.feet = if words.contains("20") { 20 } else if words.contains("40") { 40 } else if words.contains("45") { 45 } else { 0 }
+    c.kind = if words.contains("frigo") || words.contains("reefer") { "reefer" } else if words.contains("dry") { "dry" } else { "" }
+}
+
+priv fn read_stock(mut y: Yard, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool) {
+    let id = number_of(cell(r, h, ID))
+    if id.is_empty() {
+        if !cell(r, h, ADDRESS).is_empty() { add(mut y, "YARD_NO_ID", "warn", "Row ${r.number} has no container number", []) }
+        return
+    }
+    let n = y.containers.len()
+    let c = Container { id: id.clone(), row: r.number, address: address_of(cell(r, h, ADDRESS)), full: full_of(cell(r, h, FULL)), line: cell(r, h, LINE), agent: cell(r, h, AGENT), seal: cell(r, h, SEAL), sequenced: yes_of(cell(r, h, SEQUENCED)), cleared: yes_of(cell(r, h, CLEARED)), temp: figure(cell(r, h, TEMP)) }
+    set_type(mut c, cell(r, h, ISO), cell(r, h, SIZE))
+    let sense = fold(cell(r, h, SENSE))
+    c.sense = if sense.starts_with("i") { "Import" } else if sense.starts_with("e") { "Export" } else { "" }
+    // No container weighs under 100 kg, so a small number is in tonnes.
+    let kg = std.num.max(figure(cell(r, h, KG)) ?? 0.0, 0.0)
+    c.kg = if kg < 100.0 { kg * 1000.0 } else { kg }
+    let status = cell(r, h, STATUS)
+    if status_of(status) is .Some(s) { c.status = s } else { add(mut y, "YARD_STATUS", "warn", "$id has a status that is not known: $status", [n]) }
+    let at = cell(r, h, AT)
+    if !at.is_empty() { if when(at, from_1904) is .Some(s) { c.since = s } else { add(mut y, "YARD_DATE", "warn", "$id has a date that cannot be read: $at", [n]) } }
+    y.containers.push(move c)
+}
+
+priv fn read_operation(mut y: Yard, r: pistology.xlsx.Row, h: Vec<i64>, from_1904: bool) {
+    let id = number_of(cell(r, h, ID))
+    if id.is_empty() { return }
+    let kind = cell(r, h, KIND)
+    let order = cell(r, h, ORDER)
+    let o = Operation { id: id.clone(), full: full_of(cell(r, h, FULL)), line: cell(r, h, LINE), agent: cell(r, h, AGENT), reference: cell(r, h, REFERENCE), terminal: cell(r, h, TERMINAL), address: address_of(cell(r, h, ADDRESS)) }
+    let way = fold(if kind.is_empty() { order } else { kind })
+    o.kind = if way.starts_with("entre") || way == "in" || way.starts_with("gatein") { "In" } else if way.starts_with("sorti") || way == "out" || way.starts_with("gateout") { "Out" } else { kind.clone() }
+    let f = fold(order)
+    let load = if f.contains("plein") || f.contains("full") { "full" } else if f.contains("vide") || f.contains("empty") { "empty" } else { "" }
+    o.order = if load.is_empty() || !(f.starts_with("entre") || f.starts_with("sorti") || f.ends_with("in") || f.ends_with("out")) { order.clone() } else { "${if load == "full" { "Full" } else { "Empty" }} ${if f.starts_with("sorti") || f.ends_with("out") { "out" } else { "in" }}" }
+    let via = fold(cell(r, h, VIA))
+    o.via = if via == "camion" || via == "truck" { "Truck" } else if via == "navire" || via == "ship" || via == "vessel" || via == "bateau" { "Ship" } else { cell(r, h, VIA) }
+    let status = cell(r, h, STATUS)
+    if status_of(status) is .Some(s) { o.status = s } else { add(mut y, "YARD_STATUS", "warn", "$id has a status that is not known: $status", []) }
+    let at = cell(r, h, AT)
+    if !at.is_empty() { if when(at, from_1904) is .Some(s) { o.at = s } else { add(mut y, "YARD_DATE", "warn", "$id has a date that cannot be read: $at", []) } }
+    y.operations.push(move o)
+}
+
+/// The last operation of each container, by date and then by order in the file. With `done`, only
+/// those carried out count.
+priv fn latest(y: Yard, done: bool) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for i in 0..y.operations.len() {
+        if done && y.operations[i].status != "done" { continue }
+        let id = y.operations[i].id.clone()
+        let was = out.get(id) ?? i
+        if y.operations[i].at > y.operations[was].at || was == i { out.insert(id, i) }
+    }
+    move out
+}
+
+/// Reads a workbook. A history on its own gives the containers whose last completed operation is an entry.
+pub fn open(raw: [u8]) -> Yard {
+    let y = Yard {}
+    scan(mut y, raw, true, true)
+    settle(mut y)
+    y
+}
+
+/// The containers of one workbook with the appointments of another.
+pub fn open_both(stock: [u8], visits: [u8]) -> Yard {
+    let y = Yard {}
+    scan(mut y, stock, true, false)
+    if y.error.is_empty() { scan(mut y, visits, false, true) }
+    settle(mut y)
+    y
+}
+
+priv fn scan(mut y: Yard, raw: [u8], stock: bool, visits: bool) {
+    let book = pistology.xlsx.Book {}
+    try { book = pistology.xlsx.read(raw)? } catch {
+        pistology.xlsx.BadBook { why } => {
+            y.error = why
+            return
+        }
+    }
+    let known = false
+    let listed = false
+    for sheet in book.sheets {
+        let h: Vec<i64> = []
+        let trucks = false
+        // 1 for the settings of the terminal, 2 for its incidents.
+        let other: u64 = 0
+        for i in 0..sheet.rows.len() {
+            // Headings stand near the top, under a title or two.
+            if h.is_empty() {
+                if i >= 30 { break }
+                // The quay's sheets are for `pistology.quay`.
+                if !pistology.quay.stop_heads(sheet.rows[i]).is_empty() || !pistology.quay.tally_heads(sheet.name, sheet.rows[i]).is_empty() {
+                    known = true
+                    break
+                }
+                h = pistology.trucks.headings(sheet.name, sheet.rows[i])
+                trucks = !h.is_empty()
+                if h.is_empty() {
+                    h = pistology.trucks.setting_heads(sheet.rows[i])
+                    other = if h.is_empty() { 0 } else { 1 }
+                    if h.is_empty() {
+                        h = pistology.trucks.incident_heads(sheet.rows[i])
+                        if !h.is_empty() { other = 2 }
+                    }
+                    if other > 0 { continue }
+                }
+                if h.is_empty() { h = headings(sheet.rows[i]) }
+                if h.is_empty() { continue }
+                known = true
+                if !trucks && h[KIND] < 0 && h[ORDER] < 0 { listed = true }
+                continue
+            }
+            if other > 0 {
+                if visits { if other == 1 { pistology.trucks.read_setting(mut y, sheet.rows[i], h) } else { pistology.trucks.read_incident(mut y, sheet.rows[i], h, book.from_1904) } }
+                continue
+            }
+            if trucks { if visits { pistology.trucks.read(mut y, sheet.rows[i], h, book.from_1904) } }
+            else if !stock { continue }
+            else if h[KIND] >= 0 || h[ORDER] >= 0 { read_operation(mut y, sheet.rows[i], h, book.from_1904) } else { read_stock(mut y, sheet.rows[i], h, book.from_1904) }
+        }
+    }
+    if !known { y.error = "This workbook has no heading for the container number. Use the headings of the Excel model." }
+    if stock && (!listed || y.containers.is_empty()) { from_history(mut y) }
+}
+
+priv fn settle(mut y: Yard) {
+    if !y.error.is_empty() { return }
+    y.stocked = y.containers.len() + y.operations.len() > 0
+    y.booked = !y.visits.is_empty()
+    if !y.stocked && !y.booked {
+        y.error = "This workbook lists no containers."
+        return
+    }
+    finish(mut y)
+}
+
+priv fn from_history(mut y: Yard) {
+    let done = latest(y, true)
+    let last = latest(y, false)
+    for i in 0..y.operations.len() {
+        let o = y.operations[i].clone()
+        if o.kind != "In" || (done.get(o.id) ?? y.operations.len()) != i { continue }
+        let c = Container { id: o.id.clone(), full: o.full.clone(), line: o.line.clone(), agent: o.agent.clone(), since: o.at.clone(), address: o.address.clone() }
+        c.status = y.operations[last.get(o.id) ?? i].status.clone()
+        y.containers.push(move c)
+    }
+}
+
+/// Fills in what the history knows, checks the list and puts every container in its place.
+pub fn finish(mut y: Yard) {
+    y.ok = true
+    let last = latest(y, false)
+    let done = latest(y, true)
+    let seen: Map<str, u64> = Map.new()
+    for i in 0..y.containers.len() {
+        let c = y.containers[i].clone()
+        if last.get_cloned(c.id) is .Some(k) {
+            let o = y.operations[k].clone()
+            if c.status.is_empty() { c.status = o.status.clone() }
+            if c.full.is_empty() { c.full = o.full.clone() }
+            if c.line.is_empty() { c.line = o.line.clone() }
+            if c.agent.is_empty() { c.agent = o.agent.clone() }
+            if o.kind == "Out" && o.status == "done" { add(mut y, "YARD_GONE", "warn", "${c.id} is listed in the yard but its history says it has left", [i]) }
+        }
+        if done.get_cloned(c.id) is .Some(k) {
+            if c.since.is_empty() && y.operations[k].kind == "In" { c.since = y.operations[k].at.clone() }
+        }
+        if !pistology.check.valid_id(c.id) { add(mut y, "CHECK_DIGIT", "warn", "${c.id} fails the ISO 6346 check digit", [i]) }
+        if seen.get_cloned(c.id) is .Some(j) { add(mut y, "YARD_TWICE", "error", "${c.id} is listed twice, on rows ${y.containers[j].row} and ${c.row}", [j, i]) } else { seen.insert(c.id.clone(), i) }
+        y.containers[i] = move c
+    }
+    place(mut y)
+    pistology.trucks.finish(mut y)
+}
+
+/// The number written in part of `s`, 0 when something else stands there.
+priv fn digits(s: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return 0 }
+        n = n * 10 + (s.byte(i) - '0').to_u64()
+    }
+    n
+}
+
+/// Base, row, level and pile, each from 0 but the pile. `None` when `s` has another shape.
+priv fn parts_of(s: str) -> Option<(u64, u64, u64, u64)> {
+    if s.len() != 7 || s.byte(0) < 'A' || s.byte(0) > 'F' || s.byte(4) < 'A' || s.byte(4) > 'C' { return .None }
+    let row = digits(s, 1, 4)
+    let pile = digits(s, 5, 7)
+    if row == 0 || pile == 0 { return .None }
+    .Some(((s.byte(0) - 'A').to_u64(), row - 1, (s.byte(4) - 'A').to_u64(), pile))
+}
+
+priv fn place(mut y: Yard) {
+    let zones = pistology.yard.zones()
+    let n = y.containers.len()
+    // The report gives the rows of a base and not its piles, so a file that goes further makes room.
+    let most: Vec<u64> = []
+    for z in zones { most.push(if z.rows > 2 { pistology.yard.places(z) } else { 0 }) }
+    for c in y.containers {
+        if parts_of(c.address) is .Some(p) {
+            if p.1 >= zones[p.0].rows { continue }
+            let at = if zones[p.0].box > 7.0 { p.3 / 2 } else { p.3 }
+            most[p.0] = std.num.max(most[p.0], at)
+        }
+    }
+    for i in 0..zones.len() {
+        let b = Base { places: most[i] }
+        if most[i] > 0 {
+            b.feet = if zones[i].box > 7.0 { 40 } else { 20 }
+            b.tall = pistology.yard.level_height(zones[i])
+            b.squeezed = most[i] > pistology.yard.places(zones[i])
+            for level in 0..pistology.yard.FULL_HIGH {
+                for row in 0..zones[i].rows {
+                    for k in 0..most[i] {
+                        b.addresses.push(pistology.yard.address(zones[i], row, level, k))
+                        b.stock.push(-1)
+                    }
+                }
+            }
+        }
+        y.bases.push(move b)
+    }
+    for i in 0..n {
+        let a = y.containers[i].address.clone()
+        let id = y.containers[i].id.clone()
+        if a.is_empty() {
+            // One not yet in the yard has none.
+            if y.containers[i].status != "registered" { add(mut y, "YARD_NOWHERE", "info", "$id has no address", [i]) }
+            continue
+        }
+        if parts_of(a) is .Some(p) {
+            let long = y.bases[p.0].feet == 40
+            if p.1 < zones[p.0].rows && !(long && p.3 % 2 == 1) {
+                let k = (p.2 * zones[p.0].rows + p.1) * y.bases[p.0].places + (if long { p.3 / 2 } else { p.3 }) - 1
+                y.containers[i].zone = p.0.to_i64()
+                if y.bases[p.0].stock[k] >= 0 {
+                    let j = y.bases[p.0].stock[k].to_u64()
+                    add(mut y, "YARD_SHARED", "error", "${y.containers[j].id} and $id share address $a", [j, i])
+                    continue
+                }
+                y.containers[i].place = k.to_i64()
+                y.bases[p.0].stock[k] = i.to_i64()
+                continue
+            }
+        }
+        for k in 0..zones.len() { if number_of(zones[k].code) == a && y.bases[k].places == 0 { y.containers[i].zone = k.to_i64() } }
+        if y.containers[i].zone < 0 { add(mut y, "YARD_ADDRESS", "error", "$id is at $a, which is not an address in this yard", [i]) }
+    }
+    let filled: Vec<u64> = []
+    let left: Vec<u64> = []
+    let spots: Vec<Vec<pistology.yard.Spot>> = []
+    for z in zones {
+        filled.push(0)
+        left.push(0)
+        spots.push(pistology.yard.spots(z))
+    }
+    for i in 0..n {
+        let c = y.containers[i].clone()
+        if c.zone < 0 { continue }
+        let zi = c.zone.to_u64()
+        let z = zones[zi].clone()
+        let tint: u64 = 0
+        for k in 0..c.line.len() { tint += c.line.byte(k).to_u64() * (k + 1) }
+        let cold = c.kind == "reefer"
+        let long: f64 = if c.feet == 20 { pistology.yard.TEU } else if c.feet >= 40 { pistology.yard.FEU } else if z.box > 0.0 { z.box } else { pistology.yard.FEU }
+        let box: Vec<f64> = []
+        if c.place >= 0 {
+            let (places, feet, tall) = (y.bases[zi].places, y.bases[zi].feet, y.bases[zi].tall)
+            let at = c.place.to_u64()
+            let level = at / (z.rows * places)
+            let row = at / places % z.rows
+            if level > 0 && y.bases[zi].stock[at - z.rows * places] < 0 { add(mut y, "YARD_FLOATING", "warn", "${c.id} is at ${c.address} with nothing underneath", [i]) }
+            if c.feet > 0 && (c.feet >= 40) != (feet == 40) { add(mut y, "YARD_SIZE", "warn", "${c.id} is ${c.feet} ft, and base ${z.code} is for $feet ft", [i]) }
+            if !c.kind.is_empty() && cold != (zi < 2) { add(mut y, "YARD_KIND", "warn", if cold { "${c.id} is a reefer, and base ${z.code} is for dry containers" } else { "${c.id} is no reefer, and base ${z.code} is for reefers" }, [i]) }
+            let r = pistology.yard.rect(z)
+            let room = (r.to - r.from) / places.to_f64() - 0.3
+            box = pistology.port.standing(pistology.yard.base_spot(z, places, row, level, at % places), std.num.min(long, room), tall - 0.04, cold, tint)
+        } else if y.bases[zi].places == 0 {
+            if filled[zi] >= spots[zi].len() {
+                left[zi] += 1
+                continue
+            }
+            box = pistology.port.standing(spots[zi][filled[zi]], long, 2.55, cold, tint)
+            filled[zi] += 1
+        } else { continue }
+        y.containers[i].drawn = (y.boxes.len() / 10).to_i64()
+        for v in box { y.boxes.push(v) }
+    }
+    for i in 0..zones.len() {
+        if left[i] > 0 && zones[i].box + spots[i].len().to_f64() > 0.0 { add(mut y, "YARD_FULL", "info", "${left[i]} containers in ${zones[i].code} are listed but not drawn, for want of room", []) }
+    }
+}
+
+// ---- Writing the workbook ----
+
+/// `2026-12-20 14:05` as Excel's day number.
+pub fn serial(at: str) -> str {
+    if at.is_empty() { return "" }
+    let m = minutes_of(at) + 25569 * 1440
+    let part: str = "${m % 1440 * 1_000_000_000 / 1440}"
+    while part.len() < 9 { part = "0$part" }
+    "${m / 1440}.$part"
+}
+
+priv fn status_name(s: str) -> str {
+    for p in STATUSES { if p.0 == s { return p.1.clone() } }
+    s.clone()
+}
+
+priv fn yes_name(s: str) -> str { if s == "yes" { "Oui" } else if s == "no" { "Non" } else { "" } }
+
+priv fn order_name(s: str) -> str { if s == "Full in" { "Entrée plein" } else if s == "Empty in" { "Entrée vide" } else if s == "Full out" { "Sortie plein" } else if s == "Empty out" { "Sortie vide" } else { s.clone() } }
+
+/// The Excel model, filled with what is given. Its words are those of the terminal's own screens.
+pub fn workbook(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>) -> Vec<u8> { workbook_with(containers, operations, visits, pistology.flow.Flow {}) }
+
+/// The same with the settings and incidents of the terminal, and the lists of the quay.
+pub fn workbook_with(containers: Vec<Container>, operations: Vec<Operation>, visits: Vec<pistology.trucks.Visit>, flow: pistology.flow.Flow, quay: pistology.quay.Sheets = pistology.quay.Sheets {}) -> Vec<u8> {
+    let stock = pistology.xlsx.Table { name: "Parc", columns: [
+        pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true }, pistology.xlsx.Column { title: "Adresse", wide: 13, must: true }, pistology.xlsx.Column { title: "Code ISO", wide: 11 },
+        pistology.xlsx.Column { title: "P/V", wide: 7, pick: "Listes!$$A$$2:$$A$$3" }, pistology.xlsx.Column { title: "Armateur", wide: 13 }, pistology.xlsx.Column { title: "Agent Maritime", wide: 17 },
+        pistology.xlsx.Column { title: "Sens", wide: 10, pick: "Listes!$$B$$2:$$B$$3" }, pistology.xlsx.Column { title: "Poids brut (kg)", wide: 17, look: .Number }, pistology.xlsx.Column { title: "Température (°C)", wide: 18, look: .Number },
+        pistology.xlsx.Column { title: "Numéro Scellé", wide: 16 }, pistology.xlsx.Column { title: "Séquencé", wide: 12, pick: "Listes!$$C$$2:$$C$$3" }, pistology.xlsx.Column { title: "Accord Douane", wide: 17, pick: "Listes!$$C$$2:$$C$$3" },
+        pistology.xlsx.Column { title: "Date/Heure", wide: 18, look: .Date }, pistology.xlsx.Column { title: "Statut", wide: 13, pick: "Listes!$$D$$2:$$D$$6" },
+    ] }
+    for c in containers {
+        stock.rows.push([c.id.clone(), c.address.clone(), c.iso.clone(), c.full.clone(), c.line.clone(), c.agent.clone(), c.sense.clone(), if c.kg > 0.0 { "${c.kg.to_u64()}" } else { "" }, if c.temp is .Some(t) { "$t" } else { "" }, c.seal.clone(), yes_name(c.sequenced), yes_name(c.cleared), serial(c.since), status_name(c.status)])
+    }
+    let past = pistology.xlsx.Table { name: "Historique", columns: [
+        pistology.xlsx.Column { title: "Numéro Conteneur", wide: 20, must: true }, pistology.xlsx.Column { title: "Type Opération", wide: 17, must: true, pick: "Listes!$$E$$2:$$E$$3" }, pistology.xlsx.Column { title: "P/V", wide: 7, pick: "Listes!$$A$$2:$$A$$3" },
+        pistology.xlsx.Column { title: "Armateur", wide: 13 }, pistology.xlsx.Column { title: "Agent Maritime", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15, pick: "Listes!$$F$$2:$$F$$5" }, pistology.xlsx.Column { title: "Reference Ordre", wide: 18 },
+        pistology.xlsx.Column { title: "Voie", wide: 11, pick: "Listes!$$G$$2:$$G$$3" }, pistology.xlsx.Column { title: "Date/Heure", wide: 18, look: .Date, must: true }, pistology.xlsx.Column { title: "Terminal", wide: 11 }, pistology.xlsx.Column { title: "Statut", wide: 13, pick: "Listes!$$D$$2:$$D$$6", must: true },
+    ] }
+    for o in operations {
+        past.rows.push([o.id.clone(), if o.kind == "In" { "Entrée" } else if o.kind == "Out" { "Sortie" } else { o.kind.clone() }, o.full.clone(), o.line.clone(), o.agent.clone(), order_name(o.order), o.reference.clone(), if o.via == "Truck" { "Camion" } else if o.via == "Ship" { "Navire" } else { o.via.clone() }, serial(o.at), o.terminal.clone(), status_name(o.status)])
+    }
+    let lists = pistology.xlsx.Table { name: "Listes", columns: [pistology.xlsx.Column { title: "P/V", wide: 8 }, pistology.xlsx.Column { title: "Sens", wide: 10 }, pistology.xlsx.Column { title: "Oui/Non", wide: 10 }, pistology.xlsx.Column { title: "Statut", wide: 13 }, pistology.xlsx.Column { title: "Type Opération", wide: 17 }, pistology.xlsx.Column { title: "Type Ordre", wide: 15 }, pistology.xlsx.Column { title: "Voie", wide: 11 }, pistology.xlsx.Column { title: "Opération", wide: 13 }, pistology.xlsx.Column { title: "Statut RDV", wide: 13 }, pistology.xlsx.Column { title: "Blocage", wide: 21 }, pistology.xlsx.Column { title: "Incident", wide: 24 }, pistology.xlsx.Column { title: "Opération au quai", wide: 20 }, pistology.xlsx.Column { title: "Cause d'arrêt", wide: 28 }] }
+    let words: [[str; 9]; 7] = [
+        ["P", "Import", "Oui", "Enregistré", "Entrée", "Entrée plein", "Camion", "Livraison", "Réservé"], ["V", "Export", "Non", "Activé", "Sortie", "Entrée vide", "Navire", "Réception", "Arrivé"],
+        ["", "", "", "En cours", "", "Sortie plein", "", "", "Au parc"], ["", "", "", "Exécuté", "", "Sortie vide", "", "", "En préparation"], ["", "", "", "Suspendu", "", "", "", "", "Sorti"], ["", "", "", "", "", "", "", "", "Annulé"], ["", "", "", "", "", "", "", "", "Absent"],
+    ]
+    for i in 0..pistology.quay.CAUSES.len() {
+        let row: Vec<str> = []
+        for k in 0..9 { row.push(if i < words.len() { words[i][k].clone() } else { "" }) }
+        row.push(if i < 6 { pistology.trucks.REASONS[i].1.clone() } else { "" })
+        row.push(if i < 6 { pistology.trucks.STOPPED[i].1.clone() } else { "" })
+        row.push(if i < 2 { pistology.quay.SIDES[i].1.clone() } else { "" })
+        row.push(pistology.quay.CAUSES[i].1.clone())
+        lists.rows.push(move row)
+    }
+    let guide = pistology.xlsx.Table { name: "Guide", columns: [pistology.xlsx.Column { title: "Colonne", wide: 24, look: .Wrapped }, pistology.xlsx.Column { title: "Ce qu'elle contient", wide: 78, look: .Wrapped }, pistology.xlsx.Column { title: "Exemple", wide: 22, look: .Wrapped }] }
+    let help: [[str; 3]; 55] = [
+        ["Feuille Parc", "Une ligne par conteneur présent au parc. Les titres en jaune sont obligatoires.", ""],
+        ["Numéro Conteneur", "Quatre lettres, six chiffres et le chiffre de contrôle.", "MGBU2433591"],
+        ["Adresse", "Base (A à F), travée sur trois chiffres, niveau (A en bas, C en haut), pile sur deux chiffres. Un TC de 40 pieds porte le numéro de pile pair. Pour les autres zones, le code seul : DV1, DV2, RV1, RV2, RV3, ZE, ZI1, ZI2, VD.", "B012A07"],
+        ["Code ISO", "Taille et type. 22G1 : 20 pieds dry. 45G1 : 40 pieds dry high cube. 22R1 et 45R1 : frigorifiques.", "45R1"],
+        ["P/V", "P pour plein, V pour vide.", "P"],
+        ["Sens", "Import ou Export.", "Export"],
+        ["Température (°C)", "Consigne d'un conteneur frigorifique.", "-18"],
+        ["Séquencé", "Oui si le conteneur est séquencé par Marsa Maroc.", "Oui"],
+        ["Accord Douane", "Oui si la douane a donné son accord pour l'embarquement.", "Oui"],
+        ["Date/Heure", "Entrée au parc, jour en premier.", "20/12/2026 14:05"],
+        ["Statut", "Statut actuel, voir plus bas.", "Exécuté"],
+        ["Feuille Historique", "Une ligne par opération, avec les colonnes de l'écran Historique Conteneur du TOS. Facultative.", ""],
+        ["Type Opération", "Entrée ou Sortie.", "Entrée"],
+        ["Type Ordre", "Entrée plein, Entrée vide, Sortie plein ou Sortie vide.", "Entrée plein"],
+        ["Reference Ordre", "Numéro du bon ou de l'escale.", "LO12345"],
+        ["Voie", "Camion ou Navire.", "Camion"],
+        ["Feuille Rendez-vous", "Une ligne par camion et par conteneur. Facultative : elle peut aussi être seule dans son fichier. Deux lignes au même matricule et à la même heure sont un seul camion.", ""],
+        ["Date, Heure", "Arrivée prévue du camion, jour en premier.", "23/12/2026 et 10:35"],
+        ["Matricule Camion", "Obligatoire.", "48213-A-99"],
+        ["Numéro Conducteur", "Facultatif.", ""],
+        ["Opération", "Livraison : le camion vient chercher le conteneur. Réception : il l'apporte.", "Livraison"],
+        ["Stationnement (min)", "Temps de stationnement demandé, de 5 à 30 minutes. 30 s'il est vide.", "15"],
+        ["Urgent", "Oui pour passer en premier à la taxation.", "Oui"],
+        ["Numéro Bon", "Bon de livraison ou de réception, remis à la taxation et montré à l'agent de parc.", "LO12345"],
+        ["Blocage", "Ce qui retient le camion. Il garde sa place sur la route et le guichet prend le suivant. À vider quand c'est réglé.", "Document manquant"],
+        ["Arrivée réelle, Bon remis, Entrée réelle, Sortie réelle", "Heures relevées sur place, facultatives. Elles remplacent les estimations. À partir de huit camions, elles servent aussi à calculer les durées. Un camion sans rendez-vous n'a que son arrivée.", "10:42"],
+        ["Feuille Réglages", "Durées et moyens du terminal. Ce sont des estimations à corriger : un jour rapide, un jour moyen et un jour lent.", ""],
+        ["Taxation, Entrée, ZI, Sortie", "Minutes par camion. Une seule valeur dans Moyen suffit.", "2"],
+        ["Tolérance (min)", "Avance ou retard admis. Au-delà, le camion passe après ceux qui sont à l'heure.", "15"],
+        ["Sans rendez-vous", "Heures entre lesquelles tous les camions viendraient sans rendez-vous, pour comparer.", "7 et 12"],
+        ["Feuille Incidents", "Une ligne par arrêt. Le TOS arrête la taxation et l'entrée, l'électricité arrête tout.", ""],
+        ["Début, Fin", "Heures de l'arrêt. Une fin avant le début est le lendemain.", "10:00 et 11:00"],
+        ["Feuille Pointage", "Une ligne par conteneur débarqué ou embarqué, notée au quai. Facultative. Elle est comparée au BAPLIE ou au MOVINS ouvert : manquants, en plus, numéros faux.", ""],
+        ["Navire", "Nom du navire comme dans le plan. Le fichier peut en contenir plusieurs.", "ATLAS ARGANIA"],
+        ["Position", "Baie, rangée et niveau à bord, facultative.", "0380482"],
+        ["Numéro Scellé", "Le scellé lu sur le conteneur.", "ML123456"],
+        ["Avaries / Réserves", "Ce qui est abîmé ou anormal au passage au quai. Vide ou RAS si tout va bien.", "Porte enfoncée"],
+        ["Feuille Arrêts", "Une ligne par arrêt du travail au navire. Facultative.", ""],
+        ["Shift", "1, 2 ou 3.", "2"],
+        ["Cause", "À choisir dans la liste, ou en vos propres mots.", "Panne de grue"],
+        ["Durée (min)", "Minutes perdues.", "25"],
+        ["Statuts du camion", "Ils disent où en est chaque camion au moment du fichier, et passent avant l'heure.", ""],
+        ["Réservé", "Le rendez-vous est pris.", ""],
+        ["Arrivé", "Le camion est dans la file ou à la taxation.", ""],
+        ["Au parc", "Il est entré dans le terminal.", ""],
+        ["En préparation", "Le camion est en zone d'interchange et son conteneur est en cours de manutention.", ""],
+        ["Sorti", "L'opération est faite et le camion est parti.", ""],
+        ["Annulé", "Le transporteur a annulé.", ""],
+        ["Absent", "Le camion n'est pas venu et n'a pas annulé.", ""],
+        ["Statuts du conteneur", "", ""],
+        ["Enregistré", "Le conteneur est entré dans le système avec ses informations.", ""],
+        ["Activé", "L'agent de parc l'a activé pour l'import ou l'export : il est prêt pour la manutention.", ""],
+        ["En cours", "Le cavalier a validé le début de la manutention.", ""],
+        ["Exécuté", "Le cavalier a confirmé la fin de la manutention.", ""],
+        ["Suspendu", "Cas exceptionnel : faute d'identification, ou problème administratif avec la douane ou le client.", ""],
+    ]
+    for h in help { guide.rows.push([h[0].clone(), h[1].clone(), h[2].clone()]) }
+    pistology.xlsx.write([stock, past, pistology.trucks.table(visits), pistology.trucks.settings_table(flow.set), pistology.trucks.incidents_table(flow.incidents), pistology.quay.tally_table(quay.tally), pistology.quay.stops_table(quay.stops), guide, lists])
+}

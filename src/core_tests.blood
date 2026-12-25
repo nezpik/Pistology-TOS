@@ -1,0 +1,1342 @@
+namespace pistology.tests
+
+const V31: str = """
+    UNB+UNOA:2+A+B+261220:0900+1'
+    UNH+1+BAPLIE:D:13B:UN:SMDG31'
+    BGM+658+R1+9'
+    TDT+20+051W+++MSC:172:20+++9839430:146::EXAMPLE STAR'
+    LOC+5+MAPTM:139:6'
+    LOC+61+NLRTM:139:6'
+    LOC+147+0020282::5'
+    EQD+CN+MSCU6639870:6346:5+45R1:6346:5+++5'
+    NAD+CF+MSC:LINES:306'
+    MEA+AAE+VGM+KGM:28450.5'
+    TMP+2+-18.0:CEL'
+    LOC+9+MAPTM:139:6'
+    LOC+11+NLRTM:139:6'
+    LOC+147+0010202::5'
+    EQD+CN+CSQU3054383:6346:5+22G1:6346:5+++4'
+    MEA+AAE+VGM+KGM:2200'
+    LOC+9+MAPTM:139:6'
+    LOC+11+DEHAM:139:6'
+    DGS+IMD+3+1263'
+    UNT+19+1'
+    UNZ+1+1'
+    """
+
+/// `EQD` before its cell, a weight coded `AAE+G`, blank lines and a fourth-element vessel name.
+const EQD_FIRST: str = """
+    UNH+1+BAPLIE:D:15A:UN'
+    TDT+20+1234567+1++NYK+++EXAMPLE VESSEL:GB'
+    LOC+61+NLRTM'
+
+    EQD+CN+CSQU3054383+42G1:102:5++5+2'
+    LOC+147+0200404'
+    MEA+AAE+G+KGM:26400'
+
+    EQD+CN+MSCU6639870+22G1:102:5++5+2'
+    LOC+147+0190202'
+    MEA+AAE+G+TNE:28'
+    UNT+10+1'
+    """
+
+/// A one-cell-per-line plan: cell, ISO type, tonnes, port, class.
+priv fn plan(rows: Vec<(str, str, u64, str, str)>) -> str {
+    let s: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'"
+    let n: u64 = 2
+    let k: u64 = 0
+    for r in rows {
+        s.push("LOC+147+${r.0}::5'MEA+WT++TNE:${r.2}'LOC+11+${r.3}'EQD+CN+TEST${k}+${r.1}+++5'")
+        n += 4
+        k += 1
+        if !r.4.is_empty() {
+            s.push("DGS+IMD+${r.4}+1'")
+            n += 1
+        }
+    }
+    s.push("UNT+$n+1'")
+    s
+}
+
+priv fn codes(edi: str, ship: str, ports: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in pistology.document.open(std.bytes.of_str(edi), std.bytes.of_str(ship), ports).findings {
+        if f.code != "CHECK_DIGIT" { out.push(f.code.clone()) }
+    }
+    move out
+}
+
+test "scan honours UNA, release characters and line breaks" {
+    let s = pistology.edifact.scan(std.bytes.of_str("UNA:+.? '\r\nFTX+AAI+++IT?'S 5?+5:B'\nLOC+9'TAIL"))
+    assert s.segments.len() == 2
+    assert s.segments[0].at(3, 0) == "IT'S 5+5"
+    assert s.segments[0].at(3, 1) == "B"
+    assert s.segments[1].at(7, 7) == ""
+    assert s.unterminated
+}
+
+test "scan uses the separators UNA gives" {
+    let s = pistology.edifact.scan(std.bytes.of_str("UNA|*.\\ ~LOC*147*0010202||5~"))
+    assert s.segments[0].at(1, 0) == "0010202"
+    assert s.segments[0].at(1, 2) == "5"
+}
+
+test "scan survives any bytes" (_seed: u64, mut random: std.Tape) {
+    let raw: Vec<u8> = []
+    let alphabet: [u8; 10] = b"U+:'?\n\xffA1 "
+    for _ in 0..random.pick(60) { raw.push(alphabet[random.pick(10)]) }
+    let s = pistology.edifact.scan(raw)
+    assert s.segments.len() <= raw.len()
+}
+
+test "read BAPLIE 3.1" {
+    let p = pistology.baplie.parse(std.bytes.of_str(V31))?
+    assert p.notes.is_empty()
+    assert p.vessel == "EXAMPLE STAR" && p.imo == "9839430" && p.voyage == "051W" && p.next_port == "NLRTM"
+    assert p.units.len() == 2
+    let r = p.units[0].clone()
+    assert r.id == "MSCU6639870" && r.bay == 2 && r.row == 2 && r.tier == 82
+    assert r.feet == 40 && r.h == 2.9 && r.kind == "reefer" && r.vgm && r.kg == 28450.5 && r.carrier == "MSC"
+    assert r.temp is .Some(_)
+    assert !p.units[1].full && p.units[1].dg[0].un == "1263" && p.units[1].pod == "DEHAM"
+}
+
+test "read a file that puts EQD before its cell" {
+    let p = pistology.baplie.parse(std.bytes.of_str(EQD_FIRST))?
+    assert p.units.len() == 2 && p.vessel == "EXAMPLE VESSEL"
+    assert p.units[0].bay == 20 && p.units[0].kg == 26400.0
+    assert p.units[1].bay == 19 && p.units[1].kg == 28000.0
+}
+
+test "refuse other files with a reason" {
+    let d = pistology.document.open(std.bytes.of_str("hello"), [], [])
+    assert !d.ok && d.error.contains("No BAPLIE")
+    let c = pistology.document.open(std.bytes.of_str("UNH+1+COARRI:D:95B:UN'"), [], [])
+    assert !c.ok && c.error.contains("COARRI")
+}
+
+test "report a file cut short" {
+    let cut = V31[0..V31.len() - 30]
+    assert codes(cut, "", []).contains("TRUNCATED")
+}
+
+test "every prefix of a file parses or is refused" {
+    for n in 0..V31.len() {
+        let d = pistology.document.open(std.bytes.of_str(V31[0..n]), [], [])
+        assert d.ok || !d.error.is_empty()
+    }
+}
+
+test "check digits" {
+    assert pistology.check.valid_id("CSQU3054383")
+    assert pistology.check.valid_id("MSCU6639870")
+    assert !pistology.check.valid_id("CSQU3054384")
+    assert !pistology.check.valid_id("CSQ3054383")
+}
+
+test "a sound stack has no findings" {
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 10, "A", "")]), "", []).is_empty()
+}
+
+test "stack faults" {
+    assert codes(plan([("0010186", "22G1", 9, "A", ""), ("0010182", "22G1", 9, "A", "")]), "", []) == ["FLOATING"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0010182", "22G1", 9, "A", "")]), "", []) == ["CELL_TWICE"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0020182", "42G1", 9, "A", "")]), "", []) == ["CELL_TWICE"]
+    assert codes(plan([("0010182", "22G1", 9, "A", ""), ("0020184", "42G1", 9, "A", "")]), "", []) == ["HALF_SUPPORT"]
+    assert codes(plan([("0020182", "42G1", 9, "A", ""), ("0010184", "22G1", 9, "A", "")]), "", []) == ["TWENTY_ON_FORTY"]
+    assert codes(plan([("0010182", "42G1", 9, "A", "")]), "", []) == ["BAY_PARITY"]
+    assert codes(plan([("0010182", "22G1", 5, "A", ""), ("0010184", "22G1", 20, "A", "")]), "", []) == ["TOP_HEAVY"]
+}
+
+test "restows follow the rotation" {
+    let edi = plan([("0010182", "22G1", 9, "A", ""), ("0010184", "22G1", 9, "B", "")])
+    assert codes(edi, "", ["A", "B"]) == ["RESTOW"]
+    assert codes(edi, "", ["B", "A"]).is_empty()
+}
+
+test "the rotation is estimated from the stow" {
+    let edi = plan([("0010182", "22G1", 9, "C", ""), ("0010184", "22G1", 9, "B", ""), ("0010186", "22G1", 9, "A", "")])
+    let d = pistology.document.open(std.bytes.of_str(edi), [], [])
+    assert d.ports[0].code == "A" && d.ports[1].code == "B" && d.ports[2].code == "C"
+    assert d.findings.len() == 3
+}
+
+test "the segregation table is symmetric" {
+    for a in pistology.check.CLASSES {
+        for b in pistology.check.CLASSES { assert pistology.check.segregation(a, b) == pistology.check.segregation(b, a) }
+    }
+    assert pistology.check.segregation("3", "5.1") == 2
+    assert pistology.check.segregation("2.1", "3") == 2
+    assert pistology.check.segregation("8", "3") == 0
+}
+
+test "segregation needs a container space on deck" {
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010382", "22G1", 9, "A", "5.1")]), "", []) == ["DG_SEGREGATION"]
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010582", "22G1", 9, "A", "5.1")]), "", []).is_empty()
+    assert codes(plan([("0010182", "22G1", 9, "A", "3"), ("0010382", "22G1", 9, "A", "8")]), "", []).is_empty()
+}
+
+const SHIP: str = """
+    {"shipData":{"shipName":"T"},"baysData":[{"isoBay":"001","level":1,"pairedBay":2,
+    "infoByContLength":{"20":{"size":20,"rowWeight":30000000}},
+    "perSlotInfo":{"0182":{"pos":"0182","sizes":{"20":1},"reefer":1},"0184":{"pos":"0184","sizes":{"20":{"cone":1}}}}}]}
+    """
+
+test "check against the ship plan" {
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 9, "A", "")]), SHIP, []).is_empty()
+    assert codes(plan([("0010182", "22G1", 20, "A", ""), ("0010184", "22G1", 15, "A", "")]), SHIP, []) == ["STACK_WEIGHT"]
+    assert codes(plan([("0010382", "22G1", 20, "A", "")]), SHIP, []) == ["NO_SLOT"]
+    let d = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", "")])), std.bytes.of_str("{}"), [])
+    assert d.ok && !d.ship_error.is_empty() && d.ship_plan.is_empty()
+}
+
+test "the sample opens with the planted faults and no box inside another" {
+    let d = pistology.document.open(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.ship_plan()), [])
+    assert d.ok && d.ship_error.is_empty() && d.units.len() > 1200
+    let found: Set<str> = Set.new()
+    for f in d.findings { found.insert(f.code.clone()) }
+    for c in ["CHECK_DIGIT", "FLOATING", "NO_PLUG", "RESTOW", "DG_SEGREGATION"] { assert found.contains(c) }
+    for c in ["CELL_TWICE", "ID_TWICE", "NO_SLOT", "COUNT", "TRUNCATED", "BAY_PARITY"] { assert !found.contains(c) }
+    let overlaps: u64 = 0
+    for i in 0..d.units.len() {
+        for j in i + 1..d.units.len() {
+            let a = d.units[i].x - d.units[j].x
+            let b = d.units[i].y - d.units[j].y
+            let c = d.units[i].z - d.units[j].z
+            if std.f64.abs(a) < (d.units[i].l + d.units[j].l) / 2.0 - 0.05 && std.f64.abs(b) < (d.units[i].h + d.units[j].h) / 2.0 - 0.05 && std.f64.abs(c) < 2.4 { overlaps += 1 }
+        }
+    }
+    assert overlaps == 0
+}
+
+test "compare two plans" {
+    let d = pistology.document.compare(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.baplie(1)))
+    assert d.ok && d.loaded.len() > 100 && d.discharged.len() > 100 && d.shifted.len() > 8
+    let same = pistology.document.compare(std.bytes.of_str(V31), std.bytes.of_str(V31))
+    assert same.stayed == 2 && same.loaded.is_empty()
+}
+
+test "the camera projects its target to the centre and picks what it draws" (_seed: u64, mut random: std.Tape) {
+    let cam = pistology.view.Camera {
+        yaw: random.pick(628).to_f64() / 100.0
+        pitch: random.pick(157).to_f64() / 100.0
+        dist: 40.0 + random.pick(300).to_f64()
+        target: pistology.view.V3 { x: 0.0, y: 10.0, z: 0.0 }
+        aspect: 1.6
+    }
+    let m = cam.matrix()
+    let px = random.pick(20).to_f64() - 10.0
+    let row = project(m, px, 10.0, 0.0)
+    let box: Vec<f32> = [px.to_f32(), 10.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    assert cam.pick(box, row.0, row.1) == .Some(0)
+    box[6] = 0.0
+    assert cam.pick(box, row.0, row.1) == .None
+}
+
+/// Clip-space x and y of a point.
+priv fn project(m: [f64; 25], x: f64, y: f64, z: f64) -> (f64, f64) {
+    let w = m[3] * x + m[7] * y + m[11] * z + m[15]
+    ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w, (m[1] * x + m[5] * y + m[9] * z + m[13]) / w)
+}
+
+/// SMDG 2.2.1, example 1c: one piece across three flats, each cell in an entry of its own.
+const WIDE_22: str = """
+    UNH+1+BAPLIE:D:95B:UN:SMDG22'
+    LOC+147+0120006::5'FTX+AAA+++1 PIECE MACHINERY'MEA+WT++KGM:32500'DIM+1+CMT:890:250:320'LOC+9+DEHAM'LOC+11+SGSIN'RFF+ET:0120006'EQD+BB+DEHAM00004'NAD+CA+ABC:172:20'
+    LOC+147+0120206::5'MEA+WT++KGM:0'RFF+ET:0120006'EQD+BB+DEHAM00004'
+    LOC+147+0120406::5'MEA+WT++KGM:0'RFF+ET:0120006'EQD+BB+DEHAM00004'
+    LOC+147+0120006::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+SGSIN'RFF+BM:1'EQD+CN+ECTU 4235876+4361+++4'NAD+CA+ABC:172:20'
+    LOC+147+0120206::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+JPTYO'RFF+BM:1'EQD+CN+ECTU 4246733+4361+++4'NAD+CA+XYZ:172:20'
+    LOC+147+0120406::5'MEA+WT++KGM:4250'LOC+9+DEHAM'LOC+11+JPTYO'RFF+BM:1'EQD+CN+ECTU 4248891+4361+++4'NAD+CA+PRQ:172:20'
+    UNT+40+1'
+    """
+
+test "break-bulk of the 2.2 guide is one piece over three flats" {
+    let d = pistology.document.open(std.bytes.of_str(WIDE_22), [], [])
+    assert d.units.len() == 4
+    let b = d.units[0].clone()
+    assert b.kind == "bulk" && b.rows.len() == 3 && b.l == 8.9 && b.w == 2.5 && b.h == 3.2 && b.kg == 32500.0
+    let flat = d.units[1].clone()
+    assert flat.kind == "flat" && flat.id == "ECTU4235876" && flat.carrier == "ABC" && !flat.full && flat.feet == 40
+    assert std.f64.abs(b.y - b.h / 2.0 - (flat.y + flat.h / 2.0)) < 0.02
+    let found = codes(WIDE_22, "", [])
+    for c in ["CELL_TWICE", "ID_TWICE", "NO_WEIGHT", "NO_POD", "BLOCKED", "COUNT"] { assert !found.contains(c) }
+}
+
+/// SMDG 3.1.1, examples 5.3.2 and 5.3.3: folded flats in one cell, and a closed slot above.
+const SHARED_31: str = """
+    UNH+1+BAPLIE:D:13B:UN:SMDG31'BGM+659:::SINGLEOP+ID123+9'UNS+D'
+    LOC+147+0060092:9711:5'
+    EQD+CN+HLXU4691920:6346:5+45P8:6346:5+++4'MEA+AAE+T+KGM:5900'DIM+19+CMT:::68'RFF+SQ:1'LOC+9+DEHAM'LOC+11+SGSIN'
+    EQD+CN+HLXU4691921:6346:5+45P8:6346:5+++4'NAD+CF+HLC:LINES:306'MEA+AAE+T+KGM:5900'MEA+AAE+AET+KGM:6000'DIM+19+CMT:::68'RFF+SQ:2'LOC+11+AEJEA'
+    EQA+CN+HLXU5554560:6346:5'NAD+CF+MOL:LINES:306'
+    CNT+8:2'
+    LOC+147+0060094:9711:5'FTX+AGW++LOST:BLOCKING:306'RFF+EQ:HLXU4691920'CNT+8:0'
+    LOC+147+0010082:9711:5'EQD+CN+TBN12:TBN+25R1:6346:5+++5'MEA+AAE+VGM+KGM:9000'LOC+11+SGSIN'LOC+152+MAPTM'TMP+2'RNG+5+CEL:2:8'
+    DGS+IMD+3:35-10+1992+++++++3:6.1'ATT+26+QTY:DGATT:306+TLQ:DGQTY:306'
+    UNT+34+1'
+    """
+
+test "3.1 puts several units in a cell and closes slots" {
+    let p = pistology.baplie.parse(std.bytes.of_str(SHARED_31))?
+    assert p.units.len() == 3 && p.blocked.len() == 1 && p.blocked[0].tier == 94
+    assert p.units[0].kg == 5900.0 && p.units[1].kg == 6000.0 && p.units[1].tier == 92
+    assert p.units[0].pod == "SGSIN" && p.units[1].pod == "AEJEA" && p.units[1].carrier == "HLC"
+    assert p.units[1].attached[0] == "HLXU5554560" && p.units[1].h == 0.68
+    let r = p.units[2].clone()
+    assert r.live && r.temp.is_none() && r.range == "2 to 8 °C" && r.pod == "MAPTM" && r.dest == "SGSIN"
+    assert r.dg[0].subs == ["6.1"] && r.dg[0].limited
+    let found = codes(SHARED_31, "", [])
+    assert found.contains("BLOCKED") && found.contains("PARTIAL") && !found.contains("CELL_TWICE")
+    let d = pistology.document.open(std.bytes.of_str(SHARED_31), [], [])
+    assert d.units[1].y > d.units[0].y
+}
+
+test "subsidiary risks count and limited quantities do not" {
+    let a = pistology.Dg { class: "6.1", un: "", subs: ["3"] }
+    let b = pistology.Dg { class: "5.1", un: "" }
+    assert pistology.check.segregation("6.1", "5.1") == 1
+    assert pistology.check.strictest(a, b) == 2
+    assert pistology.check.strictest(a, pistology.Dg { class: "5.1", un: "", limited: true }) == 0
+}
+
+test "a ship fits a berth by length, draught and tide" {
+    let f = pistology.port.fits(222.0, 10.0, 1.0)
+    assert f[0].level == "warn" && f[0].tide == 0.5 && f[0].under_keel == 1.5
+    assert f[2].level == "error" && f[2].verdict == "Too long by 62.0 m"
+    assert f[3].level == "good" && f[4].level == "good"
+    // Spring low water covers the first 0.4 m; neap high water stops at 2.94 m.
+    assert pistology.port.fits(222.0, 9.9, 1.0)[0].verdict == "Fits at any tide"
+    assert pistology.port.fits(222.0, 12.4, 1.0)[0].verdict == "Spring tides only: needs 3.1 m"
+    // 14 m of draught wants 4.9 m over the 10.5 m berths, more than any tide gives.
+    assert pistology.port.fits(222.0, 14.0, 0.0)[0].level == "error"
+    assert pistology.port.fits(330.0, 12.0, 0.0)[4].verdict == "Only 6.0 m to spare for lines"
+}
+
+test "the outline of the port is cut into triangles without losing or adding ground" {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let n = pistology.agadir.LAND.len() / 3
+    let ring: f64 = 0.0
+    for i in 0..n {
+        xs.push(pistology.agadir.LAND[i * 3].to_f64() / 10.0)
+        ys.push(pistology.agadir.LAND[i * 3 + 1].to_f64() / 10.0)
+    }
+    for i in 0..n { ring += (xs[i] * ys[(i + 1) % n] - xs[(i + 1) % n] * ys[i]) / 2.0 }
+    let t = pistology.port.triangles(xs, ys)
+    assert t.len() == (n - 2) * 3
+    let sum: f64 = 0.0
+    for k in 0..t.len() / 3 {
+        let a = t[k * 3]
+        let b = t[k * 3 + 1]
+        let c = t[k * 3 + 2]
+        sum += std.f64.abs((xs[b] - xs[a]) * (ys[c] - ys[a]) - (ys[b] - ys[a]) * (xs[c] - xs[a])) / 2.0
+    }
+    assert ring > 4000000.0 && std.f64.abs(sum - ring) < 1.0
+}
+
+/// Whether the port's ground lies under a point of the scene.
+priv fn ashore(s: pistology.port.Scene, x: f64, z: f64) -> bool {
+    for t in 0..s.indexes.len() / 3 {
+        let plus = false
+        let minus = false
+        let flat = true
+        for e in 0..3 {
+            let a = s.indexes[t * 3 + e] * 7
+            let b = s.indexes[t * 3 + (e + 1) % 3] * 7
+            if s.vertices[a + 6] != 0.0 || s.vertices[a + 4] != 1.0 { flat = false }
+            let side = (s.vertices[b] - s.vertices[a]) * (z - s.vertices[a + 2]) - (s.vertices[b + 2] - s.vertices[a + 2]) * (x - s.vertices[a])
+            if side > 0.0 { plus = true }
+            if side < 0.0 { minus = true }
+        }
+        if flat && !(plus && minus) { return true }
+    }
+    false
+}
+
+/// A point of a ship in the scene at key `k`: `x` forward and `z` to starboard of its origin.
+priv fn aboard(p: pistology.traffic.Passage, k: u64, x: f64, z: f64) -> (f64, f64) {
+    let c = std.f64.cos(p.keys[k * 4 + 3])
+    let s = std.f64.sin(p.keys[k * 4 + 3])
+    (p.keys[k * 4 + 1] + x * c - z * s, p.keys[k * 4 + 2] + x * s + z * c)
+}
+
+priv fn vessel(loa: f64, beam: f64, draft: f64, does: pistology.traffic.Does) -> pistology.traffic.Vessel {
+    pistology.traffic.Vessel { loa, beam, draft, mid: 5.0, freeboard: 7.0, does, berth: .None, turned: false }
+}
+
+test "at every berth and either way round the ship floats beside the quay" {
+    let s = pistology.port.scene(9)
+    for i in 0..5 {
+        for turned in [false, true] {
+            let p = pistology.traffic.plan([pistology.traffic.Vessel { berth: .Some(i), turned, ..vessel(if i == 2 { 150.0 } else { 222.0 }, 30.0, 10.0, .Stays) }], 1.0)
+            assert p.ships[0].berth == i.to_i64()
+            // Port side to, unless turned. The hull ends 15 m out and the fender is 1.2 m.
+            let shore: f64 = if turned { 1.0 } else { -1.0 }
+            for x in [-60.0f64, 5.0, 70.0] {
+                let quay = aboard(p.ships[0], 0, x, shore * 20.0)
+                let side = aboard(p.ships[0], 0, x, shore * 14.5)
+                let water = aboard(p.ships[0], 0, x, 0.0 - shore * 60.0)
+                assert ashore(s, quay.0, quay.1)
+                assert !ashore(s, side.0, side.1)
+                assert !ashore(s, water.0, water.1)
+            }
+        }
+    }
+}
+
+/// The ship's key at or just before a time.
+priv fn at_time(p: pistology.traffic.Passage, t: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.keys.len() / 4 - 1
+    while lo < hi {
+        let m = (lo + hi + 1) / 2
+        if p.keys[m * 4] <= t { lo = m } else { hi = m - 1 }
+    }
+    lo
+}
+
+/// No point of the first ship's outline comes within 8 m of the second.
+priv fn apart(p: pistology.traffic.Passage, a: u64, v: pistology.traffic.Vessel, q: pistology.traffic.Passage, b: u64, w: pistology.traffic.Vessel) -> bool {
+    let c = std.f64.cos(q.keys[b * 4 + 3])
+    let s = std.f64.sin(q.keys[b * 4 + 3])
+    for e in 0..13 {
+        for side in [-0.5f64, 0.5] {
+            let m = aboard(p, a, v.mid + v.loa * (e.to_f64() / 12.0 - 0.5), v.beam * side)
+            let dx = m.0 - q.keys[b * 4 + 1]
+            let dz = m.1 - q.keys[b * 4 + 2]
+            if std.f64.abs(dx * c + dz * s - w.mid) < w.loa / 2.0 + 8.0 && std.f64.abs(dz * c - dx * s) < w.beam / 2.0 + 8.0 { return false }
+        }
+    }
+    true
+}
+
+test "the grain silo holds what its operator says and stands clear of the road" {
+    let r = pistology.port.CELL_WIDE / 2.0
+    let cell = 3.14159265 * r * r * pistology.port.CELL_GRAIN * 0.78
+    let between = (4.0 - 3.14159265) * r * r * pistology.port.CELL_GRAIN * 0.78
+    assert std.f64.abs(cell - 3700.0) < 75.0 && std.f64.abs(between - 1000.0) < 40.0
+    let s = pistology.port.scene(9)
+    let on = pistology.port.quay(2)
+    assert s.sights.len() == 4 && s.labels.len() == 5
+    // The loop road runs 38 m inland, then from 155 to 265 m along the quay and out to 117 m.
+    for along in [161.0f64, 238.0] {
+        for t in [66.0f64, 103.0] {
+            assert along > 155.0 + 3.5 && t > 38.0 + 3.5 && t < 117.0 - 3.5
+            let p = pistology.port.frame().put(pistology.port.go(pistology.port.go(on.at, on.dir, along), pistology.port.right(on.dir), t))
+            assert ashore(s, p.x, p.y)
+        }
+    }
+    // With a ship to work the arms reach over the water, without one they are up.
+    assert pistology.port.scene(0).boxes.len() == s.boxes.len() + 20
+}
+
+test "the container yard keeps to its plan, on land and behind the cranes" {
+    let s = pistology.port.scene(9)
+    let zones = pistology.yard.zones()
+    let quay = pistology.port.quay(0)
+    let inland = pistology.port.right(quay.dir)
+    let rows: u64 = 0
+    assert s.yard.len() == 21
+    for i in 0..zones.len() {
+        let r = pistology.yard.rect(zones[i])
+        rows += zones[i].rows
+        // Clear of the quay road and the main road.
+        assert r.near > 41.5
+        assert r.far < 134.0 || r.near > 147.5
+        if zones[i].kind is .Base {
+            assert (r.far - r.near) / zones[i].rows.to_f64() > pistology.yard.WIDE + 0.8
+        }
+        for c in [(r.from, r.near), (r.to, r.near), (r.to, r.far), (r.from, r.far)] {
+            let p = pistology.port.frame().put(pistology.port.go(pistology.port.go(quay.at, quay.dir, c.0), inland, c.1))
+            assert ashore(s, p.x, p.y)
+        }
+        for k in 0..i {
+            let o = pistology.yard.rect(zones[k])
+            assert r.to < o.from || o.to < r.from || r.far < o.near || o.far < r.near
+        }
+    }
+    // 23, 19, 20, 19, 14 and 11 rows in the bases and 2 for stuffing.
+    assert rows == 108
+}
+
+test "addresses in the yard follow the report's pattern and match what is drawn" {
+    let zones = pistology.yard.zones()
+    // Base B holds 20 ft containers, base C 40 ft ones, which go by the even pile.
+    assert pistology.yard.address(zones[1], 11, 0, 6) == "B012A07"
+    assert pistology.yard.address(zones[2], 0, 2, 0) == "C001C02"
+    let y = pistology.sample.yard()
+    let s = pistology.port.scene(9)
+    assert y.findings.is_empty() && y.bases.len() == s.yard.len()
+    let inside: u64 = 0
+    for c in y.containers {
+        assert pistology.check.valid_id(c.id) && c.drawn >= 0
+        if c.place < 0 { continue }
+        inside += 1
+        let zi = c.zone.to_u64()
+        let p = s.yard[zi].clone()
+        let k = c.place.to_u64()
+        let (places, tall) = (y.bases[zi].places, y.bases[zi].tall)
+        assert y.bases[zi].addresses[k] == c.address
+        // The box stands where its address says.
+        let at = c.drawn.to_u64() * 10
+        let row = (k % (p.rows * places) / places).to_f64() + 0.5
+        let place = (k % places).to_f64() + 0.5
+        assert std.f64.abs(y.boxes[at] - (p.x - p.wide / 2.0 + place * p.wide / places.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at + 2] - (p.z + p.deep / 2.0 - row * p.deep / p.rows.to_f64())) < 0.03
+        assert std.f64.abs(y.boxes[at + 1] - (6.35 + (k / (p.rows * places)).to_f64() * tall + y.boxes[at + 4] / 2.0)) < 0.03
+    }
+    assert inside > 400
+}
+
+test "a yard written to Excel reads back the same" {
+    let y = pistology.sample.yard()
+    let back = pistology.stock.open(pistology.stock.workbook_with(y.containers, y.operations, y.visits, y.flow))
+    assert back.ok && back.findings.is_empty()
+    back.sample = true
+    for i in 0..back.containers.len() { back.containers[i].row = 0 }
+    for i in 0..back.visits.len() { back.visits[i].row = 0 }
+    assert std.json.encode(back) == std.json.encode(y)
+    let blank = pistology.stock.open(pistology.stock.workbook([], [], []))
+    assert !blank.ok && blank.error == "This workbook lists no containers."
+}
+
+priv fn yard_codes(y: pistology.stock.Yard) -> str {
+    let out: str = ""
+    for f in y.findings { out = "$out${f.code} " }
+    out
+}
+
+test "a yard stock with mistakes says what they are" {
+    let list: Vec<pistology.stock.Container> = []
+    for c in [("PXLU1000017", "A001A02", "45R1"), ("PXLU1000022", "A001A02", "45R1"), ("PXLU1000038", "B003B01", "22R1"), ("PXLU1000043", "C002A03", "45G1"), ("PXLU1000059", "D001A02", "22G1"), ("PXLU1000064", "A002A02", "45G1"), ("PXLU1000070", "Z9", "45G1"), ("PXLU1000085", "B099A01", "22R1"), ("PXLU1000090", "", "45G1")] {
+        let id: str = c.0[0..10].clone()
+        for d in 0..10 { if pistology.check.valid_id("$id$d") { id = "$id$d" } }
+        list.push(pistology.stock.Container { id, address: c.1.clone(), iso: c.2.clone(), status: "done" })
+    }
+    list.push(list[8].clone())
+    list.push(pistology.stock.Container { id: "PXLU1234560", address: "F001A12", iso: "22G1", status: "done" })
+    let y = pistology.stock.open(pistology.stock.workbook(list, [], []))
+    assert y.ok
+    assert yard_codes(y) == "YARD_TWICE CHECK_DIGIT YARD_SHARED YARD_ADDRESS YARD_ADDRESS YARD_ADDRESS YARD_NOWHERE YARD_NOWHERE YARD_FLOATING YARD_SIZE YARD_KIND "
+    // A pile past the drawn end of the row makes room for itself.
+    assert y.bases[5].places == 12 && y.bases[5].squeezed && y.containers[10].drawn >= 0
+}
+
+test "dates are read as Excel keeps them and as they are typed" {
+    for c in [("45481.515277777777", "2024-07-08 12:22"), ("08/07/2024 12:22", "2024-07-08 12:22"), ("8/7/24 9:05", "2024-07-08 09:05"), ("2024-07-08T12:22:31", "2024-07-08 12:22"), ("07/25/2024", "2024-07-25 00:00"), ("29/02/2024", "2024-02-29 00:00")] {
+        assert (pistology.stock.when(c.0, false) ?? "") == c.1
+    }
+    for bad in ["", "soon", "31/04/2024", "12/2024", "08/07/2024 25:00", "99/99/9999"] { assert pistology.stock.when(bad, false).is_none() }
+    assert (pistology.stock.when("44019.5", true) ?? "") == "2024-07-08 12:00"
+}
+
+priv fn visit(plate: str, at: str, id: str, does: str) -> pistology.trucks.Visit {
+    pistology.trucks.Visit { plate: plate.clone(), at: at.clone(), id: id.clone(), does: does.clone(), minutes: 20, status: "booked" }
+}
+
+priv fn visit_codes(y: pistology.stock.Yard) -> str {
+    let out: str = ""
+    for f in y.visit_findings { out = "$out${f.code} " }
+    out
+}
+
+test "trucks take the office one by one, urgent ones first, then ZI1 and ZI2 in turn" {
+    let list: Vec<pistology.trucks.Visit> = []
+    for i in 0..12 { list.push(visit("${10000 + i}-A-99", "2026-12-23 10:00", "", "Delivery")) }
+    list[11].urgent = true
+    list[5].status = "cancelled"
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert y.ok && y.booked && !y.stocked && y.visits.len() == 12
+    // The urgent one goes first, and the cancelled one nowhere.
+    assert y.visits[11].steps[1] == y.visits[11].steps[0] && y.visits[0].steps[1] == y.visits[11].steps[1] + 120 && y.visits[0].steps[2] == y.visits[0].steps[1] + 120
+    assert y.visits[5].steps.is_empty() && y.visits[5].zone == -1
+    assert y.visits[11].zone == 0 && y.visits[0].zone == 1 && y.visits[1].zone == 0 && y.visits[2].zone == 1
+    // Through the sample's busy day too: one at the office, one in each place of a zone.
+    let day = pistology.sample.yard()
+    for all in [y.visits.clone(), day.visits.clone()] {
+        for i in 0..all.len() {
+            let a = all[i].clone()
+            if a.steps.is_empty() { continue }
+            for k in 1..8 { assert a.steps[k] >= a.steps[k - 1] }
+            for j in 0..i {
+                let b = all[j].clone()
+                if b.steps.is_empty() || b.with >= 0 || a.with >= 0 { continue }
+                assert a.steps[1] >= b.steps[1] + 120 || b.steps[1] >= a.steps[1] + 120
+                assert a.steps[3] >= b.steps[4] || b.steps[3] >= a.steps[4]
+                assert a.zone != b.zone || a.place != b.place || a.steps[5] >= b.steps[6] || b.steps[5] >= a.steps[6]
+            }
+        }
+    }
+}
+
+/// Two trucks of 15.7 by 2.5 m that stand clear of each other, whichever way they point.
+priv fn spaced(a: pistology.port.Stop, b: pistology.port.Stop) -> bool {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    if dx * dx + dz * dz > 260.0 { return true }
+    for n in [(a.ahead_x, a.ahead_z), (0.0 - a.ahead_z, a.ahead_x), (b.ahead_x, b.ahead_z), (0.0 - b.ahead_z, b.ahead_x)] {
+        let reach: f64 = 0.0
+        for t in [(a.ahead_x, a.ahead_z), (b.ahead_x, b.ahead_z)] {
+            reach += 7.85 * std.f64.abs(t.0 * n.0 + t.1 * n.1) + 1.25 * std.f64.abs(t.0 * n.1 - t.1 * n.0)
+        }
+        if std.f64.abs(dx * n.0 + dz * n.1) > reach { return true }
+    }
+    false
+}
+
+test "truck lanes are on land, on the road's side of the yard, and never touch" {
+    let s = pistology.port.scene(9)
+    let l = s.lanes.clone()
+    assert l.office.len() == 3 && l.line.len() == 25 && l.wait.len() == 2 && l.at.len() == 2 && l.at[0].len() == 2
+    let all: Vec<pistology.port.Stop> = []
+    for p in l.office { all.push(p.clone()) }
+    for p in l.line { all.push(p.clone()) }
+    for p in l.tail { all.push(p.clone()) }
+    for p in l.entrance { all.push(p.clone()) }
+    for p in l.exit { all.push(p.clone()) }
+    for z in 0..2 {
+        for p in l.wait[z] { all.push(p.clone()) }
+        for p in l.at[z] { all.push(p.clone()) }
+    }
+    for i in 0..all.len() {
+        let a = all[i].clone()
+        assert ashore(s, a.x, a.z) && std.f64.abs(a.ahead_x * a.ahead_x + a.ahead_z * a.ahead_z - 1.0) < 0.03
+        for j in 0..i {
+            assert spaced(a, all[j].clone())
+        }
+    }
+}
+
+test "appointments with mistakes say what they are" {
+    let boxes: Vec<pistology.stock.Container> = []
+    let ids: Vec<str> = []
+    for i in 0..6 {
+        let id: str = "PXLU1000$i"
+        for d in 0..10 { if pistology.check.valid_id("PXLU1000${i}0$d") { id = "PXLU1000${i}0$d" } }
+        if !pistology.check.valid_id(id) { for d in 0..10 { if pistology.check.valid_id("PXLU1000${i}1$d") { id = "PXLU1000${i}1$d" } } }
+        ids.push(id)
+    }
+    // Three in a pile, the lowest to be collected; one suspended; one not cleared.
+    for c in [(0u64, "C001A02", "done", "yes"), (1, "C001B02", "done", "yes"), (2, "C001C02", "done", "yes"), (3, "C002A02", "held", "no"), (4, "C003A02", "done", "no")] {
+        boxes.push(pistology.stock.Container { id: ids[c.0].clone(), address: c.1.clone(), iso: "45G1", full: "P", sense: "Import", status: c.2.clone(), cleared: c.3.clone() })
+    }
+    let list: Vec<pistology.trucks.Visit> = [
+        visit("1-A-99", "2026-12-23 08:00", ids[0], "Delivery"), visit("2-A-99", "2026-12-23 08:30", ids[3], "Delivery"), visit("3-A-99", "2026-12-23 09:00", ids[4], "Delivery"),
+        visit("4-A-99", "2026-12-23 09:30", ids[5], "Delivery"), visit("5-A-99", "2026-12-23 10:00", ids[1], "Reception"), visit("", "2026-12-23 10:30", "", "Reception"),
+        visit("6-A-99", "2026-12-23 11:00", ids[2], "Delivery"), visit("6 a 99", "2026-12-23 11:10", ids[2], "Delivery"), visit("7-A-99", "", ids[5], ""),
+    ]
+    list[0].minutes = 45
+    list[1].bon = "LO1"
+    list[1].status = "left"
+    list[0].status = "inside"
+    let y = pistology.stock.open(pistology.stock.workbook(boxes, [], list))
+    assert y.ok && y.findings.is_empty()
+    assert visit_codes(y) == "RDV_MINUTES RDV_PLATE RDV_DATE RDV_DOES RDV_TRUCK RDV_BON RDV_BOX RDV_TWICE RDV_UNDER RDV_CUSTOMS RDV_GONE RDV_HERE "
+    // One truck may bring a box and take another.
+    let pair = pistology.stock.open(pistology.stock.workbook([], [], [visit("8-A-99", "2026-12-23 08:00", ids[0], "Reception"), visit("8-a-99", "2026-12-23 08:00", ids[1], "Delivery")]))
+    assert pair.visit_findings.is_empty() && pair.visits[1].with == 0 && pair.visits[1].steps == pair.visits[0].steps
+    // Appointments may come in a workbook of their own, and replace those beside the stock.
+    let both = pistology.stock.open_both(pistology.stock.workbook(boxes, [], list), pistology.stock.workbook([], [], [visit("9-A-99", "2026-12-24 08:00", ids[2], "Delivery")]))
+    assert both.ok && both.containers.len() == 5 && both.visits.len() == 1 && both.visits[0].container == 2 && both.visit_findings.is_empty()
+    let crowd: Vec<pistology.trucks.Visit> = []
+    for i in 0..31 { crowd.push(visit("${20000 + i}-B-99", "2026-12-23 10:00", ids[0], "")) }
+    let full = visit_codes(pistology.stock.open(pistology.stock.workbook([], [], crowd)))
+    assert full.contains("RDV_HOUR RDV_PLACES RDV_LONG")
+}
+
+test "an hour is read as Excel keeps it and as it is typed" {
+    for c in [("0.4409722222", 635i64), ("46379.4409722222", 635), ("10:35", 635), ("10h35", 635), ("10 h", 600), ("10", 600), ("0", 0), ("0.99999", 1439), ("23:59:59", 1439), ("10h-11h", 600), ("10-11", 600), ("10:30 - 11:00", 630), ("08:05-09:10", 485), ("2:30 PM", 870), ("12:15 am", 15), ("11 AM - 1 PM", 660), ("10 heures 15", 615), ("23/12/2026 10:35", 635), ("2026-12-23T16:20", 980)] {
+        assert (pistology.trucks.time_of(c.0) ?? -1) == c.1
+    }
+    for bad in ["", "soon", "24:00", "10:75", "46379", "-1", "99999999999", "10.3", "1430", "10 35", "10-35", "2:30 - 3:00 PM"] { assert pistology.trucks.time_of(bad).is_none() }
+}
+
+test "the file's statuses decide where the trucks are, and the clock goes on from there" {
+    let list: Vec<pistology.trucks.Visit> = []
+    for i in 0..12 { list.push(visit("${10 + i}-A-99", "2026-12-23 10:${10 + i * 4}", "PXLU1234560", "Delivery")) }
+    for p in [(0u64, "left"), (1, "left"), (2, "inside"), (3, "preparing"), (4, "inside"), (6, "arrived"), (7, "arrived")] { list[p.0].status = p.1.clone() }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    let now = v[7].due
+    for i in 0..12 { assert v[i].since == now && v[i].steps.len() == 8 }
+    // Gone, at the zones, in line, late, and still to come.
+    assert v[0].stage == 4 && v[0].steps[7] <= now
+    for i in 2..5 { assert v[i].steps[5] == now && v[i].steps[6] == now + 510 }
+    assert v[3].zone == 0 && v[3].place == 0
+    assert v[6].steps[0] == v[6].due && v[6].steps[1] == now && v[7].steps[1] == now + 120 && v[5].steps[0] == now + 60 && v[5].steps[1] == now + 240
+    assert v[8].steps[0] == v[8].due && visit_codes(y).contains("RDV_LATE")
+    // One truck entered hours early does not make all the others late.
+    for i in 0..12 { list[i].status = if i == 11 { "left" } else { "booked" } }
+    let early = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert early.visits[0].since == early.visits[0].due && !visit_codes(early).contains("RDV_LATE")
+    // The words of the history screen.
+    let head = ["Date", "Heure", "Matricule", "Conteneur", "Statut"]
+    let t = pistology.xlsx.Table { name: "Rendez-vous", columns: [] }
+    for h in head { t.columns.push(pistology.xlsx.Column { title: h.clone(), wide: 9 }) }
+    for w in ["Preparing", "Unloading", "En chargement", "Chargement", "Arriving"] { t.rows.push(["23/12/2026", "10:00", "1-A-${t.rows.len() + 10}", "PXLU1234560", w.clone()]) }
+    let words: str = ""
+    for x in pistology.stock.open(pistology.xlsx.write([t])).visits { words = "$words${x.status} ${x.does}," }
+    assert words == "preparing ,preparing Reception,preparing Delivery,booked Delivery,arrived ,"
+}
+
+priv fn told(y: pistology.stock.Yard, plan: str, pace: u64) -> pistology.flow.Tally {
+    for t in y.flow.tallies { if t.plan == plan && t.pace == pace { return t.clone() } }
+    pistology.flow.Tally { plan: "", pace, day: 0, trucks: 0, most: 0, at: 0, wait: 0, longest: 0, last: 0 }
+}
+
+priv fn booked(n: u64, hour: str) -> Vec<pistology.trucks.Visit> {
+    let out: Vec<pistology.trucks.Visit> = []
+    for i in 0..n { out.push(visit("${10000 + i}-A-99", "2026-12-23 $hour:${if i % 60 < 10 { "0" } else { "" }}${i % 60}", "PXLU1234560", "Delivery")) }
+    move out
+}
+
+test "appointments keep 300 trucks off the road, and full hours are spread" {
+    let y = pistology.sample.yard()
+    for pace in 0..3 {
+        let free = told(y, "free", pace)
+        let even = told(y, "spread", pace)
+        assert free.trucks == 300 && free.most > 100 && even.most * 5 < free.most * 2 && even.wait * 2 < free.wait
+        assert told(y, "file", pace).most <= free.most && told(y, "clean", pace).wait <= told(y, "file", pace).wait
+    }
+    assert told(y, "free", 0).wait <= told(y, "free", 1).wait && told(y, "free", 1).wait <= told(y, "free", 2).wait
+    // Every hour is within what can pass once the trucks have moved, and nobody moves twice.
+    let count: Map<i64, u64> = Map.new()
+    let moved: Map<u64, u64> = Map.new()
+    for m in y.flow.moves {
+        assert moved.get_cloned(m.visit).is_none()
+        moved.insert(m.visit, 1)
+        let v = y.visits[m.visit].clone()
+        assert v.due / 3600 != m.to / 3600
+        count.insert(v.due / 3600, (count.get_cloned(v.due / 3600) ?? 1000) - 1)
+        count.insert(m.to / 3600, (count.get_cloned(m.to / 3600) ?? 1000) + 1)
+    }
+    assert y.flow.tight == "entrance" && y.flow.slots.len() == 24
+    for s in y.flow.slots { assert s.booked + (count.get_cloned(s.at / 3600) ?? 1000) <= s.room + 1000 }
+    // The TOS is down for 40 minutes from 14:00.
+    assert y.flow.slots[14].room == 8 && y.flow.slots[15].room == 26
+    for r in y.flow.runs { assert r.times.len() == y.flow.heads.len() * 13 }
+}
+
+test "a truck with a paper problem keeps its place and the desk goes on" {
+    let list = booked(4, "10")
+    list[0].why = "papers"
+    list[2].why = "driver"
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[0].why == "papers" && v[0].held == [v[0].due, v[0].due + 120, v[0].due + 5520] && v[0].steps[1] == v[0].due + 5520
+    assert v[1].steps[1] == v[0].due + 120 && v[2].steps[1] == v[1].steps[2] && v[2].held[2] == v[2].steps[2] + 5400 && v[2].steps[3] >= v[2].held[2]
+    assert v[3].steps[1] == v[2].steps[2] && visit_codes(y).contains("RDV_HOLD")
+}
+
+test "early and late trucks and those without an appointment go after the others" {
+    let list = booked(6, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    // The second is 40 minutes late; the fifth came an hour early; the last has no appointment.
+    list[0].real = [at, 0, 0, 0]
+    list[1].at = "2026-12-23 09:20"
+    list[1].real = [at, 0, 0, 0]
+    list[4].at = "2026-12-23 11:00"
+    list[4].real = [at, 0, 0, 0]
+    list[5].free = true
+    list[5].real = [at, 0, 0, 0]
+    for i in [2u64, 3] {
+        list[i].at = "2026-12-23 10:00"
+        list[i].real = [at, 0, 0, 0]
+    }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[5].free && v[5].at == "2026-12-23 10:00"
+    for i in [0u64, 2, 3] { for j in [1u64, 4, 5] { assert v[i].steps[1] < v[j].steps[1] } }
+    let codes = visit_codes(y)
+    assert codes.contains("RDV_LATE") && codes.contains("RDV_EARLY") && codes.contains("RDV_NONE")
+}
+
+test "real times replace the estimates, and enough of them set the pace" {
+    let list = booked(20, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    // Out every four minutes, though one comes every minute.
+    for i in 0..12 {
+        let k = i.to_i64()
+        list[i].real = [at + k * 60, at + (k + 1) * 240, at + (k + 1) * 240 + 180, at + (k + 1) * 240 + 180 + 600]
+        list[i].bon = "LO1"
+    }
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    let v = y.visits.clone()
+    assert v[3].stage == 4 && v[3].steps == [at + 180, at + 720, at + 960, at + 960, at + 1140, at + 1140, at + 1680, at + 1740]
+    assert y.flow.set.desk[1] == 240 && y.flow.set.seen == [12, 12, 12] && y.flow.set.gate[1] == 180 && y.flow.set.zone[1] == 540
+    assert v[12].since == at + 12 * 240 + 780 && v[12].steps[0] == v[12].since + 60 && y.flow.tight == "taxation"
+    // A time before the one ahead of it is not taken.
+    list[0].real[3] = at - 3600
+    assert visit_codes(pistology.stock.open(pistology.stock.workbook([], [], list))).contains("RDV_ORDER")
+}
+
+test "settings and incidents come from the workbook, and what cannot be used is said" {
+    let list = booked(3, "10")
+    let at = pistology.stock.minutes_of("2026-12-23 10:00") * 60
+    let f = pistology.flow.Flow {}
+    f.set.desk = [60, 90, 300]
+    f.set.gates = 2
+    f.set.places = 12
+    f.incidents.push(pistology.flow.Incident { what: "tos", from: at, to: at + 3600 })
+    let y = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert visit_codes(y).split(" ").len() > 0 && !visit_codes(y).contains("RDV_SET")
+    assert y.flow.set.desk == [60, 90, 300] && y.flow.set.gates == 2 && y.flow.set.places == 12 && y.flow.incidents.len() == 1
+    assert y.visits[0].steps[1] == at + 3600 && y.visits[0].steps[2] == at + 3690 && told(y, "clean", 1).wait < told(y, "file", 1).wait
+    // Closed at night: the last to come wait for the morning.
+    f.set.opens = 8
+    f.set.closes = 10
+    f.incidents = []
+    let night = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert night.visits[0].steps[1] == at + 22 * 3600 && night.flow.moves[0].to == at - 3600
+    let many = pistology.stock.open(pistology.stock.workbook_with([], [], booked(100, "10"), f))
+    assert visit_codes(many).contains("RDV_DAY RDV_HOUR") && many.flow.moves.len() == 56
+    f.set.opens = 20
+    f.set.rush_to = 3
+    f.set.bays = 0
+    let bad = pistology.stock.open(pistology.stock.workbook_with([], [], list, f))
+    assert visit_codes(bad).contains("RDV_SET RDV_SET RDV_SET") && bad.flow.set.closes == 24 && bad.flow.set.bays == 2
+}
+
+test "the line behind the 25 places stands on land, two abreast and clear of itself" {
+    let s = pistology.port.scene(9)
+    let l = s.lanes.clone()
+    assert l.tail.len() > 200
+    for i in 0..l.tail.len() {
+        let a = l.tail[i].clone()
+        let long = std.f64.sqrt(a.ahead_x * a.ahead_x + a.ahead_z * a.ahead_z)
+        assert ashore(s, a.x, a.z) && long > 0.98 && long < 1.02
+        for b in l.line { assert std.f64.abs(a.x - b.x) + std.f64.abs(a.z - b.z) > 3.4 }
+        for j in 0..i {
+            let b = l.tail[j].clone()
+            assert std.f64.abs(a.x - b.x) + std.f64.abs(a.z - b.z) > 3.4
+        }
+    }
+}
+
+test "plates that differ by an Arabic letter are different trucks" {
+    let y = pistology.stock.open(pistology.stock.workbook([], [], [visit("12345-أ-6", "2026-12-23 09:00", "PXLU1234560", "Delivery"), visit("12345-ب-6", "2026-12-23 09:00", "PXLU1234561", "Delivery"), visit("12345 ا 6", "2026-12-23 09:00", "PXLU1234562", "Reception")]))
+    assert y.visits[0].with < 0 && y.visits[1].with < 0 && y.visits[2].with == 0
+    assert y.visits[0].place == y.visits[1].place && y.visits[0].zone != y.visits[1].zone
+}
+
+test "a truck is urgent when either of its lines is, and an early date is not one" {
+    let list: Vec<pistology.trucks.Visit> = [visit("1-A-99", "2026-12-23 09:00", "PXLU1234560", ""), visit("2-A-99", "2026-12-23 09:00", "PXLU1234561", "Delivery"), visit("2-A-99", "2026-12-23 09:00", "PXLU1234562", "Reception")]
+    list[2].urgent = true
+    let y = pistology.stock.open(pistology.stock.workbook([], [], list))
+    assert y.visits[1].urgent && y.visits[1].steps[1] < y.visits[0].steps[1]
+    assert pistology.stock.when("23", false).is_none() && pistology.stock.when("2026", false).is_none() && (pistology.stock.when("46379", false) ?? "") == "2026-12-23 00:00"
+    assert (pistology.stock.when("12/23/2026 2:30 PM", false) ?? "") == "2026-12-23 14:30"
+}
+
+test "a damaged workbook is refused or read, never a trap" (_seed: u64, mut random: std.Tape) {
+    let stock = pistology.xlsx.Table { name: "Parc", columns: [pistology.xlsx.Column { title: "Conteneur", wide: 9 }, pistology.xlsx.Column { title: "Adresse", wide: 9 }], rows: [["PXLU1234560", "F001A03"]] }
+    let raw = pistology.xlsx.write([stock, pistology.trucks.table([visit("1-A-99", "2026-12-23 08:00", "PXLU1234560", "Delivery")])])
+    // Damage near the end hits the directory, elsewhere the packed parts.
+    let from = if random.pick(2) == 0 { raw.len() - 400 } else { 0 }
+    for _ in 0..random.pick(4) + 1 { raw[from + random.pick(400)] = random.pick(256).to_u8() }
+    while random.pick(3) == 0 && raw.len() > 40 { let _ = raw.pop() ?? 0 }
+    let y = pistology.stock.open(raw)
+    assert y.ok || !y.error.is_empty()
+}
+
+test "ships sail one at a time through the entrance and never touch each other or the land" {
+    let ships: Vec<pistology.traffic.Vessel> = [
+        vessel(222.0, 30.0, 10.3, .Leaves), vessel(243.0, 32.0, 10.0, .Arrives), vessel(172.0, 29.0, 9.0, .Leaves),
+        vessel(152.0, 24.0, 8.0, .Arrives), vessel(230.0, 32.0, 12.0, .Arrives), vessel(222.0, 30.0, 9.0, .Stays),
+    ]
+    let plan = pistology.traffic.plan(ships, 2.2)
+    for i in 0..ships.len() { assert plan.ships[i].why == "" && plan.ships[i].berth >= 0 }
+    let s = pistology.port.scene(9)
+    let gate: f64 = 0.0
+    for i in 0..ships.len() {
+        let p = plan.ships[i].clone()
+        if ships[i].does is .Stays { continue }
+        // In order through the entrance, and nobody there while another is berthing.
+        assert p.pass > gate
+        gate = if ships[i].does is .Arrives { p.end } else { p.pass }
+        let half = ships[i].loa / 2.0
+        let wide = ships[i].beam / 2.0
+        for k in 0..p.keys.len() / 4 {
+            if k % 6 != 0 { continue }
+            for e in [-0.98f64, -0.5, 0.0, 0.5, 0.98] {
+                for z in [0.0 - wide, wide] {
+                    let a = aboard(p, k, 5.0 + half * e, z)
+                    assert !ashore(s, a.0, a.1)
+                }
+            }
+        }
+    }
+    let t: f64 = 0.0
+    while t < plan.length + 1.0 {
+        for i in 0..ships.len() {
+            for j in 0..i {
+                let a = at_time(plan.ships[i], t)
+                let b = at_time(plan.ships[j], t)
+                assert apart(plan.ships[i], a, ships[i], plan.ships[j], b, ships[j]) && apart(plan.ships[j], b, ships[j], plan.ships[i], a, ships[i])
+            }
+        }
+        t += 30.0
+    }
+}
+
+test "a ship without water or room stays where it is and says why" {
+    let deep = pistology.traffic.plan([vessel(222.0, 30.0, 16.5, .Arrives)], 1.0)
+    assert deep.ships[0].berth == -1 && deep.ships[0].why == "Needs 2.7 m of tide" && deep.length == 0.0
+    let v = pistology.traffic.Vessel { berth: .Some(2), ..vessel(150.0, 24.0, 8.0, .Stays) }
+    let two = pistology.traffic.plan([v.clone(), pistology.traffic.Vessel { does: .Arrives, ..v.clone() }], 1.0)
+    assert two.ships[0].berth == 2 && two.ships[1].why == "No room at the berth"
+    // Once the first has left, the second takes its place.
+    let swap = pistology.traffic.plan([pistology.traffic.Vessel { does: .Leaves, ..v.clone() }, pistology.traffic.Vessel { does: .Arrives, ..v.clone() }], 1.0)
+    assert swap.ships[1].berth == 2 && swap.ships[1].from > swap.ships[0].until
+}
+
+test "the visiting feeders open cleanly and are bound for Agadir" {
+    for i in 0..2 {
+        let d = pistology.document.open(std.bytes.of_str(pistology.sample.visitor(i)), [], [])
+        assert d.ok && d.next_port == "MAAGA" && d.units.len() > 300
+        for f in d.findings { assert f.code != "CHECK_DIGIT" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" }
+    }
+}
+
+// A made-up load report, drawn the way MACS3 draws one: a pair of bays with a hold and a deck.
+priv fn say_at(x: f64, y: f64, size: f64, text: str) -> str {
+    "BT\n/F1 $size Tf\n1 0 0 1 $x $y Tm [ (${text.replace("(", "\\(").replace(")", "\\)")}) ] TJ\n ET\n"
+}
+priv fn upright(x: f64, y: f64, h: f64) -> str { "$x ${y + h} m\n$x $y l\ns\n" }
+priv fn stack(x: f64, y: f64, h: f64) -> str { upright(x, y, h).concat(upright(x + 14.0, y, h)) }
+priv fn patch(colour: str, x: f64, y: f64, w: f64, h: f64) -> str {
+    "$colour rg\n$x ${y + h} m\n$x $y l\n${x + w} $y l\n${x + w} ${y + h} l\nf\ns\n"
+}
+
+const RED: str = "1.0 0.0 0.0"
+const OLD: str = "0.82745 0.82745 0.82745"
+
+/// Row 2 is at `x`, row 1 to its right. Tiers are 8 high: 02 at 20, 04 at 28, 82 at 50, 84 at 58.
+priv fn report_bay(x: f64, title: str, first: bool) -> str {
+    let s = say_at(x + 5.0, 100.0, 7.0, title)
+    for t in [("82", 50.0f64), ("84", 58.0), ("02", 20.0), ("04", 28.0)] { s.push(say_at(x - 12.0, t.1 + 2.112, 6.6, t.0)) }
+    for grey in [true, false] {
+        s.push(if grey { "0.82745 0.82745 0.82745 RG\n" } else { "0.0 0.0 0.0 RG\n" })
+        for c in [x, x + 14.0] {
+            s.push(stack(c, 50.0, 16.0))
+            s.push(stack(c, 20.0, 16.0))
+        }
+    }
+    s.push(patch("0.5451 0.0 0.0", x, 45.0, 28.0, 1.6))
+    // Row 1 on deck: a 40 ft high-cube reefer. Row 1 in the hold: a 40 ft unit from before.
+    s.push(if first { patch(RED, x + 14.0, 50.0, 14.0, 9.0) } else { patch("1.0 1.0 1.0", x + 17.0, 50.0, 9.0, 9.0) })
+    s.push(patch("1.0 1.0 1.0", x + 14.6, 20.6, 12.8, 6.8))
+    s.push(patch(OLD, x + 14.0, 20.0, 14.0, 8.0))
+    // Row 2 in the hold: 20 ft from before, then on deck a 20 ft unit loaded here, both ahead only.
+    if first {
+        s.push(patch(OLD, x, 20.0, 14.0, 8.0))
+        s.push(patch(RED, x, 50.0, 14.0, 8.0))
+    }
+    s.push(patch(OLD, x + 14.0, 20.0, 14.0, 8.0))
+    if first {
+        s.push(say_at(x + 16.0, 56.0, 3.9, "30"))
+        s.push(say_at(x + 16.0, 53.0, 3.9, "AGA"))
+        s.push(say_at(x + 16.0, 51.0, 3.9, "APM"))
+        s.push("${x + 28.0} 54.5 m\n${x + 28.0} 57 ${x + 25.0} 59 ${x + 21.0} 59 c\n${x + 14.0} 59 ${x + 14.0} 50 ${x + 21.0} 50 c\ns\n")
+        s.push(patch(OLD, x, 20.0, 14.0, 8.0))
+    }
+    s.push(say_at(x + 5.2, 80.0, 6.6, "2"))
+    if first {
+        s.push("${x + 7.0} 57.8 m\n${x + 0.3} 54 l\n${x + 7.0} 50.2 l\n${x + 13.7} 54 l\ns\n")
+        s.push(say_at(x + 3.0, 55.0, 3.9, "2"))
+        s.push(say_at(x + 3.0, 53.0, 3.9, "AGA"))
+        s.push(say_at(x + 3.0, 51.0, 3.9, "APM"))
+    }
+    s.push(say_at(x + 5.2, 5.0, 6.6, "2"))
+    s.push(say_at(x + 19.2, 80.0, 6.6, "1"))
+    s.push(say_at(x + 19.2, 5.0, 6.6, "1"))
+    s.push(say_at(x + 40.0, 101.0, 4.0, if first { "1/1" } else { "0/1" }))
+    s
+}
+
+priv fn report_pdf(total: str, cut: bool) -> Vec<u8> {
+    let plan = patch(RED, 10.0, 120.0, 13.0, 7.0).concat(say_at(24.0, 120.0, 8.25, "ESAPM"))
+    plan.push(report_bay(30.0, "01 (02)  (H1)", true))
+    plan.push(report_bay(130.0, "03 (02)  (H1)", false))
+    let list = "BT\n/F3 7 Tf\n1 0 0 1 8 560 Tm [(seacos) -278 (MACS3) -278 (by) -278 (Navis) ] TJ\n1 0 0 1 8 551 Tm [(TEST) -278 (SHIP) -278 (\\(ABC-1\\)) ] TJ\n1 0 0 1 8 542 Tm [(TEST) -278 (SHIP) -278 (77.mvoy2) ] TJ\n1 0 0 1 8 530 Tm [(Bayplan) -278 (,) -278 (POL) -278 (=) -278 (MAAGA) ] TJ\nET\n/XO0 Do\n"
+    let col: f64 = 90.0
+    for h in ["20", "40St", "40HC", "N", "F", "E", "RF", "Wt", "TEU"] {
+        list.push(say_at(col - 0.278 * 8.0 * h.len().to_f64(), 400.0, 8.0, h))
+        col += 36.0
+    }
+    list.push(say_at(10.0, 390.0, 8.0, "XYZ"))
+    list.push(say_at(44.0, 390.0, 8.0, "ESAPM"))
+    list.push(say_at(195.0, 390.0, 8.0, "2"))
+    list.push(say_at(44.0, 385.0, 8.0, "FRLEH"))
+    list.push(say_at(195.0, 385.0, 8.0, "0"))
+    list.push(say_at(10.0, 380.0, 8.0, "Total"))
+    list.push(say_at(44.0, 380.0, 8.0, "Total"))
+    col = 90.0
+    for v in ["1", "0", "1", total.clone(), "1", "1", "1", "32", "3"] {
+        list.push(say_at(col - 0.278 * 8.0 * v.len().to_f64(), 380.0, 8.0, v))
+        col += 36.0
+    }
+    let x: f64 = 10.0
+    for h in [("Position", "020182"), ("POD", "ESAPM"), ("Serial Number", "TEST 000001 0"), ("Type", "4530"), ("Weight", "30.4"), ("Setpoint", "-20.0"), ("MinTemperature", "-20"), ("MaxTemperature", "-20")] {
+        list.push(say_at(x, 300.0, 7.0, h.0))
+        list.push(say_at(x, 289.0, 7.0, h.1))
+        x += 90.0
+    }
+    x = 10.0
+    for h in [("Pos.", "010282"), ("UN", "1263"), ("Class", "3")] {
+        list.push(say_at(x, 270.0, 7.0, h.0))
+        list.push(say_at(x, 259.0, 7.0, h.1))
+        x += 90.0
+    }
+    let packed = std.compress.deflate.deflate_zlib(std.bytes.of_str(plan))
+    // MACS3 does not finish its streams.
+    let n = if cut { packed.len() - 5 } else { packed.len() }
+    let out: Vec<u8> = []
+    let head = "%PDF-1.3\n1 0 obj\n<< /Keywords (Vessel profile: SHIPDATA\\\\77-9074729\\\\x) >>\nendobj\n2 0 obj\n<< /Type /Page /Contents 4 0 R /Resources 3 0 R >>\nendobj\n3 0 obj\n<< /XObject << /XO0 5 0 R >> >>\nendobj\n4 0 obj\n<< /Length ${list.len()} >>\nstream\n$list\nendstream\nendobj\n5 0 obj\n<< /Type /XObject /Subtype /Form /Length $n /Filter /FlateDecode >>\nstream\n"
+    for b in std.bytes.of_str(head) { out.push(b) }
+    for i in 0..n { out.push(packed[i]) }
+    for b in std.bytes.of_str("\nendstream\nendobj\ntrailer\n<< /Info 1 0 R /Root 2 0 R >>\n%%EOF\n") { out.push(b) }
+    move out
+}
+
+test "a load report is read from its drawing, and its totals agree" {
+    for cut in [false, true] {
+        let d = pistology.document.open(report_pdf("2", cut), [], [])
+        assert d.error == "" && d.report
+        assert d.vessel == "TEST SHIP" && d.voyage == "77" && d.port == "MAAGA" && d.imo == "9074729"
+        assert d.units.len() == 4
+        let seen: u64 = 0
+        for u in d.units {
+            let cell = u.cell()
+            if cell == "0020182" {
+                assert u.feet == 40 && u.h == 2.9 && u.kind == "reefer" && u.live && u.id == "TEST0000010" && u.kg == 30400.0
+                assert u.temp == .Some(-20.0) && u.pol == "MAAGA" && u.pod == "ESAPM" && u.carrier == "XYZ" && u.full && u.known
+            } else if cell == "0010282" { assert u.feet == 20 && u.kg == 2000.0 && !u.full && u.known && u.dg.len() == 1 && u.dg[0].class == "3" && u.dg[0].un == "1263" }
+            else if cell == "0020102" { assert u.feet == 40 && !u.known && u.pod == "" }
+            else if cell == "0010202" { assert u.feet == 20 && !u.known }
+            else { continue }
+            seen += 1
+        }
+        assert seen == 4
+        for f in d.findings { assert f.level == "info" || f.code == "CHECK_DIGIT" }
+        if d.layout is .Some(l) { assert l.slot_count == 16 && l.bays.len() == 2 && l.bays[0].joined }
+    }
+}
+
+test "a load report that does not add up says so" {
+    let d = pistology.document.open(report_pdf("5", false), [], [])
+    let said = false
+    for f in d.findings { said = said || (f.code == "MISREAD" && f.level == "warn") }
+    assert d.ok && said
+}
+
+test "a load report serves as the ship plan of a BAPLIE, and other PDFs are refused" {
+    let pdf = report_pdf("2", true)
+    let good = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", "")])), pdf, [])
+    assert good.ok && good.ship_error == "" && good.ship_plan == "TEST SHIP"
+    let away = pistology.document.open(std.bytes.of_str(plan([("0010982", "22G1", 20, "A", "")])), pdf, [])
+    let missing = false
+    for f in away.findings { missing = missing || f.code == "NO_SLOT" }
+    assert missing
+    let other = pistology.document.open(std.bytes.of_str("%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n"), [], [])
+    assert !other.ok && other.error.contains("no bay plan")
+    assert !pistology.document.compare(pdf, pdf).ok
+}
+
+priv fn count_code(d: pistology.document.Document, code: str) -> u64 {
+    let n: u64 = 0
+    for f in d.findings { if f.code == code { n += 1 } }
+    n
+}
+
+test "units that share a stand-in for a number are not one container stowed twice" {
+    let row = plan([("0010182", "22G1", 20, "A", ""), ("0010282", "22G1", 20, "A", "")])
+    let none = row.replace("TEST0", "NONE").replace("TEST1", "NONE")
+    assert count_code(pistology.document.open(std.bytes.of_str(none), [], []), "ID_TWICE") == 0
+    assert count_code(pistology.document.open(std.bytes.of_str(row.replace("TEST1", "TEST0")), [], []), "ID_TWICE") == 1
+    let d = pistology.document.compare(std.bytes.of_str(none), std.bytes.of_str(none))
+    assert d.ok && d.unnumbered == 2 && d.stayed == 0 && d.shifted.is_empty() && d.loaded.is_empty() && d.discharged.is_empty()
+}
+
+test "bays no ship has are left out, and an IMO number may be a number" {
+    let slots = "\"perSlotInfo\":{\"0182\":{\"pos\":\"0182\",\"sizes\":{\"20\":1}}}"
+    let json = "{\"shipData\":{\"shipName\":\"X\",\"imoCode\":9074729},\"baysData\":[{\"isoBay\":\"001\",\"level\":1,$slots},{\"isoBay\":\"201\",\"level\":1,$slots}]}"
+    let one = plan([("0010182", "22G1", 20, "A", "")])
+    let d = pistology.document.open(std.bytes.of_str(one), std.bytes.of_str(json), [])
+    assert d.ok && d.ship_error == "" && d.ship_plan == "X"
+    if d.layout is .Some(l) { assert l.slot_count == 1 }
+    let far = pistology.document.open(std.bytes.of_str(plan([("0010182", "22G1", 20, "A", ""), ("2010182", "22G1", 20, "A", "")])), [], [])
+    assert far.units.len() == 1 && count_code(far, "NO_CELL") == 1
+}
+
+test "a box lying across the ship keeps its size" {
+    let p = pistology.Plan {}
+    p.units.push(pistology.Unit { bay: 1, row: 1, tier: 82, feet: 20 })
+    let ship = pistology.ship.Ship { across: [1] }
+    let _ = pistology.layout.build(mut p, ship)
+    assert p.units[0].l == pistology.layout.BOX_W && p.units[0].w == pistology.layout.CELL_L
+}
+
+test "a wide ship crossing the basin keeps clear of one at the next quay" {
+    let ships: Vec<pistology.traffic.Vessel> = [vessel(213.0, 37.4, 9.9, .Stays), vessel(261.0, 42.7, 6.2, .Arrives)]
+    ships[1].berth = .Some(3)
+    let plan = pistology.traffic.plan(ships, 2.9)
+    assert plan.ships[1].berth == 3
+    let t: f64 = 0.0
+    while t < plan.length + 1.0 {
+        let a = at_time(plan.ships[0], t)
+        let b = at_time(plan.ships[1], t)
+        assert apart(plan.ships[0], a, ships[0], plan.ships[1], b, ships[1]) && apart(plan.ships[1], b, ships[1], plan.ships[0], a, ships[0])
+        t += 20.0
+    }
+}
+
+priv fn job(orders: str) -> Vec<u8> {
+    std.bytes.of_str("UNB+UNOA:1+A+B+261223:0800+1'UNH+1+MOVINS:D:95B:UN:SMDG20'BGM++1+9'DTM+137:2612230800:201'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+MAAGA:139:6'LOC+61+MACAS:139:6'$orders")
+}
+
+/// Four units: three stacked in row 01 of bay 001, one in row 02.
+priv fn on_board() -> Vec<u8> {
+    let t: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+ESALG'LOC+61+MAAGA'"
+    for c in [("0010182", "MGBU2433591", "MACAS"), ("0010184", "PXLU6101062", "MAAGA"), ("0010186", "NORU6103302", "MAAGA"), ("0010282", "PXLU6103933", "MACAS")] {
+        t.push("LOC+147+${c.0}::5'MEA+WT++KGM:9000'LOC+9+ESALG'LOC+11+${c.2}'RFF+BM:1'EQD+CN+${c.1}+22G1+++5'")
+    }
+    std.bytes.of_str(t)
+}
+
+priv fn work_codes(d: pistology.document.Document) -> str {
+    let out: str = ""
+    for f in d.findings { if f.code.starts_with("ORDER") { out = "$out${f.code} " } }
+    out
+}
+
+test "a MOVINS is carried out on the plan it belongs to" {
+    // As in the guide: the new cell of a moved unit comes again as a load, and is not a second box.
+    let m = job("HAN+DIS'LOC+147+0010186::5'LOC+11+MAAGA'RFF+BM:1'LOC+147+0010184::5'LOC+11+MAAGA'RFF+BM:1'HAN+SHI'LOC+147+0010282::5'LOC+11+MACAS'RFF+BM:1'RFF+DSI:0010184'EQD+CN+PXLU6103933'HAN+LOA'LOC+147+0010184::5'LOC+11+MACAS'RFF+BM:1'LOC+147+0010282::5'MEA+WT++KGM:21000'LOC+11+ESLPA'RFF+BM:1'EQD+CN+ATLU6105931+22G1+++5'LOC+147+0010284::5'LOC+11+ESLPA'RFF+BM:1'EQD+CN++2200+++5'HAN+COD'LOC+147+0010182::5'LOC+11+SNDKR'RFF+BM:1'EQD+CN+MGBU2433591++++5'UNT+36+1'")
+    let before = pistology.document.instruct(on_board(), [], [], m, false)
+    assert before.ok && before.units.len() == 4 && before.port == "ESALG"
+    let .Some(w) = before.work else { assert false; return }
+    assert w.marks.len() == 4 && w.marks[0] == "COD" && w.marks[1] == "DIS" && w.marks[2] == "DIS" && w.marks[3] == "SHI"
+    let after = pistology.document.instruct(on_board(), [], [], m, true)
+    let on: str = ""
+    for u in after.units { on = "$on${u.id}@${u.cell()}>${u.pod} " }
+    assert on == "MGBU2433591@0010182>SNDKR PXLU6103933@0010184>MACAS ATLU6105931@0010282>ESLPA @0010284>ESLPA "
+    assert after.port == "MAAGA" && after.next_port == "MACAS" && after.units[2].kg == 21000.0 && after.units[2].pol == "MAAGA"
+    let .Some(x) = after.work else { assert false; return }
+    // Two off, one shift, two loads, one new port. The repeated load is not counted.
+    assert x.tasks.len() == 6 && x.marks[3] == "LOA" && work_codes(after) == "ORDER_OPEN "
+}
+
+test "orders that do not fit the plan are named" {
+    let m = job("HAN+DIS'LOC+147+0010190::5'LOC+11+MAAGA'RFF+BM:1'LOC+147+0010182::5'LOC+11+MACAS'RFF+BM:1'LOC+147+0010182::5'RFF+BM:1'EQD+CN+PXLU6101062'HAN+RES'LOC+147+0010282::5'LOC+11+MACAS'RFF+BM:1'RFF+DSI+005****'HAN+LOA'LOC+147+0030182::5'LOC+11+MACAS'RFF+BM:1'HAN+VOI'LOC+147+0030182::5'RFF+BM:1'HAN+XYZ'LOC+147+0030182::5'RFF+BM:1'UNT+31+1'")
+    let d = pistology.document.instruct(on_board(), [], [], m, false)
+    assert d.ok
+    assert work_codes(d) == "ORDER_MISSING ORDER_AVOID ORDER_KIND ORDER_PORT ORDER_CELL ORDER_LEFT ORDER_OPEN ORDER_LOOSE "
+    let after = pistology.document.instruct(on_board(), [], [], m, true)
+    // The restowed unit has no cell of its own yet.
+    assert after.units.len() == 2 && after.units[0].id == "NORU6103302"
+    // A load onto a cell that stays taken.
+    let clash = pistology.document.instruct(on_board(), [], [], job("HAN+LOA'LOC+147+0010186::5'LOC+11+MACAS'RFF+BM:1'UNT+10+1'"), true)
+    let hit = false
+    for f in clash.findings { if f.code == "CELL_TWICE" { hit = true } }
+    assert hit
+    let wrong = pistology.document.instruct(std.bytes.of_str(pistology.sample.visitor(1)), [], [], m, true)
+    assert !wrong.ok && wrong.error == "This MOVINS is for TEST SHIP, and the open plan is for TAFRAOUT STAR."
+    assert pistology.document.open(m, [], []).error == "This is a MOVINS message, not BAPLIE."
+    assert pistology.document.instruct(on_board(), [], [], job("UNT+7+1'"), true).error == "This MOVINS holds no orders."
+}
+
+test "a MOVINS written from two plans turns the first into the second" {
+    for pair in [(std.bytes.of_str(pistology.sample.baplie(0)), std.bytes.of_str(pistology.sample.baplie(1)))] {
+        let m = pistology.movins.between(pair.0, pair.1, 29_000_000)
+        assert m.ok
+        let made = pistology.document.instruct(pair.0, [], [], std.bytes.of_str(m.text), true)
+        let want = pistology.document.open(pair.1, [], [])
+        assert made.ok && made.units.len() == want.units.len()
+        let cells: Map<str, str> = Map.new()
+        for u in made.units { cells.insert(u.id.clone(), "${u.cell()} ${u.pod} ${u.dest} ${u.pol} ${u.iso} ${u.carrier} ${u.full} ${u.dg.len()} ${u.oog.height} ${u.temp ?? 99.0}") }
+        for u in want.units { assert (cells.get_cloned(u.id) ?? "") == "${u.cell()} ${u.pod} ${u.dest} ${u.pol} ${u.iso} ${u.carrier} ${u.full} ${u.dg.len()} ${u.oog.height} ${u.temp ?? 99.0}" }
+        for f in made.findings { assert !f.code.starts_with("ORDER") && f.code != "COUNT" }
+    }
+    let ship = std.bytes.of_str(pistology.sample.visitor(0))
+    let d = pistology.document.instruct(ship, [], [], std.bytes.of_str(pistology.sample.movins()), true)
+    assert d.ok && d.work.is_some()
+    for f in d.findings { assert !f.code.starts_with("ORDER") && f.level != "error" }
+}
+
+test "a MOVINS keeps the risks of dangerous goods and the cells of a wide piece" {
+    let stow: str = "UNH+1+BAPLIE:D:95B:UN:SMDG22'TDT+20+7+++A:172:20+++CALL:103::TEST SHIP'LOC+5+ESALG'LOC+61+MAAGA'"
+    let box: str = "LOC+147+0010182::5'MEA+WT++KGM:9000'LOC+9+ESALG'LOC+11+MACAS'RFF+BM:1'EQD+CN+MGBU2433591+22G1+++5'"
+    let tank: str = "LOC+147+0010282::5'MEA+WT++KGM:9000'TMP+2+-999:CEL'LOC+9+MAAGA'LOC+11+MACAS'RFF+BM:1'EQD+CN+PXLU6103933+22R1+++5'DGS+IMD+3+1230+++++++6.1:8'FTX+AAD++TLQ+NIL'"
+    let m = pistology.movins.between(std.bytes.of_str("$stow$box"), std.bytes.of_str("$stow$box$tank"), 29_000_000)
+    let d = pistology.document.instruct(std.bytes.of_str("$stow$box"), [], [], std.bytes.of_str(m.text), true)
+    assert m.ok && d.units.len() == 2 && d.units[1].dg.len() == 1
+    assert d.units[1].dg[0].subs.len() == 2 && d.units[1].dg[0].subs[1] == "8" && d.units[1].dg[0].limited && d.units[1].live
+
+    // Break-bulk in rows 01 and 03, as in the guide: the second cell only points to the first.
+    let piece: str = "LOC+147+0030182::5'MEA+WT++KGM:32500'LOC+9+ESALG'LOC+11+MAAGA'RFF+ET:0030182'EQD+BB+ESALG00001'LOC+147+0030382::5'LOC+9+ESALG'RFF+ET:0030182'EQD+BB+ESALG00001'"
+    let ship = std.bytes.of_str("$stow$box$piece")
+    let off = pistology.document.instruct(ship, [], [], job("HAN+DIS'LOC+147+0030182::5'RFF+ET:0030182'LOC+147+0030382::5'RFF+ET:0030182'HAN+LOA'LOC+147+0030382::5'LOC+11+MACAS'RFF+BM:1'EQD+CN+PXLU6101062+22G1+++5'LOC+147+0030384::5'LOC+11+MACAS'RFF+BM:1'EQD+CN+NORU6103302+22G1+++5'UNT+21+1'"), true)
+    assert off.ok && off.units.len() == 3 && work_codes(off) == ""
+    let on = pistology.document.instruct(std.bytes.of_str("$stow$box"), [], [], job("HAN+LOA'$piece'UNT+20+1'"), true)
+    assert on.ok && on.units.len() == 2 && on.units[1].kind == "bulk" && on.units[1].rows.len() == 2 && work_codes(on) == ""
+}
+
+test "the findings do not depend on the order of the file" {
+    let text = pistology.sample.baplie(1)
+    let cut = text.split("LOC+147+")
+    let last = cut[cut.len() - 1].clone()
+    let ends = last.split("UNT+")
+    let back: str = cut[0].clone()
+    let n = cut.len() - 1
+    // The last unit first, and so on.
+    back.push("LOC+147+${ends[0]}")
+    for i in 1..n { back.push("LOC+147+${cut[n - i]}") }
+    back.push("UNT+${ends[1]}")
+    let a = pistology.document.open(std.bytes.of_str(text), [], [])
+    let b = pistology.document.open(std.bytes.of_str(back), [], [])
+    assert a.units.len() == b.units.len() && a.units[0].id == b.units[n - 1].id && a.ports.len() == b.ports.len()
+    for i in 0..a.ports.len() { assert a.ports[i].code == b.ports[i].code }
+    let said: Set<str> = Set.new()
+    // Which of two containers is named first may differ where they are equals.
+    for f in a.findings { if f.code != "DG_SEGREGATION" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" { said.insert(f.text.clone()) } }
+    for f in b.findings { if f.code != "DG_SEGREGATION" && f.code != "CELL_TWICE" && f.code != "ID_TWICE" { assert said.contains(f.text) } }
+}
+
+test "a damaged MOVINS never traps" (_seed: u64, mut random: std.Tape) {
+    let m = job("HAN+DIS'LOC+147+0010186::5'RFF+BM:1'HAN+SHI'LOC+147+0010282::5'RFF+DSI:0010184'HAN+LOA'LOC+147+0010184::5'EQD+BB+X'RFF+ET+0010184'HAN+RES'LOC+147+0010182::5'RFF+DSI+001****'UNT+20+1'")
+    for _ in 0..random.pick(5) + 1 { m[60 + random.pick(m.len() - 60)] = random.pick(256).to_u8() }
+    let d = pistology.document.instruct(on_board(), [], [], m, random.pick(2) == 0)
+    assert d.ok || !d.error.is_empty()
+}
+
+priv fn quay_book(name: str, heads: [str], rows: Vec<Vec<str>>) -> Vec<u8> {
+    let t = pistology.xlsx.Table { name: name.clone(), columns: [] }
+    for h in heads { t.columns.push(pistology.xlsx.Column { title: h.clone(), wide: 9 }) }
+    for r in rows { t.rows.push(r.clone()) }
+    pistology.xlsx.write([t])
+}
+
+test "stops of work are read from the usual words" {
+    let s = pistology.quay.read(quay_book("Feuil1", ["DATE", "SHIFT", "NAVIRE", "Opération", "Cause d'arrêt", "DUREE (min)"], [
+        ["23/12/2026", "SH 1", "Atlas", "Import", "Fermeture des box twist", "25"], ["23/12/2026", "2", "Atlas", "Export", "Panne grue", "1h10"], ["", "Nuit", "", "", "Grève", "0:15"], ["", "", "", "", "Retard des tracteurs", "20 min"],
+        ["", "", "", "", "Appareillage", "beaucoup"], ["", "", "", "", "", ""],
+    ]))
+    let got: str = ""
+    for x in s.stops { got = "$got${x.day}/${x.shift}/${x.does}/${x.cause}/${x.minutes} " }
+    assert got == "2026-12-23/1/DIS/twist/25 2026-12-23/2/LOA/crane/70 /3//Grève/15 /0//tractor/20 "
+    assert s.findings.len() == 1 && s.findings[0].code == "QUAY_MINUTES"
+    // Every cause of the list reads back as itself.
+    for c in pistology.quay.CAUSES { assert pistology.quay.cause_of(c.1) == c.0 }
+}
+
+test "a long ship at berths 12 to 14 leaves no bulk ship beside it" {
+    let berth = pistology.port.berths()[1].clone()
+    assert pistology.port.scene(1, 290.0).bulkers.working && !pistology.port.scene(1, 291.0).bulkers.working
+    assert pistology.port.scene(0, 366.0).bulkers.working && !pistology.port.scene(9).bulkers.working
+    // The bulk ship ends 93 m along the quay.
+    assert berth.from + berth.length / 2.0 - 145.0 > 93.0 + 10.0
+}
+
+test "the bulk zone stands on land outside the yard" {
+    let s = pistology.port.scene(1)
+    let zone = pistology.port.Label { id: "", name: "", x: 0.0, y: 0.0, z: 0.0 }
+    for l in s.sights { if l.id == "bulk" { zone = l.clone() } }
+    assert zone.name == "Bulk zone" && ashore(s, zone.x, zone.z)
+    for p in s.yard { assert std.f64.abs(p.x - zone.x) > p.wide / 2.0 + 20.0 || std.f64.abs(p.z - zone.z) > p.deep / 2.0 + 20.0 }
+}
+
+test "a stop's minutes are read however they are written" {
+    for c in [("12.5 min", 13i64), ("12,5 min", 13), ("1.5 h", 90), ("1,5h", 90), ("2 heures", 120), ("30'", 30), ("1h30", 90), ("1 h 30 min", 90), ("0:25", 25), ("15mn", 15), ("45", 45)] { assert (pistology.quay.minutes_in(c.0) ?? 0) == c.1 }
+    for c in ["-5 min", "-5", "0", "2000", "30 h", "abc", ""] { assert pistology.quay.minutes_in(c).is_none() }
+}
+
+test "what a plan does not cover is not called a mistake" {
+    let on = pistology.sample.unit_id("PXLU", 700)
+    let other = pistology.sample.unit_id("PXLU", 9000)
+    let shifted = pistology.sample.unit_id("PXLU", 50000)
+    let rows: Vec<pistology.quay.Tallied> = [
+        pistology.quay.Tallied { row: 2, id: on.clone(), does: "DIS" }, pistology.quay.Tallied { row: 3, id: other, does: "LOA" },
+        pistology.quay.Tallied { row: 4, id: shifted.clone(), does: "DIS" }, pistology.quay.Tallied { row: 5, id: shifted.clone(), does: "LOA" },
+    ]
+    let others: Map<str, bool> = Map.new()
+    others.insert(on.clone(), false)
+    others.insert(shifted, false)
+    let q = pistology.quay.Quay {}
+    q.load.known = false
+    pistology.quay.compare(mut q, rows, "", [], others)
+    assert q.gaps.len() == 1 && q.gaps[0].code == "TALLY_STAYS" && q.gaps[0].id == on
+}
+
+test "a yard list with an Etat column stays the yard's" {
+    let y = pistology.stock.open(quay_book("Parc", ["Conteneur", "Code ISO", "Etat"], [["PXLU1234560", "22G1", "Exécuté"]]))
+    assert y.ok && y.containers.len() == 1
+}
+
+test "numbers close to each other and cells however they are written" {
+    assert pistology.quay.apart("PXLU1234560", "PXLU1234560") == 0 && pistology.quay.apart("PXLU1234560", "PXLU1243560") == 1
+    assert pistology.quay.apart("PXLU1234560", "PXLU123456") == 1 && pistology.quay.apart("PXLU1234560", "PXL1234560") == 1 && pistology.quay.apart("PXLU1234560", "PXLU12345601") == 1
+    assert pistology.quay.apart("PXLU1234560", "PXLU1239960") == 2 && pistology.quay.apart("PXLU1234560", "NORU7654321") == 9 && pistology.quay.apart("", "ABC") == 9
+    for s in ["0380482", "380482", "38 04 82", "38-04-82", "38 4 82 "] { assert pistology.quay.cell_of(s) == "0380482" }
+    assert pistology.quay.cell_of("B012A07") == "" && pistology.quay.cell_of("") == ""
+}
+
+test "a tally is held against the plan" {
+    let ids: Vec<str> = []
+    for i in 0..8 { ids.push(pistology.sample.unit_id("PXLU", 100000 + i * 12345)) }
+    let list: Vec<pistology.quay.Due> = []
+    for i in 0..8 {
+        let u = pistology.Unit { id: ids[i].clone(), bay: 2, row: i, tier: 82 }
+        pistology.baplie.apply_iso(mut u, "45G1")
+        list.push(pistology.quay.Due { does: if i < 7 { "DIS" } else { "LOA" }, unit: move u })
+    }
+    list.push(pistology.quay.Due { does: "DIS", unit: pistology.Unit {} })
+    let rows: Vec<pistology.quay.Tallied> = []
+    for i in 0..5 { rows.push(pistology.quay.Tallied { row: i + 2, id: ids[i].clone(), ship: "Atlas", iso: "45G0" }) }
+    rows[0].iso = "22G1"
+    rows[1].cell = "0010182"
+    rows[2].cell = "0060282"
+    rows[3].damage = "Porte"
+    rows[4].full = "V"
+    // A slip, a stranger, the same one again, one for loading noted as discharged, and another ship's.
+    rows.push(pistology.quay.Tallied { row: 7, id: "${ids[5][0..5].clone()}${ids[5][6..7].clone()}${ids[5][5..6].clone()}${ids[5][7..11].clone()}", ship: "ATLAS", does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 8, id: pistology.sample.unit_id("NORU", 5), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 9, id: ids[4].clone(), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 10, id: ids[7].clone(), does: "DIS" })
+    rows.push(pistology.quay.Tallied { row: 11, id: ids[6].clone(), ship: "Other", does: "DIS" })
+    let q = pistology.quay.Quay {}
+    pistology.quay.compare(mut q, rows, "ATLAS", list.clone())
+    let got: str = ""
+    for g in q.gaps { got = "$got${g.code[6..g.code.len()].clone()}:${if g.id.is_empty() { "-" } else { g.id.clone() }} " }
+    assert got == "EXTRA:- SIDE:${ids[7]} MISSING:${ids[6]} NUMBER:${ids[5]} TWICE:${ids[4]} TYPE:${ids[0]} TYPE:${ids[4]} CELL:${ids[2]} DAMAGE:${ids[3]} "
+    assert q.discharge.planned == 7 && q.discharge.found == 6 && q.discharge.rows == 9 && q.load.planned == 1 && q.load.rows == 0 && q.unnumbered == 1
+    // A file that names the ship another way still goes to it.
+    let r = pistology.quay.Quay {}
+    pistology.quay.compare(mut r, rows, "V7AB3", move list)
+    assert r.discharge.found == 6
+}
+
+test "the made-up quay reads back from Excel and the yard leaves it alone" {
+    let s = pistology.sample.quay()
+    let book = pistology.stock.workbook_with([], [], [], pistology.flow.Flow {}, s)
+    let back = pistology.quay.read(book)
+    assert back.error.is_empty() && back.findings.is_empty() && back.stops.len() == s.stops.len() && back.tally.len() == s.tally.len()
+    for i in 0..s.stops.len() { assert std.json.encode(back.stops[i]) == std.json.encode(s.stops[i]) }
+    for i in 0..s.tally.len() {
+        let a = s.tally[i].clone()
+        let b = back.tally[i].clone()
+        assert "${a.day}${a.shift}${a.ship}${a.does}${a.id}${a.iso}${a.full}${a.seal}${a.cell}${a.damage}" == "${b.day}${b.shift}${b.ship}${b.does}${b.id}${b.iso}${b.full}${b.seal}${b.cell}${b.damage}"
+    }
+    assert pistology.stock.open(book).error == "This workbook lists no containers."
+    // A yard's stock is no tally.
+    let y = pistology.sample.yard()
+    assert pistology.quay.read(pistology.stock.workbook(y.containers, y.operations, y.visits)).tally.is_empty()
+    let q = pistology.quay.open([], std.bytes.of_str(pistology.sample.baplie(0)), [])
+    let n: Map<str, u64> = Map.new()
+    for g in q.gaps { n.insert(g.code.clone(), (n.get_cloned(g.code) ?? 0) + 1) }
+    assert q.sample && q.discharge.rows == 0 && q.load.found + (n.get_cloned("TALLY_MISSING") ?? 0) == q.load.planned
+    assert (n.get_cloned("TALLY_NUMBER") ?? 0) == 2 && (n.get_cloned("TALLY_EXTRA") ?? 0) == 1 && (n.get_cloned("TALLY_TWICE") ?? 0) == 1 && (n.get_cloned("TALLY_DAMAGE") ?? 0) >= 4
+    let f = pistology.quay.open([], std.bytes.of_str(pistology.sample.visitor(0)), std.bytes.of_str(pistology.sample.movins()))
+    assert f.discharge.found > 0 && f.discharge.found + 3 >= f.discharge.planned && f.load.found * 3 > f.load.planned && f.load.found * 3 < f.load.planned * 2
+}

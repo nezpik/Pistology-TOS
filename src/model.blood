@@ -1,0 +1,168 @@
+/// The stowage plan every other module reads.
+namespace pistology
+
+@derive(std.Json)
+pub struct Dg {
+    pub class: str
+    pub un: str
+    /// Classes of the subsidiary risks.
+    pub subs: Vec<str> = []
+    /// Packed in limited quantities, which the segregation table does not cover.
+    pub limited: bool = false
+}
+
+/// Out-of-gauge excess in centimetres.
+@derive(Copy, std.Json)
+pub struct Oog {
+    pub fore: f64 = 0.0
+    pub aft: f64 = 0.0
+    pub right: f64 = 0.0
+    pub left: f64 = 0.0
+    pub height: f64 = 0.0
+}
+
+pub fn Oog.any(o: Oog) -> bool {
+    o.fore > 0.0 || o.aft > 0.0 || o.right > 0.0 || o.left > 0.0 || o.height > 0.0
+}
+
+@derive(std.Json)
+pub struct Unit {
+    pub id: str = ""
+    pub iso: str = ""
+    /// Nominal length in feet: 20, 40, 45...
+    pub feet: u64 = 20
+    /// dry, reefer, open, flat, tank, bulk (cargo outside a container) or other
+    pub kind: str = "dry"
+    pub full: bool = true
+    pub kg: f64 = 0.0
+    pub vgm: bool = false
+    pub bay: u64 = 0
+    pub row: u64 = 0
+    pub tier: u64 = 0
+    pub pol: str = ""
+    pub pod: str = ""
+    pub dest: str = ""
+    pub carrier: str = ""
+    pub temp: Option<f64> = .None
+    /// Running on ship's power. A file may say so without a set temperature.
+    pub live: bool = false
+    pub range: str = ""
+    /// Numbers of the units bundled with or fixed to this one.
+    pub attached: Vec<str> = []
+    /// Stays on board: a generator set or other ship's equipment.
+    pub fixed: bool = false
+    /// Stands on stoppers or a tween deck, not on the unit below.
+    pub propped: bool = false
+    /// Order within a shared cell, 1 at the bottom.
+    pub seq: u64 = 0
+    /// Every row a piece of break-bulk covers. Empty for a container.
+    pub rows: Vec<u64> = []
+    pub dg: Vec<Dg> = []
+    pub oog: Oog = Oog {}
+    pub remark: str = ""
+    /// False when the file gives only the place and the size.
+    pub known: bool = true
+    // Centre and size in metres, set by `pistology.layout`.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub l: f64 = 6.06
+    pub h: f64 = 2.59
+    pub w: f64 = 2.44
+    /// Measured length when the file gives one.
+    pub real_l: f64 = 0.0
+    pub teu: f64 = 1.0
+}
+
+pub fn Unit.covers(u: Unit) -> Vec<u64> { if u.rows.is_empty() { [u.row] } else { u.rows.clone() } }
+
+/// Bottom to top: by tier, then the equipment under its break-bulk, then the given sequence.
+pub fn Unit.height_key(u: Unit) -> u64 { u.tier * 1000 + (if u.kind == "bulk" { 500 } else { 0 }) + std.num.min(u.seq, 499) }
+
+/// A slot the file closes for cargo.
+pub struct Blocked {
+    pub bay: u64
+    pub row: u64
+    pub tier: u64
+    pub why: str
+}
+
+/// Tiers from 70 up are on deck.
+pub fn on_deck(tier: u64) -> bool { tier >= 70 }
+
+/// The odd (20 ft) bays a unit occupies. An even bay stands on the two odd ones around it.
+pub fn bays_of(bay: u64) -> Vec<u64> { if bay % 2 == 0 && bay > 0 { [bay - 1, bay + 1] } else { [bay] } }
+
+pub fn Unit.bays(u: Unit) -> Vec<u64> { bays_of(u.bay) }
+
+@derive(std.Json)
+pub struct Finding {
+    pub code: str
+    /// error, warn or info
+    pub level: str
+    pub text: str
+    /// Indexes into the plan's units.
+    pub units: Vec<u64>
+}
+
+/// One line of a MOVINS: what to do with the cargo of a cell.
+pub struct Order {
+    /// DIS, SHI, RES, LOA, COD, EXC, BAL or VOI
+    pub does: str
+    /// The cell, and what the message says of the cargo. `unit.id` is often empty.
+    pub unit: Unit
+    /// Where a shifted or restowed unit goes: `0330712`, or `041****` for anywhere in bay 41.
+    pub to: str = ""
+}
+
+pub struct Plan {
+    pub version: str = ""
+    pub vessel: str = ""
+    /// The file names the ship by a call sign or a private code only.
+    pub coded: bool = false
+    pub imo: str = ""
+    pub voyage: str = ""
+    pub carrier: str = ""
+    pub port: str = ""
+    pub next_port: str = ""
+    pub units: Vec<Unit> = []
+    pub blocked: Vec<Blocked> = []
+    /// Read from a load report, which leaves out most numbers and says nothing of the cargo on board before.
+    pub report: bool = false
+    pub notes: Vec<Finding> = []
+    /// Filled from a MOVINS, which has these in place of units.
+    pub orders: Vec<Order> = []
+}
+
+/// A stowage cell as one map key.
+pub fn cell_key(bay: u64, row: u64, tier: u64) -> u64 { bay * 1_000_000 + row * 1000 + tier }
+
+/// `0380482`, the way BAPLIE writes a cell.
+pub fn cell_name(bay: u64, row: u64, tier: u64) -> str {
+    let out: str = ""
+    if bay < 100 { out.push("0") }
+    if bay < 10 { out.push("0") }
+    out.push("$bay")
+    if row < 10 { out.push("0") }
+    out.push("$row")
+    if tier < 10 { out.push("0") }
+    out.push("$tier")
+    out
+}
+
+pub fn Unit.cell(u: Unit) -> str { cell_name(u.bay, u.row, u.tier) }
+
+/// What a finding calls the unit: its number, or its cell when it has none.
+pub fn Unit.name(u: Unit) -> str { if u.id.is_empty() { "The unit in ${u.cell()}" } else { u.id.clone() } }
+
+/// Two decimals are plenty for metres and keep the JSON small.
+pub fn round2(v: f64) -> f64 {
+    let s: f64 = if v < 0.0 { -0.5 } else { 0.5 }
+    (v * 100.0 + s).to_i64().to_f64() / 100.0
+}
+
+/// Tonnes with one decimal, for messages.
+pub fn tonnes(kg: f64) -> str {
+    let tenths = (kg / 100.0 + 0.5).to_i64()
+    "${tenths / 10}.${tenths % 10} t"
+}

@@ -1,0 +1,533 @@
+/// Made-up ships and voyages, the same on every run. The first is a 2,800 TEU ship sized like the larger
+/// container ships that call at Agadir, with a few planted faults so each check has something to show.
+/// Two feeders come in while it leaves.
+namespace pistology.sample
+
+const PAIRS: u64 = 12
+const DECK_ROWS: [u64; 12] = [8, 10, 12, 12, 12, 12, 12, 12, 12, 12, 12, 10]
+const HOLD_ROWS: [u64; 12] = [4, 6, 8, 10, 10, 10, 10, 10, 10, 10, 10, 8]
+const HOLD_FROM: [u64; 12] = [6, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4]
+const DECK_TOP: u64 = 90
+const HOLD_TOP: u64 = 12
+const PORTS: [str; 5] = ["NLRTM", "DEHAM", "BEANR", "GBLGP", "FRLEH"]
+
+/// A ship's size in 40 ft bays and rows, and its voyage.
+priv struct Trip { seed: u64, first: u64, bays: u64, rows: u64, deck_top: u64, hold_top: u64, port: str, next: str, ports: [str; 5], vessel: str, imo: str, voyage: str }
+
+priv fn main_trip() -> Trip {
+    Trip { seed: 20261223, first: 200417, bays: PAIRS, rows: 12, deck_top: DECK_TOP, hold_top: HOLD_TOP, port: "MAAGA", next: "NLRTM", ports: PORTS, vessel: "ATLAS ARGANIA", imo: "9990001", voyage: "2651W" }
+}
+
+priv fn visitor_trip(which: u64) -> Trip {
+    if which == 0 { Trip { seed: 41, first: 310233, bays: 9, rows: 10, deck_top: 86, hold_top: 10, port: "ESALG", next: "MAAGA", ports: ["MAAGA", "MACAS", "SNDKR", "ESLPA", "ESSCT"], vessel: "TAGHAZOUT BAY", imo: "9990013", voyage: "2652S" } }
+    else { Trip { seed: 97, first: 520871, bays: 8, rows: 8, deck_top: 86, hold_top: 8, port: "PTLIS", next: "MAAGA", ports: ["MAAGA", "MACAS", "MAPTM", "ESLPA", "MRNKC"], vessel: "TAFRAOUT STAR", imo: "9990025", voyage: "0147S" } }
+}
+pub const LINES: [str; 4] = ["PXL", "NOR", "ATL", "MGB"]
+pub const OWNERS: [str; 4] = ["PXLU", "NORU", "ATLU", "MGBU"]
+const CLASSES: [str; 7] = ["3", "8", "9", "2.1", "5.1", "6.1", "4.1"]
+const NUMBERS: [str; 7] = ["1263", "1760", "3082", "1950", "1942", "2810", "1325"]
+
+@derive(Copy)
+pub struct Dice { pub s: u64 }
+
+/// 0 to n - 1 from a linear congruential generator.
+@overflow(wrap)
+pub fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.s = d.s * 6364136223846793005 + 1442695040888963407
+    (d.s >> 33) % n
+}
+
+priv fn check_digit(body: str) -> u64 {
+    for d in 0..10 {
+        if pistology.check.valid_id("$body$d") { return d }
+    }
+    0
+}
+
+pub fn unit_id(owner: str, serial: u64) -> str {
+    let digits: str = "$serial"
+    while digits.len() < 6 { digits = "0$digits" }
+    let body: str = "$owner$digits"
+    "$body${check_digit(body)}"
+}
+
+priv fn hold_from(pair: u64, row: u64) -> u64 {
+    // The bilge cuts the outer rows short.
+    HOLD_FROM[pair] + (if (row + 1) / 2 == HOLD_ROWS[pair] / 2 { 2 } else { 0 })
+}
+
+/// The bays with reefer plugs: tiers 82 and 84 on deck.
+priv fn has_plug(pair: u64, tier: u64) -> bool { (tier == 82 || tier == 84) && pair >= 6 && pair <= 9 }
+
+priv fn fill(mut units: Vec<pistology.Unit>, mut dice: Dice, pair: u64, row: u64, deck: bool, pod: str, serial0: u64, trip: Trip) -> u64 {
+    let serial = serial0
+    let fwd = pair * 4 + 1
+    let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
+    let top: u64 = if deck { trip.deck_top } else { trip.hold_top }
+    let twenties: u64 = if dice.roll(10) < 3 { 2 + dice.roll(2) } else { 0 }
+    let height = if deck { 3 + dice.roll(4) } else { 5 + dice.roll(2) }
+    let level: u64 = 0
+    while tier <= top && level < height {
+        let small = level < twenties
+        let ends: u64 = if small { 2 } else { 1 }
+        for e in 0..ends {
+            let who = dice.roll(4)
+            serial += 7 + dice.roll(90)
+            let u = pistology.Unit { id: unit_id(OWNERS[who], serial % 1_000_000), carrier: LINES[who].clone(), row, tier, pol: trip.port.clone(), pod: pod.clone(), dest: pod.clone(), vgm: true }
+            u.bay = if small { fwd + e * 2 } else { fwd + 1 }
+            let base: u64 = if small { 21000 } else { 27500 }
+            u.kg = (base - level * (if deck { 3400 } else { 1900 }) + dice.roll(1800)).to_f64()
+            let reefer = !small && has_plug(pair, tier) && dice.roll(10) < 7
+            let kind = dice.roll(100)
+            let code: str = if small { if kind < 6 { "22T1" } else if kind < 9 { "22U1" } else { "22G1" } }
+                else if reefer { "45R1" }
+                else if kind < 3 { "42U1" } else if kind < 40 { "42G1" } else if kind < 44 && deck && level + 1 == height { "L5G1" } else { "45G1" }
+            pistology.baplie.apply_iso(mut u, code)
+            if reefer { u.temp = .Some(if dice.roll(3) == 0 { 4.0 } else { -18.0 }) }
+            if !reefer && dice.roll(100) < 4 {
+                let c = dice.roll(7)
+                u.dg.push(pistology.Dg { class: CLASSES[c].clone(), un: NUMBERS[c].clone() })
+            }
+            if deck && level >= 3 && !reefer && dice.roll(10) < 5 {
+                u.full = false
+                u.vgm = false
+                u.kg = if small { 2250.0 } else { 3850.0 }
+            }
+            if u.kind == "open" && level + 1 == height { u.oog.height = 45.0 }
+            units.push(move u)
+        }
+        level += 1
+        tier += 2
+    }
+    serial
+}
+
+/// The port block a column belongs to: far ports low and aft, near ports on deck.
+priv fn block_port(pair: u64, row: u64, deck: bool) -> u64 {
+    if deck { (pair * 2 + (if row > 6 { 1 } else { 0 })) % 5 } else { 1 + (pair * 3 + 1) % 4 }
+}
+
+priv fn cargo(trip: Trip) -> Vec<pistology.Unit> {
+    let units: Vec<pistology.Unit> = []
+    let dice = Dice { s: trip.seed }
+    let serial = trip.first
+    for pair in 0..trip.bays {
+        for row in 1..=std.num.min(HOLD_ROWS[pair], trip.rows - 2) {
+            serial = fill(mut units, mut dice, pair, row, false, trip.ports[block_port(pair, row, false)], serial, trip)
+        }
+        for row in 1..=std.num.min(DECK_ROWS[pair], trip.rows) {
+            serial = fill(mut units, mut dice, pair, row, true, trip.ports[block_port(pair, row, true)], serial, trip)
+        }
+    }
+    move units
+}
+
+priv fn plant_faults(mut units: Vec<pistology.Unit>) {
+    let done_restow: u64 = 0
+    let lifted = false
+    let heated = false
+    for i in 0..units.len() {
+        let last = i + 1 == units.len() || units[i + 1].row != units[i].row || pistology.on_deck(units[i + 1].tier) != pistology.on_deck(units[i].tier)
+        if !last || units[i].feet != 40 { continue }
+        if done_restow < 6 && units[i].pod == PORTS[0] && i % 5 == 0 {
+            units[i].pod = PORTS[4].clone()
+            units[i].dest = PORTS[4].clone()
+            done_restow += 1
+        } else if !lifted && units[i].bay == 30 && units[i].tier == 86 {
+            units[i].tier = 90
+            lifted = true
+        } else if !heated && units[i].bay == 14 && units[i].tier >= 88 {
+            pistology.baplie.apply_iso(mut units[i], "45R1")
+            units[i].temp = .Some(-18.0)
+            heated = true
+        }
+    }
+    units[40].id = "PXLU1234560"
+}
+
+/// The same ship after its first port: that port's cargo is off, new cargo is on, some units moved.
+priv fn after_first_port(move units: Vec<pistology.Unit>) -> Vec<pistology.Unit> {
+    let dice = Dice { s: 77 }
+    let out: Vec<pistology.Unit> = []
+    let serial: u64 = 700123
+    for u in units {
+        if u.pod != PORTS[0] {
+            out.push(u.clone())
+            continue
+        }
+        if u.row % 4 == 0 { continue }
+        serial += 11 + dice.roll(60)
+        let who = dice.roll(4)
+        out.push(pistology.Unit { id: unit_id(OWNERS[who], serial), carrier: LINES[who].clone(), pol: "NLRTM", pod: PORTS[4].clone(), dest: PORTS[4].clone(), dg: [], ..u.clone() })
+    }
+    let moved: u64 = 0
+    for i in 0..out.len() - 40 {
+        if moved == 8 { break }
+        let j = i + 23
+        if i % 97 == 5 && out[i].feet == out[j].feet && out[i].bay % 2 == out[j].bay % 2 && out[i].temp.is_none() && out[j].temp.is_none() {
+            let a = (out[i].bay, out[i].row, out[i].tier)
+            out[i].bay = out[j].bay
+            out[i].row = out[j].row
+            out[i].tier = out[j].tier
+            out[j].bay = a.0
+            out[j].row = a.1
+            out[j].tier = a.2
+            moved += 1
+        }
+    }
+    move out
+}
+
+/// BAPLIE 2.2 text. `leg` 0 is the plan on departure from Agadir, 1 the one after Rotterdam.
+pub fn baplie(leg: u64) -> str {
+    let trip = main_trip()
+    let units = cargo(trip)
+    plant_faults(mut units)
+    if leg == 1 {
+        units = after_first_port(move units)
+        trip.port = PORTS[0].clone()
+        trip.next = PORTS[1].clone()
+    }
+    write(trip, units, leg)
+}
+
+/// A feeder on its way to Agadir, 0 or 1.
+pub fn visitor(which: u64) -> str {
+    let trip = visitor_trip(which)
+    write(trip, cargo(trip), 0)
+}
+
+priv fn plan_of(trip: Trip, units: Vec<pistology.Unit>) -> pistology.Plan {
+    pistology.Plan { vessel: trip.vessel.clone(), imo: trip.imo.clone(), voyage: trip.voyage.clone(), carrier: "PXL", port: trip.port.clone(), next_port: trip.next.clone(), units: units.clone() }
+}
+
+/// Orders for the first feeder at Agadir: its cargo for the port comes off, exports from the made-up
+/// yard go on, a few units move and two change port.
+pub fn movins() -> str {
+    let trip = visitor_trip(0)
+    let before = cargo(trip)
+    let after: Vec<pistology.Unit> = []
+    let free: Vec<pistology.Unit> = []
+    for u in before { if u.pod == "MAAGA" { free.push(u.clone()) } else { after.push(u.clone()) } }
+    let kept = after.len()
+
+    // The heaviest go lowest, and nothing goes where the level below stayed empty.
+    let small: Vec<pistology.stock.Container> = []
+    let large: Vec<pistology.stock.Container> = []
+    for c in yard().containers {
+        if c.sense != "Export" || c.kind != "dry" || c.status == "held" || c.status == "running" || c.sequenced != "yes" || c.address.len() != 7 { continue }
+        if c.feet == 20 { small.push(c.clone()) } else { large.push(c.clone()) }
+    }
+    let dead: Set<u64> = Set.new()
+    // Two of the stacks set free on deck take units already on board: one a pair from the same bay, one a
+    // pair from another.
+    for same in [true, false] {
+        for f in free {
+            let column = pistology.cell_key((f.bay - 1) / 4, f.row, 1)
+            if f.feet != 40 || f.tier != 82 || dead.contains(column) { continue }
+            let first = kept
+            let second = kept
+            for i in 0..kept {
+                let u = after[i].clone()
+                if u.feet != 40 || u.live || u.temp.is_some() || !pistology.on_deck(u.tier) || u.cell() != before_cell(before, u.id) || (u.bay == f.bay) != same || covered(after, u) { continue }
+                for j in 0..kept { if after[j].bay == u.bay && after[j].row == u.row && after[j].tier + 2 == u.tier && after[j].feet == 40 && first == kept { second = j } }
+                if second < kept { first = i }
+                if first < kept { break }
+            }
+            if first == kept { continue }
+            for m in [(first, 82u64), (second, 84)] {
+                after[m.0].bay = f.bay
+                after[m.0].row = f.row
+                after[m.0].tier = m.1
+            }
+            dead.insert(column)
+            break
+        }
+    }
+    for level in 0..8 {
+        for u in free {
+            let base: u64 = if pistology.on_deck(u.tier) { 82 } else { hold_from((u.bay - 1) / 4, u.row) }
+            let column = pistology.cell_key((u.bay - 1) / 4, u.row, base / 82)
+            if (u.tier - base) / 2 != level || dead.contains(column) { continue }
+            let list = if u.feet == 20 { small.clone() } else { large.clone() }
+            let best = list.len()
+            for i in 0..list.len() { if best == list.len() || list[i].kg > list[best].kg { best = i } }
+            if best == list.len() {
+                dead.insert(column)
+                continue
+            }
+            let c = list[best].clone()
+            let rest: Vec<pistology.stock.Container> = []
+            for i in 0..list.len() { if i != best { rest.push(list[i].clone()) } }
+            if u.feet == 20 { small = move rest } else { large = move rest }
+            let pod = trip.ports[1 + ((u.bay - 1) / 4 + u.row) % 4].clone()
+            let n = pistology.Unit { id: c.id.clone(), carrier: c.line.clone(), bay: u.bay, row: u.row, tier: u.tier, pol: "MAAGA", pod: pod.clone(), dest: pod.clone(), vgm: true, kg: c.kg }
+            pistology.baplie.apply_iso(mut n, c.iso)
+            after.push(move n)
+        }
+    }
+
+    let changed: u64 = 0
+    for i in 0..kept {
+        if changed < 2 && after[i].pod == "MACAS" && after[i].tier == 82 && after[i].cell() == before_cell(before, after[i].id) {
+            after[i].pod = "ESLPA"
+            after[i].dest = "ESLPA"
+            changed += 1
+        }
+    }
+    let from = plan_of(trip, before)
+    let to = Trip { port: "MAAGA", next: trip.ports[1].clone(), ..trip }
+    pistology.movins.write(from, plan_of(to, after), pistology.stock.day_number(2026, 12, 23) * 1440 + 480)
+}
+
+priv fn covered(units: Vec<pistology.Unit>, u: pistology.Unit) -> bool {
+    for v in units {
+        if v.row != u.row || v.tier <= u.tier { continue }
+        for b in v.bays() { if u.bays().contains(b) { return true } }
+    }
+    false
+}
+
+priv fn before_cell(units: Vec<pistology.Unit>, id: str) -> str {
+    for u in units { if u.id == id { return u.cell() } }
+    ""
+}
+
+priv fn write(trip: Trip, units: Vec<pistology.Unit>, leg: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let n: u64 = 7
+    b.push_str("UNB+UNOA:2+PXL+TERMINAL+261220:0900+PX2651'\nUNH+1+BAPLIE:D:95B:UN:SMDG22'\nBGM++PX2651$leg+9'\nDTM+137:2612200900:201'\n")
+    b.push_str("TDT+20+${trip.voyage}+++PXL:172:20+++${trip.imo}:146::${trip.vessel}'\nLOC+5+${trip.port}:139:6'\nLOC+61+${trip.next}:139:6'\n")
+    for u in units {
+        b.push_str("LOC+147+${u.cell()}::5'\nMEA+${if u.vgm { "VGM" } else { "WT" }}++KGM:${u.kg.to_u64()}'\n")
+        n += 7
+        if u.oog.height > 0.0 {
+            b.push_str("DIM+9+CMT:::${u.oog.height.to_u64()}'\n")
+            n += 1
+        }
+        if u.temp is .Some(t) {
+            b.push_str("TMP+2+${t.to_i64()}:CEL'\n")
+            n += 1
+        }
+        b.push_str("LOC+9+${u.pol}:139:6'\nLOC+11+${u.pod}:139:6'\nRFF+BM:1'\nEQD+CN+${u.id}+${u.iso}+++${if u.full { "5" } else { "4" }}'\nNAD+CA+${u.carrier}:172:20'\n")
+        for d in u.dg {
+            b.push_str("DGS+IMD+${d.class}+${d.un}'\n")
+            n += 1
+        }
+    }
+    b.push_str("UNT+$n+1'\nUNZ+1+PX2651'\n")
+    b.to_str() ?? ""
+}
+
+priv fn put_level(mut b: std.bytes.Bytes, pair: u64, aft: u64, deck: bool) {
+    let bay = pair * 4 + 1 + aft * 2
+    let name: str = if bay < 10 { "00$bay" } else { "0$bay" }
+    let rows = if deck { DECK_ROWS[pair] } else { HOLD_ROWS[pair] }
+    let w20: u64 = if deck { 90_000_000 } else { 170_000_000 }
+    let w40: u64 = if deck { 150_000_000 } else { 230_000_000 }
+    b.push_str("{\"isoBay\":\"$name\",\"level\":${if deck { "1" } else { "2" }},\"pairedBay\":${if aft == 0 { "2" } else { "1" }},")
+    b.push_str("\"infoByContLength\":{\"20\":{\"size\":20,\"rowWeight\":$w20},\"40\":{\"size\":40,\"rowWeight\":$w40}},\"perSlotInfo\":{")
+    let first = true
+    for row in 1..=rows {
+        let tier: u64 = if deck { 82 } else { hold_from(pair, row) }
+        while tier <= (if deck { DECK_TOP } else { HOLD_TOP }) {
+            let pos: str = "${if row < 10 { "0" } else { "" }}$row${if tier < 10 { "0" } else { "" }}$tier"
+            if !first { b.push_str(",") }
+            first = false
+            b.push_str("\"$pos\":{\"pos\":\"$pos\",\"sizes\":{\"20\":1,\"40\":1${if deck && tier >= 86 { ",\"45\":1" } else { "" }}}${if has_plug(pair, tier) { ",\"reefer\":1" } else { "" }}}")
+            tier += 2
+        }
+    }
+    b.push_str("}}")
+}
+
+/// The ship plan as Open Vessel Definition JSON.
+pub fn ship_plan() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"$$schema\":\"https://raw.githubusercontent.com/tedivo/OpenVesselDefinition/master/schema.json\",\"$$schemaId\":\"OpenVesselDefinition\",\"version\":\"2.0.0\",")
+    b.push_str("\"shipData\":{\"shipName\":\"ATLAS ARGANIA\",\"imoCode\":\"9990001\",\"shipClass\":\"ARGANIA\",\"loa\":222000,\"containersLengths\":[20,40,45],\"positionFormat\":1},\n\"baysData\":[")
+    for pair in 0..PAIRS {
+        for aft in 0..2 {
+            for deck in [true, false] {
+                if pair + aft > 0 || !deck { b.push_str(",\n") }
+                put_level(mut b, pair, aft, deck)
+            }
+        }
+    }
+    b.push_str("],\n\"vesselPartsData\":[{\"type\":\"BRG\",\"label\":\"Bridge\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":14000},{\"type\":\"SMK\",\"label\":\"Funnel\",\"slotRefId\":\"035\",\"posRef\":2,\"len\":8000}]}\n")
+    b.to_str() ?? ""
+}
+
+priv fn add_operation(mut y: pistology.stock.Yard, c: pistology.stock.Container, order: str, via: str, at: i64, status: str, mut dice: Dice) {
+    let number: str = "${10000 + dice.roll(89999)}"
+    y.operations.push(pistology.stock.Operation { id: c.id.clone(), kind: if order.ends_with("in") { "In" } else { "Out" }, full: if order.starts_with("Full") { "P" } else { "V" }, line: c.line.clone(), agent: c.agent.clone(), order: order.clone(), reference: if via == "Truck" { "LO$number" } else { "2026$number" }, via: via.clone(), at: pistology.stock.stamp(at), terminal: "TCM", status: status.clone() })
+}
+
+/// One container and how it came there. `top` has nothing on it, so it may be on the move.
+priv fn settle(mut y: pistology.stock.Yard, mut dice: Dice, address: str, iso: str, full: bool, top: bool) {
+    let who = dice.roll(4)
+    let day = 1440i64
+    let c = pistology.stock.Container { id: unit_id(OWNERS[who], 610_000 + y.containers.len() * 131 + dice.roll(120)), line: LINES[who].clone(), agent: "${LINES[who]}MAR", full: if full { "P" } else { "V" }, address: address.clone() }
+    pistology.stock.set_type(mut c, iso, "")
+    let cold = iso.ends_with("R1")
+    let small = iso.starts_with("2")
+    let now = pistology.stock.day_number(2026, 12, 22) * day + 1080
+    let came = now - 600 - dice.roll(11 * 1440).to_i64()
+    if !full {
+        c.kg = if cold { 4600.0 } else if small { 2250.0 } else { 3850.0 }
+        let state = if dice.roll(12) == 0 { "active" } else { "done" }
+        add_operation(mut y, c, "Empty in", if dice.roll(3) == 0 { "Ship" } else { "Truck" }, came, "done", mut dice)
+        if state == "active" { add_operation(mut y, c, "Empty out", "Truck", now + dice.roll(1440).to_i64(), state, mut dice) }
+        c.status = state
+        c.since = pistology.stock.stamp(came)
+        y.containers.push(move c)
+        return
+    }
+    // Agadir ships out citrus and fish, so most reefers are exports.
+    let leaves = dice.roll(100) < (if cold { 88 } else { 45 })
+    c.sense = if leaves { "Export" } else { "Import" }
+    c.kg = ((if small { 17000u64 } else { 21500u64 }) + dice.roll(7000)).to_f64()
+    if cold { c.temp = .Some(if dice.roll(3) == 0 { -18.0 } else { 4.0 }) }
+    c.seal = "S${200000 + dice.roll(700000)}"
+    c.sequenced = if dice.roll(10) < 8 { "yes" } else { "no" }
+    c.cleared = if dice.roll(10) < 8 { "yes" } else { "no" }
+    let state = dice.roll(100)
+    if leaves {
+        let out = came - day - dice.roll(5 * 1440).to_i64()
+        add_operation(mut y, c, "Empty in", "Ship", out - 9 * day - dice.roll(20 * 1440).to_i64(), "done", mut dice)
+        add_operation(mut y, c, "Empty out", "Truck", out, "done", mut dice)
+    }
+    let arriving = top && state < 5
+    add_operation(mut y, c, "Full in", if leaves { "Truck" } else { "Ship" }, if arriving { now } else { came }, if arriving { "running" } else { "done" }, mut dice)
+    c.status = if arriving { "running" } else if top && state < 9 { "running" } else if state < 18 { "active" } else if state < 26 { "registered" } else if state < 29 { "held" } else { "done" }
+    if !arriving {
+        c.since = pistology.stock.stamp(came)
+        if c.status != "done" { add_operation(mut y, c, "Full out", if leaves { "Ship" } else { "Truck" }, now + dice.roll(3 * 1440).to_i64(), c.status, mut dice) }
+    }
+    if c.status == "held" { c.cleared = "no" }
+    y.containers.push(move c)
+}
+
+/// A made-up day in the container yard.
+pub fn yard() -> pistology.stock.Yard {
+    let y = pistology.stock.Yard { sample: true }
+    let dice = Dice { s: 20240708 }
+    let zones = pistology.yard.zones()
+    for zi in 0..6 {
+        let z = zones[zi].clone()
+        let n = pistology.yard.places(z)
+        for row in 0..z.rows {
+            if dice.roll(5) == 0 { continue }
+            for i in 0..n {
+                let stack = dice.roll(pistology.yard.FULL_HIGH + 1)
+                for k in 0..stack {
+                    let iso: str = if zi == 0 { "45R1" } else if zi == 1 { "22R1" } else if zi == 5 { "22G1" } else if dice.roll(3) == 0 { "42G1" } else { "45G1" }
+                    settle(mut y, mut dice, pistology.yard.address(z, row, k, i), iso, true, k + 1 == stack)
+                }
+            }
+        }
+    }
+    for w in [("DV1", 118u64, false), ("DV2", 44, false), ("RV1", 7, false), ("RV2", 6, false), ("RV3", 2, false), ("ZE", 5, true), ("ZI1", 1, true), ("ZI2", 1, true), ("VD", 2, true)] {
+        for _ in 0..w.1 {
+            let iso: str = if dice.roll(4) == 0 && w.0 != "ZE" { "22G1" } else { "45G1" }
+            settle(mut y, mut dice, w.0, iso, w.2, false)
+        }
+    }
+    y.stocked = true
+    y.booked = true
+    appointments(mut y)
+    pistology.stock.finish(mut y)
+    y
+}
+
+/// A made-up busy day of trucks, the day after the stock. Region 99 on the plates does not exist.
+priv fn appointments(mut y: pistology.stock.Yard) {
+    let dice = Dice { s: 20241001 }
+    let ready: Vec<u64> = []
+    for i in 0..y.containers.len() {
+        let c = y.containers[i].clone()
+        // What stands on top, more or less: the next container is not on the level above.
+        let top = i + 1 == y.containers.len() || c.address.len() != 7 || y.containers[i + 1].address.len() != 7 || y.containers[i + 1].address[0..4] != c.address[0..4] || y.containers[i + 1].address[5..7] != c.address[5..7]
+        if c.status != "done" || c.sense == "Export" || c.cleared == "no" || !(top || dice.roll(12) == 0) { continue }
+        ready.push(i)
+    }
+    let now = pistology.stock.day_number(2026, 12, 23) * 1440
+    // High season, 300 trucks and a few that cancelled, over the three shifts.
+    let hours: [u64; 24] = [3, 2, 1, 1, 2, 6, 14, 20, 29, 36, 40, 32, 20, 14, 20, 24, 19, 11, 6, 4, 3, 1, 1, 1]
+    let off: u64 = 0
+    for h in 0..24 {
+        for k in 0..hours[h] {
+            let brings = dice.roll(100) < 48 || ready.is_empty()
+            let v = pistology.trucks.Visit { plate: "${10000 + dice.roll(89999)}-${["A", "B", "D"][dice.roll(3)]}-99", carrier: "TRANSPORT ${dice.roll(6) + 1}", terminal: "TCM", minutes: [10u64, 15, 20, 30][dice.roll(4)], urgent: dice.roll(14) == 0, status: "booked", does: if brings { "Reception" } else { "Delivery" } }
+            if off < 10 && k % 30 == 5 {
+                v.status = "cancelled"
+                off += 1
+            }
+            if v.status == "booked" && dice.roll(16) == 0 { v.why = ["papers", "papers", "stamp", "unpaid", "driver"][dice.roll(5)].clone() }
+            v.at = pistology.stock.stamp(now + h.to_i64() * 60 + dice.roll(12).to_i64() * 5)
+            if dice.roll(3) > 0 { v.driver = "C${1000 + dice.roll(8999)}" }
+            v.id = if brings { unit_id(OWNERS[dice.roll(4)], 830_000 + y.visits.len() * 137 + dice.roll(120)) } else { y.containers[ready.remove(dice.roll(ready.len())) ?? 0].id.clone() }
+            y.visits.push(move v)
+        }
+    }
+    y.flow.incidents.push(pistology.flow.Incident { what: "tos", from: (now + 14 * 60) * 60, to: (now + 14 * 60 + 40) * 60 })
+    y.visits.sort_by { a, b => a.at.cmp(b.at) }
+}
+
+const DAMAGES: [str; 6] = ["Porte droite enfoncée", "Scellé absent", "Trou au toit, bâche posée", "Montant arrière gauche tordu", "Plancher taché", "Panneau latéral bosselé"]
+
+/// `seed` is the ship, `least` and `most` the shifts it is worked in, counted from the first of 23 December.
+priv fn tallied(mut out: Vec<pistology.quay.Tallied>, list: Vec<pistology.Unit>, does: str, ship: str, seed: u64, first: u64, shifts: u64) {
+    let dice = Dice { s: seed }
+    let n = list.len()
+    for i in 0..n {
+        let u = list[i].clone()
+        // Three left out, two with a slip in the number, one with another size, one stowed elsewhere.
+        if i % (n / 3) == n / 7 { continue }
+        let k = first + i * shifts / n
+        let t = pistology.quay.Tallied { day: "2026-12-${23 + k / 3}", shift: (k % 3 + 1).to_i64(), ship: ship.clone(), does: does.clone(), id: u.id.clone(), iso: u.iso.clone(), full: if u.full { "P" } else { "V" }, cell: u.cell() }
+        if u.full { t.seal = "SC${100000 + dice.roll(899999)}" }
+        if i == n / 5 { t.id = "${u.id[0..6].clone()}${u.id[7..8].clone()}${u.id[6..7].clone()}${u.id[8..11].clone()}" }
+        if i == n / 4 { t.id = "${u.id[0..9].clone()}${(u.id.byte(9) - '0' + 3) % 10}${u.id[10..11].clone()}" }
+        if i == n / 2 { t.iso = if u.feet == 20 { "42G1" } else { "22G1" } }
+        if i == n * 2 / 5 && u.tier > 4 { t.cell = pistology.cell_name(u.bay, u.row, u.tier - 2) }
+        if i % (n / 5) == n / 9 { t.damage = DAMAGES[(i / (n / 5) + seed) % 6].clone() }
+        out.push(t.clone())
+        if i == n * 3 / 5 { out.push(t.clone()) }
+        if i == n * 2 / 3 { out.push(pistology.quay.Tallied { id: unit_id("NORU", 610000 + seed), cell: "", damage: "", ..t.clone() }) }
+    }
+}
+
+/// Made-up lists of the quay: the first ship tallied on departure, the first feeder halfway through its
+/// loading, and the stops of three days.
+pub fn quay() -> pistology.quay.Sheets {
+    let s = pistology.quay.Sheets {}
+    let main = main_trip()
+    let units = cargo(main)
+    plant_faults(mut units)
+    tallied(mut s.tally, units, "LOA", main.vessel, 3, 0, 5)
+    let feeder = visitor_trip(0)
+    let off: Vec<pistology.Unit> = []
+    for u in cargo(feeder) { if u.pod == "MAAGA" { off.push(u.clone()) } }
+    tallied(mut s.tally, off, "DIS", feeder.vessel, 5, 4, 1)
+    let on: Vec<pistology.Unit> = []
+    try { for o in pistology.baplie.parse_orders(std.bytes.of_str(movins()))?.orders { if o.does == "LOA" && !o.unit.id.is_empty() { on.push(o.unit.clone()) } } } catch { pistology.baplie.NotBaplie { why } => {} }
+    let half: Vec<pistology.Unit> = []
+    for i in 0..on.len() / 2 { half.push(on[i].clone()) }
+    tallied(mut s.tally, half, "LOA", feeder.vessel, 7, 5, 1)
+    // As they stand in the workbook, under its headings.
+    for i in 0..s.tally.len() { s.tally[i].row = i + 2 }
+
+    let ships = [main.vessel.clone(), feeder.vessel.clone(), visitor_trip(1).vessel.clone()]
+    let dice = Dice { s: 5 }
+    let last: u64 = 9
+    for i in 0..27 {
+        let k = dice.roll(9)
+        if k == last { k = (k + 4) % 9 }
+        last = k
+        let who: u64 = i / 9
+        s.stops.push(pistology.quay.Stop { day: "2026-12-${21 + i / 9}", shift: ((i % 9) / 3 + 1).to_i64(), ship: ships[who].clone(), does: if dice.roll(2) == 0 { "DIS" } else { "LOA" }, cause: pistology.quay.CAUSES[k].0.clone(), minutes: (10 + dice.roll(9) * 5).to_i64() })
+    }
+    s.stops.push(pistology.quay.Stop { day: "2026-12-23", shift: 2, ship: ships[0].clone(), does: "LOA", cause: "other", minutes: 35, note: "Vent fort" })
+    move s
+}

@@ -1,0 +1,92 @@
+/// UN/EDIFACT syntax: splits an interchange into segments, elements and components.
+/// Honours a `UNA` service string and the release character. Line breaks between segments are noise.
+namespace pistology.edifact
+
+pub struct Segment {
+    pub tag: str
+    pub elements: Vec<Vec<str>>
+}
+
+/// Component `c` of element `e` (both from 0, the tag not counted), or "" when it is absent.
+pub fn Segment.at(s: Segment, e: u64, c: u64) -> str {
+    if e < s.elements.len() && c < s.elements[e].len() { s.elements[e][c].clone() } else { "" }
+}
+
+/// The last non-empty component of element `e`.
+pub fn Segment.last(s: Segment, e: u64) -> str {
+    let out: str = ""
+    if e < s.elements.len() {
+        for c in s.elements[e] {
+            if !c.is_empty() { out = c.clone() }
+        }
+    }
+    out
+}
+
+pub struct Scan {
+    pub segments: Vec<Segment>
+    /// Text after the last segment terminator: the file was cut short.
+    pub unterminated: bool
+}
+
+/// UTF-8 when it is valid, Windows-1252 otherwise, so a Latin-1 vessel name never blocks a file.
+pub fn decode(raw: [u8]) -> str {
+    std.text.from_utf8_slice(raw) ?? std.text.from_windows_1252(raw)
+}
+
+priv fn is_noise(b: u8) -> bool { b == '\r' || b == '\n' }
+
+pub fn scan(raw: [u8]) -> Scan {
+    let comp: u8 = ':'
+    let elem: u8 = '+'
+    let release: u8 = '?'
+    let term: u8 = '\''
+    let at: u64 = 0
+    // Skip a byte-order mark and anything blank before the first segment.
+    while at < raw.len() && (raw[at] <= ' ' || raw[at] >= 0xEF) { at += 1 }
+    if raw.len() >= at + 9 && raw[at] == 'U' && raw[at + 1] == 'N' && raw[at + 2] == 'A' {
+        comp = raw[at + 3]
+        elem = raw[at + 4]
+        release = raw[at + 6]
+        term = raw[at + 8]
+        at += 9
+    }
+    let segments: Vec<Segment> = []
+    let elements: Vec<Vec<str>> = []
+    let parts: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    let dirty = false
+    while at < raw.len() {
+        let b = raw[at]
+        if b == release && release != ' ' && at + 1 < raw.len() {
+            cur.push_byte(raw[at + 1])
+            dirty = true
+            at += 2
+            continue
+        }
+        if is_noise(b) || (b <= ' ' && !dirty) {
+            at += 1
+            continue
+        }
+        if b == comp || b == elem || b == term {
+            parts.push(decode(cur.view_of()))
+            cur.clear()
+            if b != comp { elements.push(std.mem.replace(mut parts, [])) }
+            if b == term {
+                let all = std.mem.replace(mut elements, [])
+                let tag: str = all[0][0].trim()
+                let body: Vec<Vec<str>> = []
+                for i in 1..all.len() { body.push(all[i].clone()) }
+                if !tag.is_empty() { segments.push(Segment { tag, elements: move body }) }
+                dirty = false
+            } else {
+                dirty = true
+            }
+        } else {
+            cur.push_byte(b)
+            dirty = true
+        }
+        at += 1
+    }
+    Scan { segments: move segments, unterminated: dirty }
+}

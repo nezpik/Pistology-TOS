@@ -1,0 +1,233 @@
+/// What the browser and the command line are given: one plan, laid out and checked.
+namespace pistology.document
+
+@derive(std.Json)
+pub struct Port {
+    pub code: str
+    pub units: u64
+    pub teu: f64
+    pub kg: f64
+}
+
+@derive(Copy, std.Json)
+pub struct BayLoad {
+    pub bay: u64
+    pub kg: f64
+    pub deck: f64
+    pub hold: f64
+}
+
+@derive(std.Json)
+pub struct Totals {
+    pub units: u64
+    pub teu: f64
+    pub kg: f64
+    pub reefers: u64
+    pub dg: u64
+    pub oog: u64
+    pub empties: u64
+    pub vgm: u64
+    /// Weight to each side of the centre line, and the moment about it in tonne-metres
+    /// (starboard positive).
+    pub port_kg: f64
+    pub starboard_kg: f64
+    pub moment: f64
+}
+
+@derive(std.Json)
+pub struct Document {
+    pub ok: bool = true
+    pub error: str = ""
+    pub ship_error: str = ""
+    pub version: str = ""
+    /// The plan came from a load report, not a BAPLIE.
+    pub report: bool = false
+    pub vessel: str = ""
+    pub imo: str = ""
+    pub voyage: str = ""
+    pub carrier: str = ""
+    pub port: str = ""
+    pub next_port: str = ""
+    /// The ship plan's own name, "" when the ship was drawn from the cargo.
+    pub ship_plan: str = ""
+    pub units: Vec<pistology.Unit> = []
+    /// In discharge order.
+    pub ports: Vec<Port> = []
+    pub loads: Vec<BayLoad> = []
+    pub totals: Option<Totals> = .None
+    pub findings: Vec<pistology.Finding> = []
+    pub layout: Option<pistology.layout.Layout> = .None
+    /// What a MOVINS orders, when one was given.
+    pub work: Option<pistology.movins.Work> = .None
+}
+
+priv fn totals(p: pistology.Plan) -> Totals {
+    let t = Totals { units: p.units.len(), teu: 0.0, kg: 0.0, reefers: 0, dg: 0, oog: 0, empties: 0, vgm: 0, port_kg: 0.0, starboard_kg: 0.0, moment: 0.0 }
+    for u in p.units {
+        t.teu += u.teu
+        t.kg += u.kg
+        if u.live { t.reefers += 1 }
+        if !u.dg.is_empty() { t.dg += 1 }
+        if u.oog.any() { t.oog += 1 }
+        if !u.full { t.empties += 1 }
+        if u.vgm { t.vgm += 1 }
+        if u.z > 0.0 { t.starboard_kg += u.kg }
+        if u.z < 0.0 { t.port_kg += u.kg }
+        t.moment += u.kg / 1000.0 * u.z
+    }
+    t.moment = pistology.round2(t.moment)
+    t
+}
+
+pub fn open(edi: [u8], ship_json: [u8], wanted: Vec<str>) -> Document { build(edi, ship_json, wanted, .None, false) }
+
+/// The plan with the orders of a MOVINS marked on it, or `after` them.
+pub fn instruct(edi: [u8], ship_json: [u8], wanted: Vec<str>, orders: [u8], after: bool) -> Document {
+    try { build(edi, ship_json, wanted, .Some(pistology.baplie.parse_orders(orders)?), after) } catch {
+        pistology.baplie.NotBaplie { why } => Document { ok: false, error: why.clone() }
+    }
+}
+
+priv fn build(edi: [u8], ship_json: [u8], wanted: Vec<str>, orders: Option<pistology.Plan>, after: bool) -> Document {
+    let p = pistology.Plan {}
+    let ship = pistology.ship.Ship {}
+    let ship_error: str = ""
+    let ship_plan: str = ""
+    try {
+        if pistology.pdf.is_pdf(edi) {
+            // A load report draws the slots around its cargo, so it is its own ship plan.
+            let r = pistology.macs3.parse(edi)?
+            p = r.plan
+            ship = r.ship
+        } else { p = pistology.baplie.parse(edi)? }
+    } catch {
+        pistology.baplie.NotBaplie { why } => return Document { ok: false, error: why.clone() },
+        pistology.macs3.NotReport { why } => return Document { ok: false, error: why.clone() },
+    }
+    if p.units.is_empty() { return Document { ok: false, error: "This BAPLIE holds no stowed units." } }
+    if pistology.pdf.is_pdf(ship_json) {
+        try {
+            let r = pistology.macs3.parse(ship_json)?
+            ship = r.ship
+            ship_plan = r.plan.vessel.clone()
+        } catch {
+            pistology.macs3.NotReport { why } => { ship_error = why.clone() }
+        }
+    } else if ship_json.len() > 0 {
+        try {
+            ship = pistology.ship.parse(ship_json)?
+            ship_plan = if !ship.name.is_empty() { ship.name.clone() } else if !ship.class.is_empty() { ship.class.clone() } else { "Ship plan" }
+        } catch {
+            pistology.ship.BadShip { why } => { ship_error = why.clone() }
+        }
+    }
+    let work: Option<pistology.movins.Work> = .None
+    if orders is .Some(job) {
+        if pistology.movins.other_ship(p, job) { return Document { ok: false, error: "This MOVINS is for ${job.vessel}, and the open plan is for ${p.vessel}." } }
+        work = .Some(pistology.movins.apply(mut p, job, after))
+        if p.units.is_empty() { return Document { ok: false, error: "Nothing is left on board after these orders." } }
+    }
+    let l = pistology.layout.build(mut p, ship)
+    let order = pistology.check.rotation(p, wanted)
+    let findings: Vec<pistology.Finding> = []
+    // A load order may leave the container open. The orders' own notes say how many do.
+    for f in pistology.check.run(p, ship, order) { if f.code != "NO_ID" || work.is_none() { findings.push(f.clone()) } }
+
+    let at: Map<str, u64> = Map.new()
+    let ports: Vec<Port> = []
+    for i in 0..order.len() {
+        at.insert(order[i].clone(), i)
+        ports.push(Port { code: order[i].clone(), units: 0, teu: 0.0, kg: 0.0 })
+    }
+    let loads: Vec<BayLoad> = []
+    for b in l.bays { loads.push(BayLoad { bay: b.bay, kg: 0.0, deck: 0.0, hold: 0.0 }) }
+    for u in p.units {
+        if at.lookup(u.pod) is .Some(i) {
+            ports[i].units += 1
+            ports[i].teu += u.teu
+            ports[i].kg += u.kg
+        }
+        let bays = u.bays()
+        let share = u.kg / bays.len().to_f64()
+        for b in bays {
+            let i = b / 2
+            if i >= loads.len() { continue }
+            loads[i].kg += share
+            if pistology.on_deck(u.tier) { loads[i].deck += share } else { loads[i].hold += share }
+        }
+    }
+    let sums = totals(p)
+    Document {
+        ship_error
+        version: p.version.clone()
+        report: p.report
+        vessel: p.vessel.clone()
+        imo: p.imo.clone()
+        voyage: p.voyage.clone()
+        carrier: p.carrier.clone()
+        port: p.port.clone()
+        next_port: p.next_port.clone()
+        ship_plan
+        units: p.units.clone()
+        ports: move ports
+        loads: move loads
+        totals: .Some(sums)
+        findings: move findings
+        layout: .Some(move l)
+        work
+    }
+}
+
+@derive(std.Json)
+pub struct Move {
+    pub id: str
+    pub from: str
+    pub to: str
+}
+
+/// What changed between two plans of the same ship, matched on container number.
+@derive(std.Json)
+pub struct Diff {
+    pub ok: bool = true
+    pub error: str = ""
+    pub loaded: Vec<str> = []
+    pub discharged: Vec<str> = []
+    pub shifted: Vec<Move> = []
+    pub stayed: u64 = 0
+    /// Units of the later plan without a number, left out of all the above.
+    pub unnumbered: u64 = 0
+}
+
+pub fn compare(before: [u8], after: [u8]) -> Diff {
+    if pistology.pdf.is_pdf(before) || pistology.pdf.is_pdf(after) {
+        return Diff { ok: false, error: "A load report gives few container numbers, so it cannot be compared. Use two BAPLIE files." }
+    }
+    try {
+        let a = pistology.baplie.parse(before)?
+        let b = pistology.baplie.parse(after)?
+        let d = Diff {}
+        let was: Map<str, str> = Map.new()
+        // Units without a number of their own cannot be told apart.
+        for u in a.units { if pistology.check.numbered(u.id) { was.insert(u.id.clone(), u.cell()) } }
+        let now: Set<str> = Set.new()
+        for u in b.units {
+            if !pistology.check.numbered(u.id) {
+                d.unnumbered += 1
+                continue
+            }
+            now.insert(u.id.clone())
+            let cell = u.cell()
+            if was.lookup(u.id) is .Some(from) {
+                if from == cell { d.stayed += 1 } else { d.shifted.push(Move { id: u.id.clone(), from, to: cell }) }
+            } else {
+                d.loaded.push(u.id.clone())
+            }
+        }
+        for u in a.units {
+            if pistology.check.numbered(u.id) && !now.contains(u.id) { d.discharged.push(u.id.clone()) }
+        }
+        d
+    } catch {
+        pistology.baplie.NotBaplie { why } => Diff { ok: false, error: why.clone() }
+    }
+}

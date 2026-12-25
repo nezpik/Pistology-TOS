@@ -1,0 +1,499 @@
+/// Just enough PDF to read a drawing: objects, streams, and the text and paths a page paints.
+/// Object streams and encryption are not read.
+namespace pistology.pdf
+
+@derive(Copy)
+pub enum What { Text, Fill, Line }
+
+/// One thing painted, in the coordinates of its page or form.
+pub struct Mark {
+    pub what: What
+    /// The corner nearest the origin and the far one. A text has only its starting point.
+    pub x0: f64
+    pub y0: f64
+    pub x1: f64
+    pub y1: f64
+    /// Red, green and blue as 0xRRGGBB.
+    pub colour: u32
+    /// The path has a curve in it.
+    pub curved: bool = false
+    /// A closed four-sided path that stands on its point.
+    pub diamond: bool = false
+    pub text: str = ""
+    /// Height of the type.
+    pub size: f64 = 0.0
+}
+
+/// What one page's content or one form paints, in order.
+pub struct Sheet {
+    pub page: u64
+    pub marks: Vec<Mark>
+}
+
+pub struct File {
+    pub sheets: Vec<Sheet>
+    /// The document information, still in PDF syntax.
+    pub info: str
+}
+
+pub struct BadPdf { pub why: str }
+
+pub fn is_pdf(raw: [u8]) -> bool {
+    // Some writers put a byte-order mark or a blank line first.
+    for i in 0..std.num.min(raw.len(), 16) {
+        if raw.len() >= i + 5 && raw[i] == '%' && raw[i + 1] == 'P' && raw[i + 2] == 'D' && raw[i + 3] == 'F' && raw[i + 4] == '-' { return true }
+    }
+    false
+}
+
+priv struct Object {
+    num: u64
+    dict: str
+    /// The stream's bytes: start and end, the same when there is none.
+    from: u64
+    to: u64
+}
+
+priv fn blank(b: u8) -> bool { b <= ' ' }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn ends_word(b: u8) -> bool {
+    blank(b) || b == '/' || b == '(' || b == ')' || b == '<' || b == '>' || b == '[' || b == ']' || b == '{' || b == '}' || b == '%'
+}
+
+priv fn word_at(raw: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > raw.len() { return false }
+    for i in 0..word.len() {
+        if raw[at + i] != word.byte(i) { return false }
+    }
+    true
+}
+
+/// The end of the string that opens at `at`.
+priv fn skip_string(raw: [u8], at: u64) -> u64 {
+    let deep: u64 = 0
+    let i = at
+    while i < raw.len() {
+        let b = raw[i]
+        if b == '\\' { i += 1 }
+        else if b == '(' { deep += 1 }
+        else if b == ')' {
+            deep -= 1
+            if deep == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    raw.len()
+}
+
+/// The whole number at `at` and where it ends, blanks after it skipped.
+priv fn whole(raw: [u8], at: u64) -> Option<(u64, u64)> {
+    let i = at
+    let n: u64 = 0
+    while i < raw.len() && digit(raw[i]) && i - at < 10 {
+        n = n * 10 + (raw[i] - '0').to_u64()
+        i += 1
+    }
+    if i == at { return .None }
+    while i < raw.len() && blank(raw[i]) { i += 1 }
+    .Some((n, i))
+}
+
+/// The value of a key such as `/Length` in a dictionary, or "". Dictionaries inside it are passed over.
+pub fn value(dict: str, key: str) -> str {
+    let raw = std.bytes.of_str(dict)
+    let i: u64 = 0
+    let inside: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '(' {
+            i = skip_string(raw, i)
+            continue
+        }
+        if raw[i] == '<' || raw[i] == '[' { inside += 1 }
+        if (raw[i] == '>' || raw[i] == ']') && inside > 0 { inside -= 1 }
+        if inside > 2 {
+            i += 1
+            continue
+        }
+        let after = i + key.len()
+        if raw[i] != '/' || !word_at(raw, i, key) || (after < raw.len() && !ends_word(raw[after])) {
+            i += 1
+            continue
+        }
+        i = after
+        while i < raw.len() && blank(raw[i]) { i += 1 }
+        let start = i
+        let deep: u64 = 0
+        while i < raw.len() {
+            let b = raw[i]
+            if b == '(' {
+                i = skip_string(raw, i)
+                if deep == 0 { break }
+                continue
+            }
+            if b == '<' || b == '[' { deep += 1 }
+            else if b == '>' || b == ']' {
+                if deep == 0 { break }
+                deep -= 1
+                if deep == 0 && b == ']' {
+                    i += 1
+                    break
+                }
+                if deep == 0 && i > start + 1 {
+                    i += 1
+                    break
+                }
+            }
+            else if b == '/' && deep == 0 && i > start { break }
+            i += 1
+        }
+        return dict[start..i].trim()
+    }
+    ""
+}
+
+/// The object numbers in `5 0 R` or `[ 5 0 R 6 0 R ]`.
+priv fn refs(text: str) -> Vec<u64> {
+    let raw = std.bytes.of_str(text)
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        if whole(raw, i) is .Some(a) {
+            if whole(raw, a.1) is .Some(b) {
+                if b.1 < raw.len() && raw[b.1] == 'R' {
+                    out.push(a.0)
+                    i = b.1 + 1
+                    continue
+                }
+            }
+            i = a.1
+            continue
+        }
+        i += 1
+    }
+    move out
+}
+
+priv fn objects(raw: [u8]) -> Vec<Object> {
+    let out: Vec<Object> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        let fresh = digit(raw[at]) && (at == 0 || blank(raw[at - 1]))
+        let num: u64 = 0
+        let body: u64 = 0
+        if fresh {
+            if whole(raw, at) is .Some(a) {
+                if whole(raw, a.1) is .Some(b) {
+                    if word_at(raw, b.1, "obj") {
+                        num = a.0
+                        body = b.1 + 3
+                    }
+                }
+            }
+        }
+        if body == 0 {
+            at += 1
+            continue
+        }
+        // The dictionary runs to `stream` or `endobj`, whichever is first outside a string.
+        let i = body
+        let streams = false
+        while i < raw.len() {
+            if raw[i] == '(' {
+                i = skip_string(raw, i)
+                continue
+            }
+            if raw[i] == 's' && word_at(raw, i, "stream") {
+                streams = true
+                break
+            }
+            if raw[i] == 'e' && word_at(raw, i, "endobj") { break }
+            i += 1
+        }
+        let o = Object { num, dict: pistology.edifact.decode(raw[body..i]), from: 0, to: 0 }
+        if streams {
+            i += 6
+            if i < raw.len() && raw[i] == '\r' { i += 1 }
+            if i < raw.len() && raw[i] == '\n' { i += 1 }
+            o.from = i
+            let said = value(o.dict, "/Length")
+            let n: u64 = if refs(said).is_empty() { std.num.parse_u64(said) ?? 0 } else { 0 }
+            let end = if n < raw.len() { i + n } else { raw.len() }
+            // Trust the length only when the stream does end there.
+            let k = end
+            while k < raw.len() && blank(raw[k]) && k < end + 3 { k += 1 }
+            if n == 0 || !word_at(raw, k, "endstream") {
+                k = i
+                while k < raw.len() && !(raw[k] == 'e' && word_at(raw, k, "endstream")) { k += 1 }
+                end = k
+            }
+            o.to = std.num.min(end, raw.len())
+            i = o.to
+        }
+        out.push(o)
+        at = std.num.max(i, at + 1)
+    }
+    move out
+}
+
+/// A page of drawing comes to well under a megabyte. The cap stops a file made to fill the memory.
+const MOST: u64 = 24_000_000
+
+priv fn unpack(raw: [u8], o: Object) -> Vec<u8> fails { BadPdf } {
+    let filter = value(o.dict, "/Filter")
+    let body = raw[o.from..o.to]
+    if filter.is_empty() {
+        let out: Vec<u8> = []
+        for b in body { out.push(b) }
+        return out
+    }
+    if !filter.contains("FlateDecode") || filter.contains("85") || filter.contains("LZW") || !value(o.dict, "/DecodeParms").is_empty() {
+        fail BadPdf { why: "This PDF is packed in a way the viewer does not read." }
+    }
+    if body.len() < 6 { fail BadPdf { why: "This PDF is damaged: a page is cut short." } }
+    // Two bytes of zlib header, then the deflate stream. MACS3 leaves out the last block and the
+    // checksum, so what was unpacked by the end of the input is kept.
+    let out: Vec<u8> = []
+    let options = std.compress.deflate.Options { max_out: MOST, max_blocks: std.u64.MAX }
+    try { let _ = std.compress.deflate.inflate_prefix_into(body[2..body.len()], options, 32768, mut out)? } catch {
+        _ => fail BadPdf { why: "This PDF is damaged: a page cannot be unpacked." }
+    }
+    move out
+}
+
+priv fn level(v: f64) -> u32 { (std.f64.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+priv fn packed(r: f64, g: f64, b: f64) -> u32 {
+    level(r) * 65536 + level(g) * 256 + level(b)
+}
+
+@derive(Copy)
+priv struct Ink { fill: u32, line: u32 }
+
+/// Reads the operators that paint. Coordinates are taken as written: `cm` is not applied.
+priv fn paint(s: [u8], mut forms: Vec<str>) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let ink = Ink { fill: 0, line: 0 }
+    let kept: Vec<Ink> = []
+    let nums: Vec<f64> = []
+    let text = std.bytes.Bytes.new()
+    let name: str = ""
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let curved = false
+    let size: f64 = 0.0
+    let scale: f64 = 1.0
+    let tx: f64 = 0.0
+    let ty: f64 = 0.0
+    let lead: f64 = 0.0
+    let in_array = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if blank(b) {
+            i += 1
+            continue
+        }
+        if b == '%' {
+            while i < s.len() && s[i] != '\n' && s[i] != '\r' { i += 1 }
+            continue
+        }
+        if digit(b) || b == '-' || b == '+' || b == '.' {
+            let neg = b == '-'
+            if b == '-' || b == '+' { i += 1 }
+            let v: f64 = 0.0
+            let place: f64 = 0.0
+            while i < s.len() && (digit(s[i]) || s[i] == '.' || s[i] == '-') {
+                if s[i] == '.' { place = 0.1 }
+                else if s[i] != '-' {
+                    let d = (s[i] - '0').to_f64()
+                    if place > 0.0 {
+                        v += d * place
+                        place /= 10.0
+                    } else { v = v * 10.0 + d }
+                }
+                i += 1
+            }
+            // Inside a text array a number moves the pen: a wide step is a space.
+            if in_array {
+                if neg && v > 200.0 { text.push_byte(' ') }
+            } else { nums.push(if neg { 0.0 - v } else { v }) }
+            continue
+        }
+        if b == '(' {
+            let end = skip_string(s, i)
+            let k = i + 1
+            while k + 1 < end {
+                if s[k] == '\\' && k + 2 < end {
+                    k += 1
+                    let c = s[k]
+                    if c >= '0' && c <= '7' {
+                        let v: u64 = 0
+                        let n: u64 = 0
+                        while n < 3 && k + 1 < end && s[k] >= '0' && s[k] <= '7' {
+                            v = v * 8 + (s[k] - '0').to_u64()
+                            k += 1
+                            n += 1
+                        }
+                        text.push_byte((v % 256).to_u8())
+                        continue
+                    }
+                    text.push_byte(if c == 'n' || c == 'r' || c == 't' { ' ' } else { c })
+                } else { text.push_byte(s[k]) }
+                k += 1
+            }
+            i = end
+            continue
+        }
+        if b == '[' || b == ']' {
+            in_array = b == '['
+            i += 1
+            continue
+        }
+        if b == '/' {
+            let k = i + 1
+            while k < s.len() && !ends_word(s[k]) { k += 1 }
+            name = pistology.edifact.decode(s[i..k])
+            i = k
+            continue
+        }
+        if ends_word(b) {
+            i += 1
+            continue
+        }
+        let k = i
+        while k < s.len() && !ends_word(s[k]) { k += 1 }
+        let op = pistology.edifact.decode(s[i..k])
+        i = k
+        let n = nums.len()
+        if op == "m" || op == "l" {
+            if n >= 2 {
+                xs.push(nums[n - 2])
+                ys.push(nums[n - 1])
+            }
+        } else if op == "c" || op == "v" || op == "y" {
+            if n >= 2 {
+                xs.push(nums[n - 2])
+                ys.push(nums[n - 1])
+                curved = true
+            }
+        } else if op == "re" {
+            if n >= 4 {
+                for q in [(0.0f64, 0.0f64), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                    xs.push(nums[n - 4] + nums[n - 2] * q.0)
+                    ys.push(nums[n - 3] + nums[n - 1] * q.1)
+                }
+            }
+        } else if op == "f" || op == "F" || op == "f*" || op == "S" || op == "s" || op == "B" || op == "b" || op == "B*" || op == "b*" || op == "n" {
+            if op != "n" && xs.len() >= 2 {
+                let m = Mark { what: .Line, x0: xs[0], y0: ys[0], x1: xs[0], y1: ys[0], colour: ink.line, curved }
+                for j in 1..xs.len() {
+                    m.x0 = std.f64.min(m.x0, xs[j])
+                    m.x1 = std.f64.max(m.x1, xs[j])
+                    m.y0 = std.f64.min(m.y0, ys[j])
+                    m.y1 = std.f64.max(m.y1, ys[j])
+                }
+                if op != "S" && op != "s" {
+                    m.what = .Fill
+                    m.colour = ink.fill
+                }
+                if !curved && xs.len() >= 4 {
+                    let slant = true
+                    for j in 1..4 {
+                        if std.f64.abs(xs[j] - xs[j - 1]) < 0.5 || std.f64.abs(ys[j] - ys[j - 1]) < 0.5 { slant = false }
+                    }
+                    m.diamond = slant
+                }
+                out.push(m)
+            }
+            xs.clear()
+            ys.clear()
+            curved = false
+        } else if op == "rg" || op == "g" || op == "RG" || op == "G" {
+            let c: u32 = if n >= 3 { packed(nums[n - 3], nums[n - 2], nums[n - 1]) } else if n >= 1 { packed(nums[n - 1], nums[n - 1], nums[n - 1]) } else { 0 }
+            if op == "rg" || op == "g" { ink.fill = c } else { ink.line = c }
+        } else if op == "q" { kept.push(ink) }
+        else if op == "Q" { ink = kept.pop() ?? Ink { fill: 0, line: 0 } }
+        else if op == "BT" {
+            tx = 0.0
+            ty = 0.0
+            scale = 1.0
+        } else if op == "Tf" {
+            if n >= 1 { size = nums[n - 1] }
+        } else if op == "Tm" {
+            if n >= 6 {
+                tx = nums[n - 2]
+                ty = nums[n - 1]
+                scale = std.f64.max(std.f64.abs(nums[n - 3]), std.f64.abs(nums[n - 5]))
+            }
+        } else if op == "Td" || op == "TD" {
+            if n >= 2 {
+                tx += nums[n - 2] * scale
+                ty += nums[n - 1] * scale
+                if op == "TD" { lead = 0.0 - nums[n - 1] }
+            }
+        } else if op == "TL" {
+            if n >= 1 { lead = nums[n - 1] }
+        } else if op == "T*" { ty -= lead * scale }
+        else if op == "Tj" || op == "TJ" || op == "'" {
+            if op == "'" { ty -= lead * scale }
+            let said: str = pistology.edifact.decode(text.view_of()).trim()
+            if !said.is_empty() { out.push(Mark { what: .Text, x0: tx, y0: ty, x1: tx, y1: ty, colour: ink.fill, text: said, size: size * scale }) }
+        } else if op == "Do" { forms.push(name.clone()) }
+        nums.clear()
+        text.clear()
+    }
+    move out
+}
+
+pub fn read(raw: [u8]) -> File fails { BadPdf } {
+    let all = objects(raw)
+    let at: Map<u64, u64> = Map.new()
+    for i in 0..all.len() { at.insert(all[i].num, i) }
+    let file = File { sheets: [], info: "" }
+    let page: u64 = 0
+    let tail: str = ""
+    let k = raw.len()
+    while k > 0 {
+        k -= 1
+        if raw[k] == 't' && word_at(raw, k, "trailer") {
+            tail = pistology.edifact.decode(raw[k + 7..raw.len()])
+            break
+        }
+    }
+    if !value(tail, "/Encrypt").is_empty() { fail BadPdf { why: "This PDF is locked. Save it again without protection." } }
+    for r in refs(value(tail, "/Info")) {
+        if at.lookup(r) is .Some(i) { file.info = all[i].dict.clone() }
+    }
+    for o in all {
+        if value(o.dict, "/Type") != "/Page" { continue }
+        page += 1
+        let marks: Vec<Mark> = []
+        let forms: Vec<str> = []
+        for r in refs(value(o.dict, "/Contents")) {
+            let .Some(i) = at.lookup(r) else { continue }
+            for m in paint(unpack(raw, all[i])?, mut forms) { marks.push(m.clone()) }
+        }
+        file.sheets.push(Sheet { page, marks: move marks })
+        let resources = value(o.dict, "/Resources")
+        for r in refs(resources) {
+            if resources.starts_with("<") { break }
+            if at.lookup(r) is .Some(i) { resources = all[i].dict.clone() }
+        }
+        let table = value(resources, "/XObject")
+        if !table.starts_with("<") {
+            for r in refs(table) {
+                if at.lookup(r) is .Some(i) { table = all[i].dict.clone() }
+            }
+        }
+        for f in forms {
+            for r in refs(value(table, f)) {
+                let .Some(i) = at.lookup(r) else { continue }
+                if value(all[i].dict, "/Subtype") != "/Form" { continue }
+                let inner: Vec<str> = []
+                file.sheets.push(Sheet { page, marks: paint(unpack(raw, all[i])?, mut inner) })
+            }
+        }
+    }
+    if page == 0 { fail BadPdf { why: "No pages could be read in this PDF. It is cut short, or packed in a newer way: try printing it to PDF again." } }
+    move file
+}

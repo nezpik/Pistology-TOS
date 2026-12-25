@@ -1,0 +1,105 @@
+/// Camera and picking for the 3D view. Pure arithmetic, so the tests run it natively.
+namespace pistology.view
+
+@derive(Copy)
+pub struct V3 { pub x: f64, pub y: f64, pub z: f64 }
+
+priv fn sub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+priv fn dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+priv fn cross(a: V3, b: V3) -> V3 {
+    V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+priv fn unit(a: V3) -> V3 {
+    let n = std.f64.sqrt(dot(a, a))
+    if n < 0.0000001 { a } else { V3 { x: a.x / n, y: a.y / n, z: a.z / n } }
+}
+
+/// An orbit camera: it looks at `target` from `dist` metres, with a vertical field of view.
+@derive(Copy)
+pub struct Camera {
+    pub yaw: f64
+    pub pitch: f64
+    pub dist: f64
+    pub target: V3
+    pub aspect: f64
+    pub fov: f64 = 0.7
+}
+
+@derive(Copy)
+priv struct Frame { eye: V3, right: V3, up: V3, ahead: V3 }
+
+priv fn frame(c: Camera) -> Frame {
+    let cp = std.f64.cos(c.pitch)
+    let back = V3 { x: cp * std.f64.cos(c.yaw), y: std.f64.sin(c.pitch), z: cp * std.f64.sin(c.yaw) }
+    let ahead = V3 { x: 0.0 - back.x, y: 0.0 - back.y, z: 0.0 - back.z }
+    // Yaw alone gives the right axis, so looking straight down stays well defined.
+    let right = V3 { x: std.f64.sin(c.yaw), y: 0.0, z: 0.0 - std.f64.cos(c.yaw) }
+    let eye = V3 { x: c.target.x + back.x * c.dist, y: c.target.y + back.y * c.dist, z: c.target.z + back.z * c.dist }
+    Frame { eye, right, up: cross(right, ahead), ahead }
+}
+
+/// Column-major view-projection matrix (16), then the eye (3), right (3) and up (3) axes.
+pub fn Camera.matrix(c: Camera) -> [f64; 25] {
+    let f = frame(c)
+    let near = std.f64.max(c.dist * 0.02, 0.5)
+    let far = c.dist + 12000.0
+    let sy = 1.0 / std.f64.tan(c.fov / 2.0)
+    let sx = sy / c.aspect
+    let a = (far + near) / (near - far)
+    let b = 2.0 * far * near / (near - far)
+    let ex = dot(f.right, f.eye)
+    let ey = dot(f.up, f.eye)
+    let ez = dot(f.ahead, f.eye)
+    [
+        sx * f.right.x, sy * f.up.x, 0.0 - a * f.ahead.x, f.ahead.x,
+        sx * f.right.y, sy * f.up.y, 0.0 - a * f.ahead.y, f.ahead.y,
+        sx * f.right.z, sy * f.up.z, 0.0 - a * f.ahead.z, f.ahead.z,
+        0.0 - sx * ex, 0.0 - sy * ey, a * ez + b, 0.0 - ez,
+        f.eye.x, f.eye.y, f.eye.z,
+        f.right.x, f.right.y, f.right.z,
+        f.up.x, f.up.y, f.up.z,
+    ]
+}
+
+/// The nearest visible box under a point of the view, given in clip space (-1 to 1, y up).
+/// `boxes` holds x, y, z, length, height, width, visible for each one.
+pub fn Camera.pick(c: Camera, boxes: [f32], sx: f64, sy: f64) -> Option<u64> {
+    let f = frame(c)
+    let k = std.f64.tan(c.fov / 2.0)
+    let u = sx * k * c.aspect
+    let v = sy * k
+    let dir = unit(V3 {
+        x: f.ahead.x + f.right.x * u + f.up.x * v
+        y: f.ahead.y + f.right.y * u + f.up.y * v
+        z: f.ahead.z + f.right.z * u + f.up.z * v
+    })
+    let best = std.f64.INFINITY
+    let hit: Option<u64> = .None
+    let n = boxes.len() / 7
+    for i in 0..n {
+        let o = i * 7
+        if boxes[o + 6] < 0.5 { continue }
+        let mid = V3 { x: boxes[o].to_f64(), y: boxes[o + 1].to_f64(), z: boxes[o + 2].to_f64() }
+        let rel = sub(mid, f.eye)
+        let lo: f64 = 0.0
+        let hi = best
+        for a in 0..3 {
+            let d = if a == 0 { dir.x } else if a == 1 { dir.y } else { dir.z }
+            let r = if a == 0 { rel.x } else if a == 1 { rel.y } else { rel.z }
+            let e = boxes[o + 3 + a].to_f64() / 2.0
+            if std.f64.abs(d) < 0.000000001 {
+                if std.f64.abs(r) > e { hi = -1.0 }
+                continue
+            }
+            let t0 = (r - e) / d
+            let t1 = (r + e) / d
+            lo = std.f64.max(lo, std.f64.min(t0, t1))
+            hi = std.f64.min(hi, std.f64.max(t0, t1))
+        }
+        if lo <= hi && lo < best {
+            best = lo
+            hit = .Some(i)
+        }
+    }
+    hit
+}
