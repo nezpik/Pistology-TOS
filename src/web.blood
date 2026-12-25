@@ -52,8 +52,8 @@ pub fn sample(which: u32, mut out: [u8]) -> u32 {
 
 /// The port. See `pistology.port.scene`.
 @export("bv_port")
-pub fn port(alone: u32, mut out: [u8]) -> u32 {
-    put(std.json.encode(pistology.port.scene(alone.to_u64())), mut out)
+pub fn port(alone: u32, loa: f64, mut out: [u8]) -> u32 {
+    put(std.json.encode(pistology.port.scene(alone.to_u64(), loa)), mut out)
 }
 
 /// Plans the ships' movements. `ships` holds loa, beam, draught, middle, freeboard, move, berth (-1 for

@@ -999,8 +999,10 @@ pub fn mooring(b: Berth, mid: f64, loa: f64, beam: f64, freeboard: f64) -> Scene
 }
 
 /// The port itself. `alone` is the berth of the only ship there: ships that called in 2026 then lie
-/// at the other places. Any number above the last berth leaves the quays free.
-pub fn scene(alone: u64) -> Scene {
+/// at the other places. Any number above the last berth leaves the quays free. `loa` is the length of that
+/// ship: a long one at berths 12 to 14 leaves no room for the bulk ship there.
+pub fn scene(alone: u64, loa: f64 = 0.0) -> Scene {
+    let bulk = alone < berths().len() && (alone != 1 || loa <= 290.0)
     let all = berths()
     let q = frame()
     let s = Scene {}
@@ -1011,9 +1013,9 @@ pub fn scene(alone: u64) -> Scene {
     s.grain(q, alone < all.len() && alone != 3)
     s.yard(q)
     s.trucks(q)
-    s.bulk_zone(q, alone < all.len())
+    s.bulk_zone(q, bulk)
     // Rix Onyx, then MSC Olia, CMA CGM Dakhla and Pan Topaz.
-    if alone < all.len() { s.neighbour(q, quay(YARD), 48.0, 90.0, 16.0, Bulk { holds: 2, open: [BULK_CRANE], cargo: COAL_ABOARD }) }
+    if bulk { s.neighbour(q, quay(YARD), 48.0, 90.0, 16.0, Bulk { holds: 2, open: [BULK_CRANE], cargo: COAL_ABOARD }) }
     if alone < all.len() {
         if alone != 0 { s.neighbour(q, quay(1), 249.0, 231.0, 32.0, Bulk {}) }
         if alone != 1 { s.neighbour(q, quay(0), 230.0, 152.0, 24.0, Bulk {}) }

@@ -1231,6 +1231,14 @@ test "stops of work are read from the usual words" {
     for c in pistology.quay.CAUSES { assert pistology.quay.cause_of(c.1) == c.0 }
 }
 
+test "a long ship at berths 12 to 14 leaves no bulk ship beside it" {
+    let berth = pistology.port.berths()[1].clone()
+    assert pistology.port.scene(1, 290.0).bulkers.working && !pistology.port.scene(1, 291.0).bulkers.working
+    assert pistology.port.scene(0, 366.0).bulkers.working && !pistology.port.scene(9).bulkers.working
+    // The bulk ship ends 93 m along the quay.
+    assert berth.from + berth.length / 2.0 - 145.0 > 93.0 + 10.0
+}
+
 test "the bulk zone stands on land outside the yard" {
     let s = pistology.port.scene(1)
     let zone = pistology.port.Label { id: "", name: "", x: 0.0, y: 0.0, z: 0.0 }

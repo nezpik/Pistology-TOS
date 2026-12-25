@@ -51,7 +51,7 @@ const core = {
   orders: (edi, ship, ports, movins, after) => JSON.parse(core.text([edi, ship, enc(ports.join(',')), movins], 'bv_orders', after ? 1 : 0)),
   movins: (a, b) => JSON.parse(core.text([a, b], 'bv_movins', Date.now() / 6e4 - new Date().getTimezoneOffset())),
   compare: (a, b) => JSON.parse(core.text([a, b], 'bv_compare')),
-  port: alone => JSON.parse(core.text([], 'bv_port', alone)),
+  port: (alone, loa = 0) => JSON.parse(core.text([], 'bv_port', alone, loa)),
   sail: (tide, ships) => JSON.parse(core.text([new Float64Array(ships.flat())], 'bv_sail', tide)),
   fit: (loa, draft, tide) => JSON.parse(core.text([], 'bv_fit', loa, draft, tide)),
   sample: i => enc(core.text([], 'bv_sample', i)),
@@ -99,7 +99,7 @@ const LEVEL = { error: 'Error', warn: 'Warning', info: 'Note' };
 let edi, ship = new Uint8Array(0), isSample = false, doc, diff = null, prior = null, job = null, done = true, order = [], tab = 'checks', selected = -1, marked = new Set(), stop = 0, bay = -1, isolate = false, freeSlots = false, hidden = new Set(), status = [], boxes = new Float32Array(0);
 const cam = { yaw: 0.62, pitch: 0.34, dist: 260, x: 0, y: 14, z: 0 };
 let renderer;
-const harbour = { on: false, tide: 2.2, scene: null, alone: -1, plan: null, time: 0, playing: false };
+const harbour = { on: false, tide: 2.2, scene: null, alone: '', plan: null, time: 0, playing: false };
 // Every open ship. The variables above belong to the one on screen, `fleet[active]`; the others keep theirs here.
 let fleet = [], active = 0, ride = true, follow = null;
 const MAX_SHIPS = 12, OWN = {
@@ -224,7 +224,9 @@ function setHarbour() {
   harbour.plan = core.sail(harbour.tide, fleet.map(f => { const L = f.doc.layout; return [L.loa, L.beam, L.draft, (L.bow + L.stern) / 2, L.depth - L.draft, f.does, f.berth, f.turned ? 1 : 0]; }));
   harbour.plan.ships.forEach((s, i) => renderer.setMesh(fleet[i].gpu.lines, s.vertices, s.indexes));
   const alone = fleet.length === 1 && sailing().berth >= 0 ? sailing().berth : 99;
-  if (alone !== harbour.alone) { harbour.scene = core.port(alone); harbour.alone = alone; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); standYard(); }
+  // A long ship takes the place of the bulk ship beside it.
+  const kind = `${alone} ${alone === 1 ? Math.ceil(doc.layout.loa) : 0}`;
+  if (kind !== harbour.alone) { harbour.scene = core.port(alone, doc.layout.loa); harbour.alone = kind; renderer.setPort(harbour.scene); $('plots').replaceChildren(...harbour.scene.yard.map((p, i) => el('button', { onclick: () => zoneAt(i) }, p.code))); standYard(); } else standLorries();
   const mark = (b, on) => { b.setAttribute('aria-pressed', on); return b; };
   $('berths').replaceChildren(...harbour.scene.labels.map((l, i) => mark(el('button', { onclick: () => berthAt(i) }, say(l.name)), i === sailing().berth)),
     ...(fleet.length > 1 ? fleet.map((f, i) => mark(el('button', { className: 'vessel', onclick: () => goAboard(i) }, shipName(f)), i === active)) : []),
@@ -283,7 +285,7 @@ function placeNames(m) {
     seen.push([at[0], y, half]); b.style.transform = `translate(${at[0]}px,${y}px) translate(-50%,-100%)`;
   }
   // A berth's name gives way to a ship's.
-  [...harbour.scene.labels, ...harbour.scene.sights].forEach((l, j) => { const i = j < n ? j : k + j - n, b = box.children[i]; if (cam.dist > 2600) return b.hidden = true; const [x, z] = turnBy(l.x, l.z, P[3]); const [u, v] = put(b, [x + P[0], l.y + P[1], z + P[2]]), half = b.offsetWidth / 2; if (seen.some(o => Math.abs(o[0] - u) < o[2] + half && Math.abs(o[1] - v) < 30)) b.hidden = true; else if (!b.hidden) seen.push([u, v, half]); });
+  [...harbour.scene.labels, ...harbour.scene.sights].forEach((l, j) => { const i = j < n ? j : k + j - n, b = box.children[i]; if (cam.dist > 2600) return b.hidden = true; const [x, z] = turnBy(l.x, l.z, P[3]); const [at, v] = put(b, [x + P[0], l.y + P[1], z + P[2]]), half = b.offsetWidth / 2, u = Math.min(w - half - 4, Math.max(half + 4, at)); b.style.transform = `translate(${u}px,${v}px) translate(-50%,-100%)`; if (seen.some(o => Math.abs(o[0] - u) < o[2] + half && Math.abs(o[1] - v) < 30)) b.hidden = true; else if (!b.hidden) seen.push([u, v, half]); });
 }
 function look(view) {
   const a = $('gl').clientWidth / $('gl').clientHeight;
